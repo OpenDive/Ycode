@@ -95,7 +95,7 @@ public struct AXQuery: Equatable, Sendable, Codable, CustomStringConvertible {
     public func first(in snapshot: AXSnapshot) -> AXElement? {
         let m = all(in: snapshot)
         let i = index ?? 0
-        return i < m.count ? m[i] : nil
+        return m.indices.contains(i) ? m[i] : nil
     }
 }
 
@@ -185,7 +185,7 @@ public struct AXCondition: Equatable, Sendable, Codable, CustomStringConvertible
     /// Whether the snapshot satisfies it, and why not when it does not.
     public func evaluate(_ s: AXSnapshot) -> (ok: Bool, detail: String) {
         let matches = query.all(in: s)
-        let picked = matches.count > (query.index ?? 0) ? matches[query.index ?? 0] : nil
+        let picked = matches.indices.contains(query.index ?? 0) ? matches[query.index ?? 0] : nil
         let found = picked.map { "found \(AXText.line($0))" } ?? "no element matches \(query)"
         switch kind {
         case .exists: return (picked != nil, found)

@@ -210,6 +210,14 @@ import YcodeIDECore
         #expect(s.contains("'/data/ycode/devices/ci-template'"))
     }
 
+    @Test func deleteRefusesAStateNameOutsideTheStatesFolder() throws {
+        let h = Harness()
+        h.configureRemote()
+        let host = try FleetHost(env: h.env(Harness.linuxX86), placement: .remote(host: nil))
+        #expect(throws: YcrunError.self) { try FleetStates.delete("../x", host: host) }
+        #expect(!h.runner.commands.contains { $0.contains("rm -rf") })
+    }
+
     @Test func downRemovesTheLauncherFoldersAndTheTemplateStartsWithALongSaveDeadline() throws {
         let h = Harness()
         h.configureRemote()

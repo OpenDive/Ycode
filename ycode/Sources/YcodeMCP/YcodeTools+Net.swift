@@ -97,11 +97,13 @@ extension YcodeMCPHost {
     }
 
     func networkRequests(_ call: MCPToolCall) throws -> MCPToolResult {
+        let limit = call.int("limit") ?? 200
+        guard limit >= 1 else { throw MCPToolError("limit must be at least 1") }
         let capture = try netStore(call).capture()
         var rows = NetPresentation.rows(capture, filter: call.string("filter") ?? "", showSockets: call.bool("sockets") == true, sortedBy: .start, ascending: true)
         if let app = call.string("app") { rows = rows.filter { $0.app == app } }
         if let since = call.string("since"), let i = rows.firstIndex(where: { $0.id == since }) { rows = Array(rows[(i + 1)...]) }
-        rows = Array(rows.suffix(call.int("limit") ?? 200))
+        rows = Array(rows.suffix(limit))
         let summary = rows.map { "\($0.id)  \($0.method) \($0.url) → \($0.statusText)" }.joined(separator: "\n")
         return try Self.netResult(["requests": rows.map { $0.json() }], summary: rows.isEmpty ? "No requests recorded." : summary)
     }

@@ -214,6 +214,7 @@ public enum FleetStates {
     }
 
     public static func delete(_ name: String, host: FleetHost) throws {
+        try FleetName.validate(name, what: "State")
         let st = shq(host.stateDirectory(name))
         let r = host.ctx.shell.run("[ -d \(st) ] || exit 7; t=\(st).trash.$$; mv \(st) \"$t\" && rm -rf -- \"$t\"", timeout: 600)
         if r.status == 7 { throw YcrunError("No saved state named \(name)") }

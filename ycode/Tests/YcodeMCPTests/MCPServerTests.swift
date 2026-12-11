@@ -137,6 +137,29 @@ import YcodeAssistant
         }
         #expect(Set(tools.filter(\.writes).map(\.name)) == ["strings_set", "file_write", "file_edit"])
     }
+
+    @MainActor
+    @Test func networkRequestsRejectsALimitBelowOne() async throws {
+        let host = YcodeMCPHost()
+        let r = try await host.server.callTool("network_requests", ["limit": -1])
+        #expect(r.isToolError && r.resultText.contains("limit must be at least 1"), "\(r.resultText)")
+    }
+
+    @MainActor
+    @Test func simulatorShareKeepsItsExpiryWithinAWeek() async throws {
+        let host = YcodeMCPHost()
+        for minutes in [0, 10081, Int.max] {
+            let r = try await host.server.callTool("simulator_share", ["action": "link", "expiresInMinutes": .int(minutes)])
+            #expect(r.isToolError && r.resultText.contains("from 1 to 10080"), "\(minutes): \(r.resultText)")
+        }
+    }
+
+    @MainActor
+    @Test func uiToolsRejectANegativeIndex() async throws {
+        let host = YcodeMCPHost()
+        let r = try await host.server.callTool("ui_find", ["target": "General", "index": -1])
+        #expect(r.isToolError && r.resultText.contains("index is 0 or more"), "\(r.resultText)")
+    }
 }
 
 @Suite struct MCPHTTPTests {

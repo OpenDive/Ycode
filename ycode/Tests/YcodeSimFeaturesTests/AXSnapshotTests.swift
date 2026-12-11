@@ -98,6 +98,14 @@ private func settingsScreen(searchValue: String? = nil, generalID: String = "0x1
         #expect(AXQuery(traits: [.header]).first(in: s)?.label == "Settings")
     }
 
+    @Test func aNegativeIndexFindsNothing() {
+        var s = settingsScreen()
+        AXReferenceTable().assign(&s)
+        let picked = AXQuery(role: .cell, index: -1).first(in: s)
+        #expect(picked == nil)
+        #expect(!AXCondition(.exists, AXQuery(role: .cell, index: -1)).evaluate(s).ok)
+    }
+
     @Test func conditionsExplainThemselves() {
         var s = settingsScreen(searchValue: "Wi-Fi")
         AXReferenceTable().assign(&s)

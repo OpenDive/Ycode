@@ -33,13 +33,15 @@ extension YcodeMCPHost {
         let runner = SharePanelModel.ycrunRunner()
         var args = ["share", action]
         let device = call.string("simulator")
+        let minutes = call.int("expiresInMinutes") ?? 60
+        guard (1...10080).contains(minutes) else { throw MCPToolError("expiresInMinutes is from 1 to 10080 (a week)") }
         switch action {
         case "start":
             args += try shareTarget(device)
-            args += ["--mode", call.string("mode") ?? "watch", "--expires", "\((call.int("expiresInMinutes") ?? 60) * 60)"]
+            args += ["--mode", call.string("mode") ?? "watch", "--expires", "\(minutes * 60)"]
             if call.bool("network") == true { args += ["--bind", "all"] }
         case "link":
-            args += (device.map { [$0] } ?? []) + ["--mode", call.string("mode") ?? "watch", "--expires", "\((call.int("expiresInMinutes") ?? 60) * 60)"]
+            args += (device.map { [$0] } ?? []) + ["--mode", call.string("mode") ?? "watch", "--expires", "\(minutes * 60)"]
         case "list":
             args += device.map { [$0] } ?? []
         case "revoke":

@@ -15,6 +15,7 @@ extension YcodeMCPHost {
             let schema = (try? AnyJSON.parse(t.inputSchema)) ?? ["type": "object"]
             return MCPTool(name: t.name, title: t.title, description: t.description, inputSchema: schema,
                            annotations: MCPToolAnnotations(readOnly: t.readOnly, destructive: t.destructive, idempotent: t.readOnly)) { call in
+                if let i = call.int("index"), i < 0 { throw MCPToolError("index is 0 or more (0 is the first match)") }
                 let data = (try? JSONEncoder().encode(AnyJSON.object(call.arguments))) ?? Data("{}".utf8)
                 let out = await Task.detached {
                     let args = (try? JSONSerialization.jsonObject(with: data) as? [String: Any]) ?? [:]
