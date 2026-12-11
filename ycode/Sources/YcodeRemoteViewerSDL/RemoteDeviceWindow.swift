@@ -445,7 +445,7 @@ public final class RemoteDeviceWindow: @unchecked Sendable {
 
     private func updateHover(_ x: Double, _ y: Double) {
         let key: String? = !hasChrome && DeviceWindowChrome.moreButton(windowWidth: session.windowWidth).contains(x, y) ? "more"
-            : session.control(at: x, y)?.command.rawValue
+            : session.control(at: x, y)?.command.rawValue ?? session.remoteControl(atWindow: x, y).map { "remote." + $0.rawValue }
         guard key != hover?.key else { return }
         hover = key.map { ($0, Double(viewerNanoseconds()) / 1e9) }
         if tooltipShown { needsRedraw = true }
@@ -461,6 +461,7 @@ public final class RemoteDeviceWindow: @unchecked Sendable {
             needsRedraw = true
             return
         }
+        if performTV(c) { needsRedraw = true; return }
         switch c {
         case .home: session.press(.home)
         case .lock: session.press(.lock)
@@ -502,7 +503,7 @@ public final class RemoteDeviceWindow: @unchecked Sendable {
         case ("more", _): menuOpen = true; return true
         case ("close", _): menuOpen = false; hover = nil; tooltipShown = false; return true
         case ("hover", let k?):
-            guard k == "more" || session.controls.contains(where: { $0.command.rawValue == k }) else { return false }
+            guard k == "more" || session.controls.contains(where: { $0.command.rawValue == k }) || session.remoteTooltip(k) != nil else { return false }
             hover = (k, Double(viewerNanoseconds()) / 1e9)
             tooltipShown = false
             return true
@@ -551,7 +552,7 @@ public final class RemoteDeviceWindow: @unchecked Sendable {
         _ = verts.withUnsafeMutableBytes { v in idx.withUnsafeBufferPointer { sdl.RenderGeometry(renderer, nil, v.baseAddress!, Int32(pts.count), $0.baseAddress, Int32(idx.count)) } }
     }
 
-    private func polygon(_ pts: [(Double, Double)], _ c: ViewerColor) { polygon(pts, (c.r, c.g, c.b, c.a)) }
+    func polygon(_ pts: [(Double, Double)], _ c: ViewerColor) { polygon(pts, (c.r, c.g, c.b, c.a)) }
 
     /// Triangles (three points each) in one colour.
     private func triangles(_ pts: [(Double, Double)], _ c: ViewerColor) {
@@ -601,7 +602,7 @@ public final class RemoteDeviceWindow: @unchecked Sendable {
     }
 
     /// A polyline `w` wide (round joins), with a soft edge.
-    private func stroke(_ pts: [(Double, Double)], _ w: Double, _ c: ViewerColor, closed: Bool = false) {
+    func stroke(_ pts: [(Double, Double)], _ w: Double, _ c: ViewerColor, closed: Bool = false) {
         let all = closed ? pts + [pts[0]] : pts
         for (width, colour) in [(w + 0.8, c.with(alpha: c.a * 0.3)), (w, c)] {
             var tris: [(Double, Double)] = []
@@ -665,6 +666,7 @@ public final class RemoteDeviceWindow: @unchecked Sendable {
             shared(DeviceControlGlyphs.sideButton, cx, cy, line: g, fill: nil)
         case .digitalCrown:
             shared(DeviceControlGlyphs.digitalCrown, cx, cy, line: g, fill: nil)
+        case _ where c0.remoteControl != nil: shared(DeviceControlGlyphs.remote(command: c0)!, cx, cy, line: g, fill: nil)
         case .resetCamera:
             // A circular arrow.
             arc(cx, cy, 6.5, 1.4, g, from: -0.35 * Double.pi, to: 1.35 * Double.pi)
@@ -745,7 +747,7 @@ public final class RemoteDeviceWindow: @unchecked Sendable {
         // The tooltip.
         if tooltipShown, let h = hover {
             let target: (ViewerRect, String)? = h.key == "more" ? (more, "More Actions")
-                : session.controls.first { $0.command.rawValue == h.key }.map { ($0.rect, $0.help) }
+                : session.controls.first { $0.command.rawValue == h.key }.map { ($0.rect, $0.help) } ?? session.remoteTooltip(h.key)
             if let (rect, help) = target, !menuOpen {
                 var r = DeviceWindowChrome.tooltipRect(for: rect, text: help, windowWidth: session.windowWidth)
                 if h.key == "more" { r.y = more.y + more.height + 6 }
@@ -961,6 +963,7 @@ public final class RemoteDeviceWindow: @unchecked Sendable {
             color(0, 0, 0, 90)
             fill(l.window(s))
         }
+        drawTVRemote()
         for p in session.indicator {
             var pts: [(Double, Double)] = []
             for i in 0..<20 { let a = Double(i) / 20 * 2 * Double.pi; pts.append((p.x + cos(a) * 12, p.y + sin(a) * 12)) }

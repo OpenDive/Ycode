@@ -32,10 +32,10 @@ public final class InspectorAreaController: NSViewController {
     /// Rules inside sections (tests).
     public private(set) var innerRuleCount = 0
     /// The shown file's info and history (tests).
-    public private(set) var shownInfo: FileInspectorInfo?
+    public internal(set) var shownInfo: FileInspectorInfo?
     public private(set) var historyCommits: [GitRepository.Commit] = []
     /// Target Membership rows selected for "−" (target IDs).
-    public private(set) var selectedMemberships: Set<String> = []
+    public internal(set) var selectedMemberships: Set<String> = []
     /// The centered placeholder ("Not Applicable", "No History"); empty when none.
     public var centeredText: String { _ = view; return centerLabel.isHidden ? "" : centerLabel.stringValue }
     private let centerLabel = NSTextField(labelWithString: "")
@@ -51,7 +51,7 @@ public final class InspectorAreaController: NSViewController {
     /// The section headings of the shown inspector, in order (tests).
     public private(set) var sectionTitles: [String] = []
     /// The rows of the shown inspector: (key, value) for text rows (tests).
-    public private(set) var rowValues: [(String, String)] = []
+    public internal(set) var rowValues: [(String, String)] = []
     /// The tab buttons' tooltips (tests).
     public var tabToolTips: [String] { buttons.map { $0.toolTip ?? "" } }
     public private(set) var selectedIndex = 0
@@ -91,9 +91,12 @@ public final class InspectorAreaController: NSViewController {
     private var extraProvider: ((Int) -> NSView)?
     /// File inspector: Name was edited (old URL, new name).
     public var onRename: ((URL, String) -> Void)?
+    /// A Project Document edit of a `.xcodeproj` (P-090); the window applies
+    /// it to its open project. Nil: the edit is written to the file.
+    public var onProjectDocumentEdit: ((URL, (inout ProjectEditorModel) -> Void) -> Void)?
     /// File inspector controls (tests).
-    public private(set) var nameField: NSTextField?
-    public private(set) var fileControls: [String: NSView] = [:]
+    public internal(set) var nameField: NSTextField?
+    public internal(set) var fileControls: [String: NSView] = [:]
 
     /// The titles of every tab, standard ones first.
     public var tabNames: [String] { CommandTable.inspectors + extraInspectors.map(\.name) }
@@ -129,10 +132,12 @@ public final class InspectorAreaController: NSViewController {
             bar.addArrangedSubview(b)
         }
     }
-    private let content = NSStackView()
+    let content = NSStackView()
     /// The scroll view around the contents (tests).
     let contentScroll = NSScrollView()
     private(set) var file: URL?
+    /// The files of a multiple selection (P-091; empty: one file or none).
+    public internal(set) var shownFiles: [URL] = []
     /// The Quick Help inspector's text (from the language server).
     public private(set) var quickHelp: String?
 
@@ -301,6 +306,7 @@ public final class InspectorAreaController: NSViewController {
     public func show(file: URL?) {
         if file != self.file { selectedMemberships = [] }
         self.file = file
+        shownFiles = []   // P-091
         select(selectedIndex)
     }
 
@@ -359,7 +365,7 @@ public final class InspectorAreaController: NSViewController {
 
     @objc private func searchDocumentationClicked() { onSearchDocumentation?() }
 
-    private func showCentered(_ text: String) {
+    func showCentered(_ text: String) {
         centerLabel.stringValue = text
         centerLabel.isHidden = false
     }
@@ -402,65 +408,18 @@ public final class InspectorAreaController: NSViewController {
         content.addArrangedSubview(table)
         table.widthAnchor.constraint(equalTo: content.widthAnchor, constant: -Self.horizontalInsets).isActive = true
         for (i, c) in historyCommits.enumerated() {
-            // reference-ui-6.md §6 (I2): author (emphasized) and subject on
-            // the left; the short hash over the relative date on the right.
-            let author = NSTextField(labelWithString: c.authorName)
-            author.font = .boldSystemFont(ofSize: 11)
-            author.lineBreakMode = .byTruncatingTail
-            let subject = NSTextField(labelWithString: c.subject)
-            subject.font = .systemFont(ofSize: 11)
-            subject.textColor = .secondaryLabelColor
-            subject.lineBreakMode = .byTruncatingTail
-            let hash = NSTextField(labelWithString: c.shortHash)
-            hash.font = .monospacedSystemFont(ofSize: 10, weight: .regular)
-            hash.textColor = .secondaryLabelColor
-            hash.alignment = .right
-            let date = NSTextField(labelWithString: GitDates.relativeDay(c.date))
-            date.font = .systemFont(ofSize: 10)
-            date.textColor = .secondaryLabelColor
-            date.alignment = .right
-            let left = NSStackView(views: [author, subject])
-            left.orientation = .vertical
-            left.alignment = .leading
-            left.spacing = 1
-            left.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-            for l in [author, subject] { l.setContentCompressionResistancePriority(.defaultLow, for: .horizontal) }
-            let right = NSStackView(views: [hash, date])
-            right.orientation = .vertical
-            right.alignment = .trailing
-            right.spacing = 1
-            for v in [right, hash, date] as [NSView] {
-                v.setContentHuggingPriority(.required, for: .horizontal)
-                v.setContentCompressionResistancePriority(.required, for: .horizontal)
-            }
-            let top = NSStackView(views: [left, NSView(), right])
-            top.alignment = .top
-            let rowView = NSStackView(views: [top])
-            rowView.orientation = .vertical
-            rowView.alignment = .leading
-            rowView.spacing = 1
-            historyRowViews.append((left: left, right: right))
-            let button = NSButton(title: "", target: self, action: #selector(historyRowClicked(_:)))
-            button.isBordered = false
-            button.isTransparent = true
-            button.tag = i
-            button.setAccessibilityLabel("\(c.authorName), \(c.subject)")
-            button.translatesAutoresizingMaskIntoConstraints = false
-            rowView.addSubview(button)
-            NSLayoutConstraint.activate([
-                button.leadingAnchor.constraint(equalTo: rowView.leadingAnchor), button.trailingAnchor.constraint(equalTo: rowView.trailingAnchor),
-                button.topAnchor.constraint(equalTo: rowView.topAnchor), button.bottomAnchor.constraint(equalTo: rowView.bottomAnchor),
-            ])
-            table.addRow(rowView, label: "\(c.authorName), \(c.subject)", button: button)
-            rowView.widthAnchor.constraint(equalTo: table.widthAnchor).isActive = true
-            top.widthAnchor.constraint(equalTo: rowView.widthAnchor).isActive = true
+            // P-093: 41-pt rows with separators, no hover (HistoryInspectorRow.swift).
+            let row = HistoryInspectorRow(commit: c, target: self, action: #selector(historyRowClicked(_:)), tag: i)
+            historyRowViews.append((left: row.left, right: row.right))
+            table.addRow(row, label: row.accessibilityText, button: row.button)
+            row.widthAnchor.constraint(equalTo: table.widthAnchor).isActive = true
             rowValues.append((c.authorName, c.subject))
         }
     }
 
     /// The history rows: author, subject, relative day, short hash (tests).
     public var historyRows: [(author: String, subject: String, date: String, hash: String)] {
-        historyCommits.map { ($0.authorName, $0.subject, GitDates.relativeDay($0.date), $0.shortHash) }
+        historyCommits.map { ($0.authorName, $0.subject, HistoryInspectorLook.date($0.date), $0.shortHash) }
     }
     /// Each shown history row's left (author, subject) and right (hash,
     /// date) columns (tests).
@@ -468,13 +427,20 @@ public final class InspectorAreaController: NSViewController {
 
     @objc private func historyRowClicked(_ b: NSButton) { selectHistoryRow(b.tag) }
 
-    /// Selects a history row: the commit shows in Code Review.
+    /// Selects a history row: its commit's details popover opens beside it
+    /// (P-093, `SourceControlCoordinator+CommitDetails.swift`).
     public func selectHistoryRow(_ i: Int) {
         guard let file, i >= 0, i < historyCommits.count else { return }
+        for (k, v) in historyRowViews.enumerated() { (v.left.superview as? HistoryInspectorRow)?.isSelected = k == i }   // P-093
+        selectedHistoryRowView = historyRowViews[i].left.superview
         onSelectHistoryCommit?(file, historyCommits[i])
     }
 
+    /// The selected history row (the details popover points at it).
+    public private(set) weak var selectedHistoryRowView: NSView?
+
     private func fileInspector() {
+        if shownFiles.count > 1 { multipleFileInspector(); return }   // P-091, +MultipleFiles.swift
         guard let file else {
             showCentered(noFileText)   // §7.2, F.10
             return
@@ -555,7 +521,7 @@ public final class InspectorAreaController: NSViewController {
         }
         if isProject {
             // reference-ui-3.md §1.13.
-            let rows = ProjectDocumentInspector.rows(for: file, controls: &fileControls)
+            let rows = ProjectDocumentInspector.rows(for: file, controls: &fileControls, apply: onProjectDocumentEdit)
             if !rows.isEmpty {
                 content.addArrangedSubview(heading("Project Document"))
                 for (k, v) in rows { content.addArrangedSubview(row(k, v)) }
@@ -580,6 +546,11 @@ public final class InspectorAreaController: NSViewController {
         }
         // An image has no Text Settings (§C.6).
         guard !isImage else { return }
+        textSettings(file)
+    }
+
+    /// Text Settings for `file` (also the multiple selection's, P-091).
+    func textSettings(_ file: URL) {
         content.addArrangedSubview(heading("Text Settings"))
         for (key, items) in [("Text Encoding", WorkspaceChrome.textEncodingItems), ("Line Endings", WorkspaceChrome.lineEndingItems)] {
             let pop = popUp(key, items)
@@ -633,7 +604,7 @@ public final class InspectorAreaController: NSViewController {
     /// The settings the shown File inspector used (tests).
     public private(set) var shownEditorConfig: EditorConfig?
 
-    private func popUp(_ key: String, _ items: [String]) -> NSPopUpButton {
+    func popUp(_ key: String, _ items: [String]) -> NSPopUpButton {
         let b = NSPopUpButton(frame: .zero, pullsDown: false)
         b.addItems(withTitles: items)
         b.controlSize = .small
@@ -804,7 +775,7 @@ public final class InspectorAreaController: NSViewController {
 
     // MARK: On Demand Resource Tags, Target Membership (§7.3)
 
-    private func onDemandResourceTags(resource: Bool = false) {
+    func onDemandResourceTags(resource: Bool = false) {
         let header = heading("On Demand Resource Tags")
         content.addArrangedSubview(header)
         // G.5: a resource's field box 22 below the header's ink.
@@ -998,7 +969,7 @@ public final class InspectorAreaController: NSViewController {
 
     /// A section heading; from the second section on, a thin rule above it
     /// (reference-ui-6.md §6, I1).
-    private func heading(_ s: String, ruleBefore: CGFloat = InspectorStyle.ruleGap, ruleAfter: CGFloat = InspectorStyle.ruleGap) -> NSView {
+    func heading(_ s: String, ruleBefore: CGFloat = InspectorStyle.ruleGap, ruleAfter: CGFloat = InspectorStyle.ruleGap) -> NSView {
         if !sectionTitles.isEmpty { addRule(before: ruleBefore, after: ruleAfter) }
         sectionTitles.append(s)
         let l = NSTextField(labelWithString: s)
@@ -1010,7 +981,7 @@ public final class InspectorAreaController: NSViewController {
     /// A rule inside a section (after Type, Full Path and Line Endings,
     /// metrics.md §13.3), 6 from the controls.
     @discardableResult
-    private func addInnerRule() -> NSView {
+    func addInnerRule() -> NSView {
         if let last = content.arrangedSubviews.last { content.setCustomSpacing(InspectorStyle.ruleGap, after: last) }
         let rule = NSBox.hairline()
         content.addArrangedSubview(rule)
@@ -1042,7 +1013,7 @@ public final class InspectorAreaController: NSViewController {
     /// the right inset (`specs/ide/metrics.md` §5): before, a 160-point
     /// name field and long pop-up titles ran to within 5 points of the
     /// window's edge or past it.
-    private func row(_ key: String, _ control: NSView) -> NSView {
+    func row(_ key: String, _ control: NSView) -> NSView {
         let s = InspectorRowView(views: [keyLabel(key), control])
         s.alignment = .centerY
         s.spacing = InspectorStyle.keyToValue
@@ -1068,7 +1039,7 @@ public final class InspectorAreaController: NSViewController {
         return s
     }
 
-    private func row(_ key: String, _ value: String, inset: CGFloat = 3) -> NSView {
+    func row(_ key: String, _ value: String, inset: CGFloat = 3) -> NSView {
         let v = InspectorStyle.pathLabel(value)
         v.preferredMaxLayoutWidth = 160
         let s = InspectorRowView(views: [keyLabel(key), v])

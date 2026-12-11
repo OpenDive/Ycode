@@ -177,7 +177,7 @@ import YcodeDarwinABI
         #expect(env.bsd(c, 92, [UInt64(plain), 1, 0]) == 0)
     }
 
-    /// vm_purgable_control: states are kept, nothing is ever purged.
+    /// vm_purgable_control: states are kept; contents are never discarded.
     @Test func purgeableControl() throws {
         let env = try ProcEnv()
         let root = env.rootKernel!
@@ -191,7 +191,11 @@ import YcodeDarwinABI
         #expect(purgable(0, 1) == (0, 0))        // SET volatile, old nonvolatile
         #expect(purgable(1, 9) == (0, 1))
         #expect(purgable(0, 0) == (0, 1))        // back to nonvolatile: was volatile, not empty
-        #expect(purgable(0, 2).0 == 4)           // EMPTY: KERN_INVALID_ARGUMENT
+        // SET EMPTY is a purge (xnu accepts it; b7-tvos): recorded, and the
+        // next SET reports EMPTY as the old state.
+        #expect(purgable(0, 2) == (0, 0))
+        #expect(purgable(1, 9) == (0, 2))
+        #expect(purgable(0, 0) == (0, 2))
         #expect(purgable(7, 0).0 == 4)
     }
 }

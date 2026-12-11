@@ -77,6 +77,7 @@ extension WorkspaceShellModel {
             })
         if on { set.insert(index) } else { set.remove(index) }
         navigatorState.toggles[navigator] = set
+        if navigator == ShellNavigator.issues.selectorIndex { syncIssues() }   // P-046: the Issue navigator's toggles filter
     }
 
     /// The filter options glyph is accent-coloured: text in the field, or a

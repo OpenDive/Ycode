@@ -5,6 +5,7 @@ import YcodeBuild
 @testable import YcodeIDECore
 import YcodeIDEShell
 import YcodeSimFeatures
+import YcodeSubprocess
 @testable import YcodeUI
 
 private let ycodeDir = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
@@ -58,8 +59,9 @@ private let ycodeDir = URL(fileURLWithPath: #filePath).deletingLastPathComponent
         make.executableURL = URL(fileURLWithPath: "/bin/sh")
         make.arguments = [ycodeDir.appendingPathComponent("scripts/linux-ui-parity/make-parity5.sh").path, repos.path]
         make.standardOutput = FileHandle.nullDevice
+        let makeExit = ProcessExit(of: make)
         try make.run()
-        make.waitUntilExit()
+        makeExit.wait()
         let rest = repos.appendingPathComponent("rest/Merger")
         let wc = WorkspaceWindowController(session: WorkspaceSession(model: try WorkspaceModel(url: rest)), loadDestinations: false,
                                            startLanguageService: false, openFirstFile: false)
@@ -264,6 +266,12 @@ private let ycodeDir = URL(fileURLWithPath: #filePath).deletingLastPathComponent
         "showWelcomeWindow:", "showDownloads:", "showOrganizer:", "showAboutWindow:", "showYcodeHelp:", "showReleaseNotes:",
         "reportBug:", "showSwiftBook:", "showEditorOnly:", "moveFocusToNextEditorPane:", "moveFocusToPreviousEditorPane:",
         "ycodeUnavailableDontSimulateLocation:", "ycodeUnavailableAddGPSExchangetoProject:",
+        // Beta 7 (B7-CARRY): the Linux items whose features merged in beta 6.
+        "toggleMinimap:", "toggleInlineIssues:", "jumpToNextChange:", "jumpToPreviousChange:", "jumpToNextPlaceholder:",
+        "jumpToPreviousPlaceholder:", "findAndSelectNext:", "findAndSelectPrevious:", "selectNextOccurrence:", "selectPreviousOccurrence:",
+        "editAllInScope:", "selectAllSymbols:", "selectColumnUp:", "selectColumnDown:", "newTab:", "duplicateEditorTab:", "openInNewTab:",
+        "openUsingTab:", "togglePinEditorTab:", "showRelatedItemsMenu:", "showGroupFilesMenu:", "showDocumentItemsMenu:",
+        "toggleToolbarShown:",
     ]
 
     /// Differences between the two tables: (lines, failures among `checked`).
@@ -289,12 +297,9 @@ private let ycodeDir = URL(fileURLWithPath: #filePath).deletingLastPathComponent
             var d: [String] = []
             // AppKit titles Show/Hide Spelling and Grammar by the shared
             // spelling panel, app-wide state other tests can leave open.
-            // AppKit also titles View ▸ Show / Hide Toolbar itself, and in a
-            // run with other suites it can leave "Show Toolbar" on a window
-            // whose toolbar is shown (seen in B6 runs: the window answers the
-            // validation, its toolbar visible, the title unchanged); the
-            // Linux IDE's toolbar item is its own (`ShellMenuModel.title`).
-            if m.title != l.title, l.action != "showGuessPanel:", l.action != "toggleToolbarShown:" { d.append("title mac “\(m.title)” linux “\(l.title)”") }
+            // View ▸ Show / Hide Toolbar is titled from the window's own
+            // toolbar on both IDEs (`MenuContext.toolbarShown`, beta 7).
+            if m.title != l.title, l.action != "showGuessPanel:" { d.append("title mac “\(m.title)” linux “\(l.title)”") }
             if Shortcut.canonical(l.shortcut) != m.shortcut, !(l.shortcut.isEmpty && m.shortcut.isEmpty) {
                 d.append("shortcut mac \(m.shortcut) linux \(Shortcut.canonical(l.shortcut))")
             }
@@ -333,8 +338,9 @@ private let ycodeDir = URL(fileURLWithPath: #filePath).deletingLastPathComponent
         make.executableURL = URL(fileURLWithPath: "/bin/sh")
         make.arguments = [ycodeDir.appendingPathComponent("scripts/linux-ui-parity/make-parity5.sh").path, tmp.path]
         make.standardOutput = FileHandle.nullDevice
+        let makeExit = ProcessExit(of: make)
         try make.run()
-        make.waitUntilExit()
+        makeExit.wait()
         let repo = tmp.appendingPathComponent("rest/Merger")
         let linux = ShellAppModel(recentProjects: RecentProjects(defaults: UserDefaults(suiteName: "menu-compare-\(UUID().uuidString)")!),
                                   engine: { PackageBuildEngine() })
@@ -359,6 +365,9 @@ private let ycodeDir = URL(fileURLWithPath: #filePath).deletingLastPathComponent
         wc.applyDefaultLayout()
         win.setFrame(NSRect(x: -6000, y: -6000, width: 1400, height: 880), display: true)
         win.orderBack(nil)
+        // A new window shows its toolbar on both IDEs; say so, whatever an
+        // earlier suite left behind (B6 full runs saw "Show Toolbar" here).
+        win.toolbar?.isVisible = true
         await wc.sourceControl.idle()
         if wc.editor.fileURL != nil { wc.closeDocument(nil) }
         #expect(linux.open(path: repo.path))

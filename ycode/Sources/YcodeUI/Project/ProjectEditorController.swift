@@ -1,4 +1,5 @@
 import AppKit
+import QuartzCore
 import YcodeIDECore
 import YcodePlist
 import YcodeProject
@@ -30,7 +31,10 @@ public final class ProjectEditorController: NSViewController, NSTableViewDataSou
 
     /// Collapsed sections of General, Info and Build Phases (by title
     /// without its count). The Info type sections start collapsed.
-    public var collapsedSections: Set<String> = ["Document Types", "Exported Type Identifiers", "Imported Type Identifiers", "URL Types"]
+    public var collapsedSections: Set<String> = ["Document Types", "Exported Type Identifiers", "Imported Type Identifiers", "URL Types", "Services"]
+    /// Targets whose Build Phases tab has shown (their phases started
+    /// collapsed then; P-104).
+    var phasesShownFor: Set<String> = []
     /// Expanded entry rows of the Info type sections ("<plist key>#<index>").
     public var expandedInfoEntries: Set<String> = []
     /// Expanded container rows of the Info table (raw key paths), and the
@@ -62,7 +66,9 @@ public final class ProjectEditorController: NSViewController, NSTableViewDataSou
     var levelColumns: [(id: String, title: String)] = []
     let sidebar = NSTableView()
     var sidebarWidth = NSLayoutConstraint()
-    private let tabs = NSSegmentedControl()
+    /// The tabs: small text buttons centred over the editor (P-102).
+    let tabBar = NSStackView()
+    var tabButtons: [NSButton] = []
     let configPopUp = NSPopUpButton(frame: .zero, pullsDown: false)
     let content = NSView()
     let settingsTable = NSTableView()
@@ -82,6 +88,11 @@ public final class ProjectEditorController: NSViewController, NSTableViewDataSou
 
     /// The Package Dependencies tab's + button (the window shows the Add Package sheet).
     public var onAddPackage: (() -> Void)?
+    /// The target menu's Build in Active Scheme (P-103): whether the
+    /// active scheme builds a target (nil: no active scheme), and the
+    /// toggle. Set by the window, which owns the schemes.
+    public var buildsInActiveScheme: ((String) -> Bool?)?
+    public var setBuildsInActiveScheme: ((String, Bool) -> Void)?
 
     public override func loadView() {
         let root = PanelBackgroundView(frame: NSRect(x: 0, y: 0, width: 900, height: 600))
@@ -107,7 +118,12 @@ public final class ProjectEditorController: NSViewController, NSTableViewDataSou
         removeTargetButton.target = self
         removeTargetButton.action = #selector(removeTargetClicked)
         removeTargetButton.toolTip = "Delete the selected target"
-        for b in [addTarget, removeTargetButton] { b.bezelStyle = .smallSquare; b.isBordered = false }
+        for b in [addTarget, removeTargetButton] {
+            b.bezelStyle = .smallSquare
+            b.isBordered = false
+            b.widthAnchor.constraint(equalToConstant: CGFloat(ProjectEditorChrome.targetListBarButtonWidth)).isActive = true
+        }
+        sidebarFilter.widthAnchor.constraint(equalToConstant: CGFloat(ProjectEditorChrome.targetListFilterWidth)).isActive = true
         sidebarFilter.placeholderString = "Filter"
         sidebarFilter.controlSize = .small
         sidebarFilter.target = self
@@ -116,16 +132,18 @@ public final class ProjectEditorController: NSViewController, NSTableViewDataSou
         sidebarFooter.setViews([addTarget, removeTargetButton, sidebarFilter], in: .leading)
         sidebarFooter.spacing = 2
         sidebarFooter.edgeInsets = NSEdgeInsets(top: 2, left: 4, bottom: 4, right: 4)
-        tabs.segmentStyle = .rounded
-        tabs.target = self
-        tabs.action = #selector(tabChosen)
+        tabBar.orientation = .horizontal
+        tabBar.spacing = ProjectEditorChrome.tabSpacing
+        tabBar.identifier = .init("projectEditorTabs")
+        sidebar.menu = targetContextMenu()
+        sidebar.rowHeight = CGFloat(ProjectEditorChrome.targetListRowHeight)
         configPopUp.target = self
         configPopUp.action = #selector(configChosen)
         configPopUp.controlSize = .small
         let sep = NSBox(); sep.boxType = .separator
         sideScroll.identifier = .init("projectEditorSidebar")
         self.sideScroll = sideScroll
-        for v in [collapseButton, sideScroll, sidebarFooter, sep, tabs, configPopUp, content] as [NSView] {
+        for v in [collapseButton, sideScroll, sidebarFooter, sep, tabBar, configPopUp, content] as [NSView] {
             v.translatesAutoresizingMaskIntoConstraints = false
             root.addSubview(v)
         }
@@ -139,13 +157,15 @@ public final class ProjectEditorController: NSViewController, NSTableViewDataSou
             sidebarFooter.leadingAnchor.constraint(equalTo: sideScroll.leadingAnchor),
             sidebarFooter.trailingAnchor.constraint(equalTo: sideScroll.trailingAnchor),
             sidebarFooter.bottomAnchor.constraint(equalTo: root.bottomAnchor),
+            sidebarFooter.heightAnchor.constraint(equalToConstant: ProjectEditorChrome.targetListBarHeight),
             sep.topAnchor.constraint(equalTo: root.topAnchor), sep.bottomAnchor.constraint(equalTo: root.bottomAnchor),
             sep.leadingAnchor.constraint(equalTo: sideScroll.trailingAnchor), sep.widthAnchor.constraint(equalToConstant: 1),
-            tabs.topAnchor.constraint(equalTo: root.topAnchor, constant: 8),
-            tabs.centerXAnchor.constraint(equalTo: content.centerXAnchor),
-            configPopUp.topAnchor.constraint(equalTo: tabs.bottomAnchor, constant: 6),
+            tabBar.topAnchor.constraint(equalTo: root.topAnchor, constant: ProjectEditorChrome.tabBarTop),
+            tabBar.centerXAnchor.constraint(equalTo: content.centerXAnchor),
+            tabBar.heightAnchor.constraint(equalToConstant: ProjectEditorChrome.tabHeight),
+            configPopUp.centerYAnchor.constraint(equalTo: tabBar.centerYAnchor),
             configPopUp.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -12),
-            content.topAnchor.constraint(equalTo: configPopUp.bottomAnchor, constant: 6),
+            content.topAnchor.constraint(equalTo: tabBar.bottomAnchor, constant: 8),
             content.leadingAnchor.constraint(equalTo: sep.trailingAnchor),
             content.trailingAnchor.constraint(equalTo: root.trailingAnchor),
             content.bottomAnchor.constraint(equalTo: root.bottomAnchor),
@@ -169,7 +189,7 @@ public final class ProjectEditorController: NSViewController, NSTableViewDataSou
 
     // MARK: Target list (reference-ui-5.md §11.1.2, P2)
 
-    static let sidebarWidth: CGFloat = 180
+    static let sidebarWidth = CGFloat(ProjectEditorChrome.targetListWidth)
     let collapseButton = NSButton(image: NSImage(systemSymbolName: "sidebar.left", accessibilityDescription: "Hide the project and targets list")!,
                                   target: nil, action: nil)
     let removeTargetButton = NSButton(image: NSImage(systemSymbolName: "minus", accessibilityDescription: "Delete the selected target")!,
@@ -181,16 +201,40 @@ public final class ProjectEditorController: NSViewController, NSTableViewDataSou
     /// The project and targets list is collapsed (its button stays).
     public private(set) var isSidebarCollapsed = false
 
-    public func setSidebarCollapsed(_ c: Bool) {
+    /// Hides or shows the list. Animated, it slides (P-103,
+    /// workflows-observed.md §4): the first change comes
+    /// `targetListSlideDelay` after the click, then the list moves for
+    /// about 250 ms (hide ease in-out, show linear).
+    public func setSidebarCollapsed(_ c: Bool, animated: Bool = false) {
         _ = view
         isSidebarCollapsed = c
-        sidebarWidth.constant = c ? 0 : Self.sidebarWidth
-        sideScroll?.isHidden = c
-        sidebarFooter.isHidden = c
         collapseButton.toolTip = c ? "Show the project and targets list" : "Hide the project and targets list"
+        let width = c ? 0 : Self.sidebarWidth
+        guard animated, view.window?.isVisible == true, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else {
+            sidebarWidth.constant = width
+            sideScroll?.isHidden = c
+            sidebarFooter.isHidden = c
+            return
+        }
+        if !c { sideScroll?.isHidden = false; sidebarFooter.isHidden = false }
+        let curve = c ? ProjectEditorChrome.targetListHide : ProjectEditorChrome.targetListShow
+        DispatchQueue.main.asyncAfter(deadline: .now() + curve.start) { [weak self] in
+            guard let self, self.isSidebarCollapsed == c else { return }
+            NSAnimationContext.runAnimationGroup({ ctx in
+                ctx.duration = curve.duration
+                ctx.timingFunction = CAMediaTimingFunction(name: c ? .easeInEaseOut : .linear)
+                ctx.allowsImplicitAnimation = true
+                self.sidebarWidth.animator().constant = width
+                self.view.layoutSubtreeIfNeeded()
+            }, completionHandler: { [weak self] in
+                guard let self, self.isSidebarCollapsed == c else { return }
+                self.sideScroll?.isHidden = c
+                self.sidebarFooter.isHidden = c
+            })
+        }
     }
 
-    @objc func collapseClicked() { setSidebarCollapsed(!isSidebarCollapsed) }
+    @objc func collapseClicked() { setSidebarCollapsed(!isSidebarCollapsed, animated: true) }
 
     /// Filters the TARGETS rows by name.
     public func setSidebarFilter(_ text: String) {
@@ -266,16 +310,15 @@ public final class ProjectEditorController: NSViewController, NSTableViewDataSou
         selectedTarget = target
         let available = Self.tabs(forTarget: target != nil)
         self.tab = tab.flatMap { available.contains($0) ? $0 : nil } ?? (available.contains(self.tab) ? self.tab : available[0])
-        tabs.segmentCount = available.count
-        for (i, t) in available.enumerated() { tabs.setLabel(t.rawValue, forSegment: i); tabs.setWidth(0, forSegment: i) }
-        tabs.selectedSegment = available.firstIndex(of: self.tab) ?? 0
+        rebuildTabButtons(available)
         let (names, def) = model.configurations(of: target)
         configPopUp.removeAllItems()
         configPopUp.addItems(withTitles: names)
         configuration = configurationChosen && names.contains(configuration) ? configuration : (def ?? names.first ?? "Debug")
         configPopUp.selectItem(withTitle: configuration)
-        // Build Phases has no configuration pop-up (§11.1.4).
-        configPopUp.isHidden = self.tab == .buildPhases
+        // P-102: no tab shows a configuration pop-up
+        // (`ProjectEditorChrome.configurationFilterTabs`).
+        configPopUp.isHidden = !ProjectEditorChrome.configurationFilterTabs.contains(self.tab.rawValue)
         let row = sidebarRows.firstIndex { !$0.isHeader && ($0.target == target) && (target != nil || $0.title == model.projectName) }
         if let row { sidebar.selectRowIndexes([row], byExtendingSelection: false) }
         removeTargetButton.isEnabled = target != nil
@@ -284,7 +327,35 @@ public final class ProjectEditorController: NSViewController, NSTableViewDataSou
 
     public func select(tab: Tab) { select(target: selectedTarget, tab: tab) }
 
-    @objc private func tabChosen() { select(tab: Self.tabs(forTarget: selectedTarget != nil)[tabs.selectedSegment]) }
+    /// The tab buttons for the shown selection; the shown tab's is on.
+    func rebuildTabButtons(_ available: [Tab]) {
+        tabBar.arrangedSubviews.forEach { $0.removeFromSuperview() }
+        tabButtons = available.map { t in
+            let b = NSButton(title: t.rawValue, target: self, action: #selector(tabButtonClicked(_:)))
+            b.bezelStyle = .recessed
+            b.setButtonType(.pushOnPushOff)
+            b.showsBorderOnlyWhileMouseInside = true
+            b.controlSize = .small
+            b.font = .systemFont(ofSize: ProjectEditorChrome.tabFontSize, weight: t == tab ? .semibold : .regular)
+            b.identifier = .init("tab:" + t.rawValue)
+            b.state = t == tab ? .on : .off
+            b.setAccessibilityRole(.radioButton)
+            b.translatesAutoresizingMaskIntoConstraints = false
+            b.heightAnchor.constraint(equalToConstant: ProjectEditorChrome.tabHeight).isActive = true
+            // Measured widths (workflows-observed.md §4).
+            if let w = ProjectEditorChrome.tabWidth(t.rawValue) { b.widthAnchor.constraint(equalToConstant: CGFloat(w)).isActive = true }
+            tabBar.addArrangedSubview(b)
+            return b
+        }
+    }
+
+    /// The tab buttons' titles in order (tests).
+    public var tabTitles: [String] { tabButtons.map(\.title) }
+
+    @objc func tabButtonClicked(_ b: NSButton) {
+        guard let t = Tab(rawValue: b.title) else { return }
+        select(tab: t)
+    }
     @objc private func configChosen() { configuration = configPopUp.titleOfSelectedItem ?? configuration; configurationChosen = true; showTab() }
 
     // MARK: Content
@@ -344,7 +415,7 @@ public final class ProjectEditorController: NSViewController, NSTableViewDataSou
     public func setAutomaticSigning(_ on: Bool) {
         guard let t = selectedTarget else { return }
         if signingScope != "All" {
-            model.setSetting("CODE_SIGN_STYLE", on ? "Automatic" : "Manual", target: t, configuration: signingScope)
+            model.setAutomaticSigning(on, target: t, configuration: signingScope)
         } else {
             model.setAutomaticSigning(on, target: t)
         }
@@ -366,9 +437,34 @@ public final class ProjectEditorController: NSViewController, NSTableViewDataSou
         showTab()
     }
 
+    /// Adds a catalog capability (P-099).
+    public func addCapability(_ d: CapabilityDefinition) throws {
+        guard let t = selectedTarget else { return }
+        try model.addCapability(d, target: t, configuration: signingConfiguration)
+        onChange?(model.proj)
+        showTab()
+    }
+
+    public func removeCapability(_ d: CapabilityDefinition) throws {
+        guard let t = selectedTarget else { return }
+        try model.removeCapability(d, target: t, configuration: signingConfiguration)
+        onChange?(model.proj)
+        showTab()
+    }
+
+    /// An App Sandbox option's checkbox.
+    public func setSandboxOption(_ c: Capability, on: Bool) throws {
+        if on { try addCapability(c) } else { try removeCapability(c) }
+    }
+
+    @objc func sandboxOptionToggled(_ b: NSButton) {
+        let name = String((b.identifier?.rawValue ?? "").dropFirst("sandboxOption:".count))
+        if let c = Capability(rawValue: name) { try? setSandboxOption(c, on: b.state == .on) }
+    }
+
     @objc func addCapabilityClicked() { capabilityLibrary() }
     @objc func removeCapabilityClicked(_ b: NSButton) {
-        if let c = Capability(rawValue: b.identifier?.rawValue ?? "") { try? removeCapability(c) }
+        if let d = CapabilityCatalog.definition(named: b.identifier?.rawValue ?? "") { try? removeCapability(d) }
     }
 
     /// Package Dependencies rows: per package its location, rule and the
@@ -467,12 +563,27 @@ public final class ProjectEditorController: NSViewController, NSTableViewDataSou
             renameResourceTag(String(key.dropFirst(4)), to: f.stringValue)
             return
         }
+        if key.hasPrefix("flags:") {
+            setCompilerFlags(f.stringValue, buildFile: String(key.dropFirst("flags:".count)))
+            return
+        }
         // A per-configuration row of the Levels view: "cfg:<configuration>:<setting>".
         let parts = key.split(separator: ":", maxSplits: 2).map(String.init)
         if parts.count == 3, parts[0] == "cfg" {
-            model.setSetting(parts[2], f.stringValue, target: selectedTarget, configuration: parts[1])
+            let current = perConfiguration[parts[1]]?[parts[2]]?.resolved ?? ""
+            let value = showsDefinitions ? f.stringValue : BuildSettingValueDisplay.value(parts[2], forDisplay: f.stringValue, current: current)
+            guard value != current else { return }
+            model.setSetting(parts[2], value, target: selectedTarget, configuration: parts[1])
             onChange?(model.proj)
             reloadSettings()
+            return
+        }
+        // P-101: a Build Settings cell shows the title-cased value; an
+        // unchanged one writes nothing, a typed display maps back.
+        if tab == .buildSettings, !showsDefinitions, let row = rowByName[key] {
+            let value = BuildSettingValueDisplay.value(key, forDisplay: f.stringValue, current: row.resolved)
+            guard value != row.resolved else { return }
+            setSetting(key, value)
             return
         }
         setSetting(key, f.stringValue)
@@ -533,7 +644,34 @@ extension ProjectEditorController {
         let l = NSTextField(labelWithString: r.title)
         l.font = r.isHeader ? .boldSystemFont(ofSize: 10) : .systemFont(ofSize: 12)
         l.textColor = r.isHeader ? .secondaryLabelColor : .labelColor
-        return l
+        l.lineBreakMode = .byTruncatingTail
+        guard !r.isHeader else { return l }
+        // P-103: a glyph per row (the project, or the target's kind).
+        let glyph = r.target.map { t in ProjectEditorChrome.targetGlyph(productType: model.target(named: t)?.string("productType")) } ?? "project"
+        let icon = NSImageView(image: Self.glyphImage(glyph))
+        icon.contentTintColor = glyph == "project" ? .systemBlue : .secondaryLabelColor
+        icon.identifier = .init("glyph:" + glyph)
+        icon.widthAnchor.constraint(equalToConstant: 16).isActive = true
+        let row = NSStackView(views: [icon, l])
+        row.spacing = 4
+        return row
+    }
+
+    /// The image for a `ProjectEditorChrome.targetGlyph` name (no
+    /// trademark symbols).
+    static func glyphImage(_ glyph: String) -> NSImage {
+        let symbol = switch glyph {
+        case "project": "doc.badge.gearshape"
+        case "application": "app"
+        case "unitTest": "checkmark.diamond"
+        case "uiTest": "rectangle.and.hand.point.up.left"
+        case "extension": "puzzlepiece.extension"
+        case "framework": "building.columns"
+        case "library": "books.vertical"
+        case "tool": "terminal"
+        default: "target"
+        }
+        return NSImage(systemSymbolName: symbol, accessibilityDescription: glyph) ?? NSImage()
     }
 }
 

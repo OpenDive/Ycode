@@ -12,15 +12,20 @@ public struct MergeAlertState: Equatable, Sendable {
     public var current: String
     /// The pop-up's branches (Integrate ▸ Merge…); nil without one.
     public var choices: [String]?
+    /// Merge into Branch… (P-136): `current` is merged into `branch`.
+    public var into: Bool
 
-    public init(branch: String, current: String, choices: [String]? = nil) {
+    public init(branch: String, current: String, choices: [String]? = nil, into: Bool = false) {
         self.branch = branch
         self.current = current
         self.choices = choices
+        self.into = into
     }
 
-    public var title: String { MergeSheetText.alertTitle(branch: branch) }
-    public var message: String { MergeSheetText.alertMessage(branch: branch, current: current) }
+    public var title: String { into ? CurrentBranchMenuText.intoTitle(target: branch) : MergeSheetText.alertTitle(branch: branch) }
+    public var message: String {
+        into ? CurrentBranchMenuText.intoMessage(target: branch, current: current) : MergeSheetText.alertMessage(branch: branch, current: current)
+    }
     public var hasChooser: Bool { !(choices?.isEmpty ?? true) }
 
     /// The alert's frame, centred in a window of `size` (30 taller with the
@@ -39,8 +44,8 @@ extension SourceControlShellModel {
 
     /// The merge confirmation for `branch`; with `choices`, a pop-up to pick
     /// the branch.
-    public func presentMergeAlert(branch: String, choices: [String]? = nil) {
-        mergeAlert = MergeAlertState(branch: branch, current: snapshot.currentBranch ?? "HEAD", choices: choices)
+    public func presentMergeAlert(branch: String, choices: [String]? = nil, into: Bool = false) {
+        mergeAlert = MergeAlertState(branch: branch, current: snapshot.currentBranch ?? "HEAD", choices: choices, into: into)
     }
 
     /// Integrate ▸ Merge…: the alert for the branch selected in the
@@ -69,7 +74,7 @@ extension SourceControlShellModel {
         guard let a = mergeAlert else { return }
         mergeAlert = nil
         isMerging = true
-        perform(.merge(a.branch))
+        perform(a.into ? .mergeInto(a.branch) : .merge(a.branch))
     }
 
     /// The alert's Cancel (Escape).
@@ -90,6 +95,11 @@ extension SourceControlShellModel {
                                          fields: [.init(label: "File", placeholder: "Path of the patch file",
                                                         text: (folder as NSString).appendingPathComponent("\(name) stash.patch"))],
                                          button: "Export")
+        case .mergeFromBranch, .mergeIntoBranch:
+            // P-136: the merge alert with a pop-up of the other local branches.
+            let branches = mergeableBranches
+            guard let first = branches.first else { return }
+            presentMergeAlert(branch: first, choices: branches, into: action == .mergeIntoBranch)
         // Merge “c” into “b”…, New “repo” Remote… and Add Existing Remote…
         // are disabled in the branch menu (§1.1).
         default: break

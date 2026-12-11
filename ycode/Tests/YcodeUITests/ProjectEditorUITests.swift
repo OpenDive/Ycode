@@ -83,18 +83,19 @@ import YcodeProject
         #expect(!pe.settingsLines.contains(.setting("PRODUCT_NAME")))
         pe.collapsedSettingSections = []
 
-        // Levels: Setting | Resolved | target | project | platform default.
+        // Levels: Setting | Resolved | target | project (P-101: no platform default).
         pe.filter = .all
         pe.search = "SWIFT_OPTIMIZATION_LEVEL"
         pe.settingsView = .levels
-        #expect(pe.settingsTable.tableColumns.map(\.title) == ["Setting", "Resolved", "App", "App", "iOS Default"])
+        #expect(pe.settingsTable.tableColumns.map(\.title) == ["Setting", "Resolved", "App", "App"])
         let opt = try #require(pe.settingsLines.firstIndex(of: .setting("SWIFT_OPTIMIZATION_LEVEL")))
         #expect(pe.hasMultipleValues("SWIFT_OPTIMIZATION_LEVEL"))
         #expect(pe.settingsCellText(row: opt, column: "resolved") == ProjectEditorModel.multipleValues)
         pe.expandedSettings = ["SWIFT_OPTIMIZATION_LEVEL"]
         #expect(pe.settingsLines.contains(.configuration(setting: "SWIFT_OPTIMIZATION_LEVEL", name: "Debug")))
         let dbg = try #require(pe.settingsLines.firstIndex(of: .configuration(setting: "SWIFT_OPTIMIZATION_LEVEL", name: "Release")))
-        #expect(pe.settingsCellText(row: dbg, column: "resolved") == "-O")
+        // P-101: title-cased values.
+        #expect(pe.settingsCellText(row: dbg, column: "resolved") == "Optimize for Speed [-O]")
         // The providing level's cell is outlined.
         let projectCol = try #require(pe.settingsTable.tableColumns.first { $0.identifier.rawValue == "project" })
         let outlined = pe.tableView(pe.settingsTable, viewFor: projectCol, row: dbg) as? NSTextField
@@ -128,14 +129,22 @@ import YcodeProject
         let lib = pe.capabilityLibrary()
         _ = lib.view
         #expect(lib.title == "Capabilities")
-        #expect(lib.items.map(\.rawValue) == lib.items.map(\.rawValue).sorted())
-        #expect(lib.error?.first == "Error Loading Capabilities" && !lib.footer.isHidden)
-        lib.filter = "connections"
-        #expect(lib.items == [.incomingNetwork, .outgoingNetwork])
-        lib.select(.outgoingNetwork)
-        #expect(lib.detailName.stringValue == "Outgoing Connections (Client)" && !lib.detailText.stringValue.isEmpty && lib.detailIcon.image != nil)
+        // P-099: the reference's list for the target's platform, in its
+        // order (workflows-observed.md §5).
+        #expect(lib.items.map(\.name) == CapabilityCatalog.library(platforms: lib.platforms).map(\.name))
+        #expect(lib.items.count > 30 && lib.selected?.name == lib.items.first?.name)
+        #expect(lib.error?.first == "Error Loading Capabilities" && !lib.footerBar.isHidden)
+        #expect(lib.footerHeading.font?.fontDescriptor.symbolicTraits.contains(.bold) == true)
+        #expect(lib.view.frame.size == NSSize(width: 681, height: 504) && lib.table.rowHeight == 48)
+        #expect(lib.searchField.placeholderString == "Capabilities" && !lib.searchField.isBordered)
+        lib.filter = "iCloud"
+        #expect(lib.items.first?.name == "iCloud" && lib.items.allSatisfy { $0.name.contains("iCloud") })
+        lib.select(named: "iCloud")
+        #expect(lib.detailName.stringValue == "iCloud" && !lib.detailText.stringValue.isEmpty && lib.detailIcon.image != nil)
+        #expect(lib.detailNote.stringValue == CapabilityCatalog.serviceNote && !lib.detailNote.isHidden)
         lib.setLayout(.grid)
         #expect(lib.layout == .grid && !lib.grid.isHidden)
+        lib.filter = ""
     }
 
     @Test func buildPhaseMenuAndTrash() throws {

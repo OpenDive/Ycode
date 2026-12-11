@@ -5,6 +5,7 @@ import Testing
 import YcodeBuild
 @testable import YcodeIDECore
 @testable import YcodeUI
+import YcodeSubprocess
 import YcodeWorkspace
 
 private let worktree = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
@@ -61,8 +62,9 @@ private let worktree = URL(fileURLWithPath: #filePath).deletingLastPathComponent
         p.arguments = ["-x", "-o", "-l\(w.windowNumber)", dir.appendingPathComponent("macos-\(name).png").path]
         let url = dir.appendingPathComponent("macos-\(name).png")
         YcodeOffscreenOpaqueDuringCapture(w) {
-            try? p.run()
-            p.waitUntilExit()
+            let pExit = ProcessExit(of: p)
+            let pRan = (try? p.run()) != nil
+            if pRan { pExit.wait() }
         }
         // Without screen-capture access the window is drawn offscreen
         // instead (its frame view: the popover's or panel's material as

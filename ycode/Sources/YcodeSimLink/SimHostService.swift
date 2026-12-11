@@ -200,6 +200,7 @@ public final class SimHostService: @unchecked Sendable {
             var r = LinkResponse(ok: true)
             r.log = devices.logTail(d, lines: req.lines ?? 50)
             return r
+        case "net": return netRequest(req)
         case "upload":
             guard let app = req.app, isSafeName(app), app.hasSuffix(".app"), let size = req.size, size > 0, size < 4 << 30 else {
                 return .failure("upload needs an app name (X.app) and a size")

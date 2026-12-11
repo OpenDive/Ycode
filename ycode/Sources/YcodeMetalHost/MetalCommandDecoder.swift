@@ -435,7 +435,8 @@ public struct MetalCommandDecoder {
     func noteShortBaseInstanceHigh(_ rec: MetalRecord) {
         guard Self.shortBaseInstanceHighLogged < 8, let log = Self.anomalyLog else { return }
         Self.shortBaseInstanceHighLogged += 1
-        log("metal: render record op 29 with bytes in the high half of its base-instance word (ignored): body "
+        log("metal: render record op 29 with stale bytes in the high half of its base-instance word (not written by the guest "
+            + "driver; the base instance is the low half, as on the reference: visionos.md §9 Q24): body "
             + rec.body.map { String(format: "%02x", $0) }.joined())
     }
 

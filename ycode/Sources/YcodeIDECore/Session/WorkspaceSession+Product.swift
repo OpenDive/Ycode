@@ -352,9 +352,10 @@ enum SDKInfo {
             guard let out = try? SpawnPipe(childReads: false) else { return nil }
             p.standardOutput = out.childEnd
             p.standardError = FileHandle.nullDevice
+            let exited = ProcessExit(of: p)
             guard (try? p.runWithSignalsUnblocked(closingChildEndsOf: out)) != nil else { return nil }
             let data = out.fileHandleForReading.readDataToEndOfFile()
-            p.waitUntilExit()
+            exited.wait()
             let s = String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
             return p.terminationStatus == 0 && !s.isEmpty ? s : nil
         }

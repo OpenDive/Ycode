@@ -44,7 +44,7 @@ import YcodeDeviceModel
         // The row's context menu: Shut Down / Restart / Force Shut Down, Open
         // in New Window, the poses in the reference's words, rotation, erase.
         let menu = c.contextMenu(forRow: 0)
-        #expect(menu.items.map(\.title) == ["Shut Down", "Restart", "Force Shut Down", "", "Open in New Window", "",
+        #expect(menu.items.map(\.title) == ["Shut Down", "Restart", "Force Shut Down", "", "Open in New Window", "Share…", "",
                                             "Closed", "Partially Open", "Open", "Rotate Left", "Rotate Right", "", DevicesController.eraseTitle])
         let item = { (t: String) in menu.items.first { $0.title == t }! }
         #expect(item("Open").state == .on && item("Closed").state == .off && item("Closed").isEnabled)
@@ -58,7 +58,7 @@ import YcodeDeviceModel
         // An iPad row has none of it.
         c.select(row: 1)
         #expect(!c.foldControlsShown && !c.foldControlsEnabled)
-        #expect(c.contextMenu(forRow: 1).items.map(\.title) == ["Shut Down", "Restart", "Force Shut Down", "", "Open in New Window", "",
+        #expect(c.contextMenu(forRow: 1).items.map(\.title) == ["Shut Down", "Restart", "Force Shut Down", "", "Open in New Window", "Share…", "",
                                                                 DevicesController.eraseTitle])
         #expect(c.fold(to: 90) == nil && !c.performWithoutDisplay(.poseOpen))
     }

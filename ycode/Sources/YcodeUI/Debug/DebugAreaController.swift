@@ -16,14 +16,10 @@ public final class VariableNode: NSObject {
 /// and the console (right). See `specs/ide/workspace-window.md` §Debug area.
 @MainActor
 public final class DebugAreaController: NSViewController, NSOutlineViewDataSource, NSOutlineViewDelegate {
-    /// Debug-bar buttons: (symbol, tooltip, action).
-    public static let barButtons: [(String, String, String)] = [
-        ("tag", "Activate or deactivate breakpoints", "toggleBreakpointsActive:"),
-        ("play", "Continue program execution", "pauseOrContinue:"),
-        ("arrow.turn.down.right", "Step over", "stepOver:"),
-        ("arrow.down.to.line", "Step into", "stepInto:"),
-        ("arrow.up.to.line", "Step out", "stepOut:"),
-    ] + extraBarButtons
+    /// Debug-bar buttons: (symbol, help, action), in the reference's order
+    /// (`DebugBarTable`, `workflows-observed.md` §8). Their names are
+    /// `DebugBarTable.items`' (`barButtonNames`).
+    public static let barButtons: [(String, String, String)] = DebugBarTable.items.map { ($0.symbol, $0.help, $0.action) }
 
     public private(set) var roots: [VariableNode] = []
     private var prefsObserver: NSObjectProtocol?
@@ -32,7 +28,7 @@ public final class DebugAreaController: NSViewController, NSOutlineViewDataSourc
     public func applyTheme() {
         consoleView.font = Theme.consoleFont
         consoleView.textColor = Theme.consoleTextColor
-        consoleView.backgroundColor = Theme.consoleBackgroundColor
+        applyPaneLook()   // +Look.swift (P-127): the panes' #262525 fill
         consoleField.font = Theme.consoleFont
         bottomBarBackdrop?.themeChanged()
     }
@@ -41,8 +37,8 @@ public final class DebugAreaController: NSViewController, NSOutlineViewDataSourc
     public var consoleFont: NSFont? { _ = view; return consoleView.font }
     /// Fetches a variable's children by reference (set by the window).
     public var loadChildren: ((Int) async -> [Variable])?
-    private let varsOutline = NSOutlineView()
-    let consoleView = NSTextView()
+    let varsOutline = NSOutlineView()
+    let consoleView = ConsoleTextView()   // +Look.swift: the history area (P-127)
     /// The console's input line (after the `(lldb)` prompt).
     public let consoleField = NSTextField(string: "")
     let filterPopUp = NSPopUpButton(frame: .zero, pullsDown: false)
@@ -61,6 +57,8 @@ public final class DebugAreaController: NSViewController, NSOutlineViewDataSourc
     /// The variables view's Registers toggle.
     public let registersCheck = NSButton(checkboxWithTitle: "Registers", target: nil, action: nil)
     let frameLabel = NSTextField(labelWithString: "")
+    /// The paused path as three pop-up menus (DebugBarPathView.swift, P-129).
+    let pathView = DebugBarPathView()
     /// Debug bar, right: "Line: N Col: N" and the show/hide toggle.
     public let positionLabel = NSTextField(labelWithString: "")
     /// The debug bar (with its top hairline). The window places it under
@@ -129,6 +127,8 @@ public final class DebugAreaController: NSViewController, NSOutlineViewDataSourc
     public internal(set) var variableBadges: [String: String] = [:]
     let variablesSpinner = NSProgressIndicator()
     public internal(set) var backtraceInEditor = false
+    /// The last capture note shown (Debug View Hierarchy, Memory Graph).
+    public internal(set) var lastCaptureNote: String?
     /// Variables bottom bar (reference-ui.md §5): scope pop-up, two
     /// toggles, filter.
     public let scopePopUp = NSPopUpButton(frame: .zero, pullsDown: false)
@@ -162,13 +162,25 @@ public final class DebugAreaController: NSViewController, NSOutlineViewDataSourc
     /// button (reference-ui-5.md §8.1, §8.3).
     public private(set) var variablesBarStack: NSStackView?
     public private(set) var consoleBarStack: NSStackView?
+    /// The area's root and the command line (P-127, +Look.swift).
+    var paneRoot: NSView?
+    var promptRow: NSStackView?
+    var promptLabel: NSTextField?
+    /// Whether the prompt shows its paused band (§8).
+    public internal(set) var promptPaused = false
+    /// Whether the debug bar has its session fill (§8).
+    var isDebugBarSolid = false
+    /// The console's rows with their entries, for the history area (set
+    /// by the window).
+    public var consoleRowsProvider: (() -> [ConsoleRow])?
     public private(set) var printDescriptionButton: NSButton?
     /// The bars' items left to right, by tooltip (tests).
     public var variablesBarTitles: [String] { _ = view; return variablesBarStack?.arrangedSubviews.map { $0.toolTip ?? "" } ?? [] }
     public var consoleBarTitles: [String] { _ = view; return consoleBarStack?.arrangedSubviews.map { $0.toolTip ?? "" } ?? [] }
 
     public override func loadView() {
-        let root = NSView()
+        let root = DebugPaneFillView()   // +Look.swift (P-127)
+        paneRoot = root
         let bar = NSStackView()
         bar.orientation = .horizontal
         bar.spacing = 10
@@ -176,9 +188,11 @@ public final class DebugAreaController: NSViewController, NSOutlineViewDataSourc
         // the editor at 290; editor-area.md F.9).
         bar.edgeInsets = NSEdgeInsets(top: 0, left: Self.breakpointsToggleLeading, bottom: 0, right: 8)
         for (symbol, tip, action) in Self.barButtons {
-            let b = NSButton(image: NSImage(systemSymbolName: symbol, accessibilityDescription: tip)!, target: nil, action: Selector(action))
+            let name = DebugBarTable.items.first { $0.action == action }?.name ?? tip
+            let b = NSButton(image: NSImage(systemSymbolName: symbol, accessibilityDescription: name)!, target: nil, action: Selector(action))
             b.isBordered = false
             b.toolTip = tip
+            b.setAccessibilityLabel(name)
             b.contentTintColor = .secondaryLabelColor
             if Self.extraBarButtons.contains(where: { $0.2 == action }) { b.target = self }
             if Self.placeholderBarActions.contains(action) {
@@ -201,6 +215,7 @@ public final class DebugAreaController: NSViewController, NSOutlineViewDataSourc
         frameLabel.font = .systemFont(ofSize: 11)
         frameLabel.textColor = .secondaryLabelColor
         bar.addArrangedSubview(frameLabel)
+        bar.addArrangedSubview(pathView)
         bar.addArrangedSubview(reviewSlot)
         let spacer = NSView()
         spacer.setContentHuggingPriority(.init(1), for: .horizontal)
@@ -237,14 +252,15 @@ public final class DebugAreaController: NSViewController, NSOutlineViewDataSourc
         let consoleScroll = NSScrollView()
         consoleScroll.documentView = consoleView
         consoleScroll.hasVerticalScroller = true
-        let prompt = NSTextField(labelWithString: "(lldb)")
+        let prompt = NSTextField(labelWithString: DebugAreaLook.prompt.trimmingCharacters(in: .whitespaces))
         prompt.font = Theme.boldFont
         prompt.textColor = .secondaryLabelColor
+        promptLabel = prompt
         consoleField.font = Theme.font
         consoleField.isBordered = false
         consoleField.drawsBackground = false
         consoleField.focusRingType = .none
-        consoleField.placeholderString = "LLDB command or expression"
+        consoleField.placeholderString = DebugAreaLook.promptPlaceholder   // P-127: "(lldb)" alone
         consoleField.delegate = self
         filterPopUp.addItems(withTitles: ConsoleEntry.Filter.allCases.map(\.rawValue))
         filterPopUp.controlSize = .small
@@ -254,6 +270,8 @@ public final class DebugAreaController: NSViewController, NSOutlineViewDataSourc
         let inputRow = NSStackView(views: [prompt, consoleField])
         inputRow.spacing = 6
         inputRow.edgeInsets = NSEdgeInsets(top: 2, left: 6, bottom: 2, right: 6)
+        promptRow = inputRow
+        stylePromptField(inputRow)   // +Look.swift (P-127): on a green field
         func icon(_ b: NSButton, _ symbol: String, _ tip: String, _ sel: Selector, toggle: Bool) {
             b.image = NSImage(systemSymbolName: symbol, accessibilityDescription: tip)
             b.isBordered = false
@@ -285,8 +303,10 @@ public final class DebugAreaController: NSViewController, NSOutlineViewDataSourc
         consoleBarStack = consoleBar
         consoleBar.edgeInsets = NSEdgeInsets(top: 0, left: Self.bottomBarSideInset, bottom: 0, right: Self.bottomBarSideInset)
         consoleBar.heightAnchor.constraint(equalToConstant: Self.bottomBarHeight).isActive = true
-        // §7 (D1): the command-entry line shows only during a debug session.
-        let inputRule = NSBox.hairline()
+        // §7 (D1): the command-entry line shows only during a debug session,
+        // under the history's 1-point divider (§8, +Look.swift).
+        let inputRule = ConsoleDividerView()
+        inputRule.heightAnchor.constraint(equalToConstant: CGFloat(DebugAreaLook.historyDividerWidth)).isActive = true
         consoleInputViews = [inputRule, inputRow]
         for v in consoleInputViews { v.isHidden = true }
         // liquid-glass.md §2.6: no separator line above the bottom bars
@@ -342,6 +362,12 @@ public final class DebugAreaController: NSViewController, NSOutlineViewDataSourc
         variablesFilter.target = self
         variablesFilter.action = #selector(variablesFilterChanged)
         scopePopUp.widthAnchor.constraint(equalToConstant: 76).isActive = true
+        // §8: the bars' filters are 182 × 24, placeholder "Filter".
+        for f in [variablesFilter, consoleSearch] {
+            f.placeholderString = DebugAreaLook.barFilterPlaceholder
+            f.widthAnchor.constraint(equalToConstant: DebugAreaLook.barFilterSize.width).withPriority(.defaultHigh).isActive = true
+            f.heightAnchor.constraint(equalToConstant: DebugAreaLook.barFilterHeight).isActive = true
+        }
         variablesFilter.setContentHuggingPriority(.init(1), for: .horizontal)
         consoleSearch.setContentHuggingPriority(.init(1), for: .horizontal)
         filterPopUp.setContentCompressionResistancePriority(.init(100), for: .horizontal)
@@ -635,7 +661,7 @@ public final class DebugAreaController: NSViewController, NSOutlineViewDataSourc
         consoleView.string = f.isEmpty ? consoleRaw
             : consoleRaw.split(separator: "\n", omittingEmptySubsequences: false).filter { $0.localizedCaseInsensitiveContains(f) }.joined(separator: "\n")
         applyTheme()
-        highlightKilledLine()
+        markConsoleHistory(filtered: !f.isEmpty)   // +Look.swift (§8)
         consoleView.scrollToEndOfDocument(nil)
     }
 
@@ -649,6 +675,7 @@ public final class DebugAreaController: NSViewController, NSOutlineViewDataSourc
     /// (`editor-area.md` F.9, checklist row 110).
     public func setBreakpointsActive(_ active: Bool) {
         guard let b = breakpointsToggle else { return }
+        b.toolTip = DebugBarTable.breakpointsHelp(active: active)   // §8: "Deactivate Breakpoints"
         b.image = BreakpointsToggleGlyph.image(active: active)
         b.contentTintColor = active ? .controlAccentColor : .secondaryLabelColor
         b.state = active ? .on : .off
@@ -658,15 +685,24 @@ public final class DebugAreaController: NSViewController, NSOutlineViewDataSourc
     public func setPaused(_ paused: Bool) {
         guard let b = pauseContinueButton else { return }
         b.image = NSImage(systemSymbolName: paused ? "play" : "pause", accessibilityDescription: nil)
-        b.toolTip = paused ? "Continue program execution" : "Pause program execution"
+        b.toolTip = paused ? DebugBarTable.continueItem.help : DebugBarTable.pauseHelp
+        setPromptPaused(paused)   // +Look.swift (§8): the prompt's band
+        b.setAccessibilityLabel(paused ? DebugBarTable.continueItem.name : DebugBarTable.pauseName)
     }
 
-    /// Continue and the step buttons show only during a debug session;
-    /// the breakpoint toggle is always there (reference-ui.md §2). So does
-    /// the console's command-entry line (reference-ui-6.md §7, D1).
+    /// Continue, the steps and the extras show only during a debug
+    /// session; after it the bar keeps the Breakpoints button, Line/Col,
+    /// the branch and the area toggle (§8). So does the console's
+    /// command-entry line (reference-ui-6.md §7, D1).
     public func setDebugging(_ on: Bool) {
         _ = view
-        for b in barButtonViews where b.action != Selector(("toggleBreakpointsActive:")) { b.isHidden = !on }
+        for b in barButtonViews {
+            let shows = DebugBarTable.shows(b.action.map(NSStringFromSelector) ?? "", debugging: on)
+            if b.isHidden == shows { b.isHidden = !shows }
+        }
+        if !on { pathView.apply(nil); frameLabel.stringValue = "" }
+        isDebugBarSolid = on
+        applyDebugBarFill()   // +Look.swift (§8: #252525)
         for v in consoleInputViews where v.isHidden == on { v.isHidden = !on }
     }
 

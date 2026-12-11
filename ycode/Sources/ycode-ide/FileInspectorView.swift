@@ -151,7 +151,7 @@ struct FileInspectorView: View {
                 key(r.key, c)
                 value(r.value, c, key: r.key).frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
             }
-        case .tags, .button, .membership:
+        case .tags, .button, .membership, .checkboxes:
             // Across the content.
             value(r.value, c, key: r.key).frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
         case .text(let s) where r.key.isEmpty:
@@ -212,6 +212,7 @@ struct FileInspectorView: View {
                     if let model {
                         ForEach(Array(model.inspectorPopUpItems(key, title: s).enumerated()), id: \.offset) { pair in
                             Button(pair.element) { model.chooseInspectorPopUp(key, title: s, index: pair.offset) }
+                                .disabled(!model.inspectorPopUpItemEnabled(key, title: s, index: pair.offset))
                         }
                     }
                 } label: {
@@ -309,7 +310,62 @@ struct FileInspectorView: View {
                 .padding(.horizontal, CGFloat(ResourceInspectorRhythm.localizeInset))
         case .membership(let members):
             MembershipBox(members: members, model: model)
+        case .checkbox(let title, let on, let enabled):
+            // Project Document's Encoding and Decoding (P-090): a small
+            // checkbox and its title.
+            Button { model?.toggleInspectorCheckbox(key, on: !on) } label: {
+                HStack(spacing: 4) {
+                    InspectorCheckBox(state: on ? .on : .off, enabled: enabled)
+                    Text(verbatim: title).font(ShellFonts.small).tracking(ShellFonts.smallTracking)
+                        .foregroundStyle(enabled ? c.inspectorText : c.inspectorDimmed).lineLimit(1)
+                }
+            }
+            .buttonStyle(.plain)
+            .disabled(!enabled || model == nil)
+            .accessibilityLabel(title)
+            .shellTarget("inspector checkbox \(key)")
+            .padding(.vertical, 3)
+        case .textField(let s):
+            // Organization and Class Prefix: a 140-point field, written when
+            // editing ends (Return or focus leaving), as macOS.
+            InlineField(text: s) { model?.setInspectorTextField(key, to: $0) }
+                .frame(width: Self.projectFieldWidth, height: 19, alignment: .leading)
+                .padding(.vertical, 2)
+                .shellTarget("inspector field \(key)")
+        case .checkboxes(let checks, _):
+            // Target Membership for several files (P-091,
+            // `workflows-observed.md` §4): a checkbox per target (mixed when
+            // only some of the files are in it), the target's glyph, its
+            // name and "Default", over the Add / Remove / Edit bar.
+            FilesMembershipBox(checks: checks, model: model)
         }
+    }
+
+    /// Organization and Class Prefix fields' width (the macOS fields').
+    static let projectFieldWidth: CGFloat = 140
+}
+
+/// A small checkbox: empty, checked, or mixed (a dash), 12 points.
+struct InspectorCheckBox: View {
+    var state: InspectorCheck.State
+    var enabled: Bool
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        let c = ShellColors(scheme)
+        let filled = state != .off
+        ZStack {
+            RoundedRectangle(cornerRadius: 3, style: .continuous)
+                .fill(filled ? (enabled ? c.accent : c.inspectorDimmed) : c.inspectorPopUpFill)
+            RoundedRectangle(cornerRadius: 3, style: .continuous)
+                .stroke(filled ? Color.clear : c.inspectorTableBorder, lineWidth: 1)
+            if state == .on {
+                Image(systemName: "checkmark").font(.system(size: 8, weight: .bold)).foregroundStyle(Color.white)
+            } else if state == .mixed {
+                Rectangle().fill(Color.white).frame(width: 6, height: 1.5)
+            }
+        }
+        .frame(width: 12, height: 12)
     }
 }
 
@@ -429,10 +485,92 @@ struct InspectorNameField: View {
             .font(ShellFonts.small)
             .foregroundStyle(c.inspectorText)
             .onAppear { text = name }
+            // Several files: empty, with the "Multiple Values" placeholder
+            // (§4, P-091).
+            .overlay(alignment: .leading) {
+                if text.isEmpty && model.inspectedFiles.count > 1 {
+                    Text(verbatim: WorkspaceShellModel.multipleValuesText).font(ShellFonts.small)
+                        .foregroundStyle(c.inspectorDimmed).allowsHitTesting(false)
+                }
+            }
             .onChange(of: name) { _, n in text = n }
             .onSubmit { if !model.renameInspectedFile(to: text) { text = name } }
+            .disabled(model.inspectedFiles.count > 1)   // several files: disabled, as the macOS field
             .accessibilityLabel("Name")
             .shellTarget("inspector name")
+    }
+}
+
+/// Target Membership for several files (P-091): checkbox rows over the
+/// Add / Remove / Edit bar with the reference's helps. Add lists the targets
+/// not yet holding every file (the reference's "Choose Targets" sheet, 432 ×
+/// 266, is not drawn yet); Remove and Edit are disabled, as observed.
+struct FilesMembershipBox: View {
+    var checks: [InspectorCheck]
+    var model: WorkspaceShellModel?
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        let c = ShellColors(scheme)
+        let buttons = WorkspaceShellModel.membershipButtons
+        VStack(alignment: .leading, spacing: 0) {
+            VStack(alignment: .leading, spacing: 4) {
+                ForEach(checks, id: \.id) { check in
+                    Button { model?.toggleFilesMembership(check.id) } label: {
+                        HStack(spacing: 5) {
+                            InspectorCheckBox(state: check.state, enabled: check.enabled)
+                            Image(systemName: check.symbol).font(.system(size: 11)).foregroundStyle(c.accent).frame(width: 14, height: 14)
+                            // The name over "Default", as the macOS table.
+                            VStack(alignment: .leading, spacing: 0) {
+                                Text(verbatim: check.title).font(ShellFonts.small).tracking(ShellFonts.smallTracking)
+                                    .foregroundStyle(check.enabled ? c.inspectorText : c.inspectorDimmed).lineLimit(1)
+                                Text(verbatim: MultipleFileInspector.membershipKind).font(Font.system(size: 10)).foregroundStyle(c.secondaryLabel).lineLimit(1)
+                            }
+                            Spacer(minLength: 4)
+                        }
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(!check.enabled || model == nil)
+                    .help(MultipleFileInspector.membershipHelp(check.title))
+                    .accessibilityLabel(check.title)
+                    .shellTarget("membership check \(check.title)")
+                }
+            }
+            .padding(.horizontal, 6)
+            .padding(.top, 4)
+            .frame(maxWidth: .infinity, minHeight: MembershipBox.rowsHeight, maxHeight: MembershipBox.rowsHeight, alignment: .topLeading)
+            .clipped()
+            Hairline(color: c.inspectorTableBorder)
+            HStack(spacing: 2) {
+                Menu {
+                    ForEach(checks.filter { $0.state != .on && $0.enabled }, id: \.id) { check in
+                        Button(check.title) { model?.toggleFilesMembership(check.id) }
+                    }
+                } label: {
+                    Image(systemName: "plus").font(.system(size: 10)).frame(width: 20)
+                }
+                .menuStyle(.borderlessButton)
+                .fixedSize()
+                .disabled(model == nil)
+                .help(buttons[0].1)
+                .accessibilityLabel(buttons[0].0)
+                .shellTarget("membership add")
+                Rectangle().fill(c.inspectorTableBorder).frame(width: 1, height: 13)
+                Image(systemName: "minus").font(.system(size: 10)).frame(width: 20).foregroundStyle(c.inspectorDimmed)
+                    .help(buttons[1].1)
+                    .accessibilityLabel(buttons[1].0)
+                Rectangle().fill(c.inspectorTableBorder).frame(width: 1, height: 13)
+                PencilGlyph(color: c.inspectorDimmed).frame(width: 20, height: 12)
+                    .help(buttons[2].1)
+                    .accessibilityLabel(buttons[2].0)
+                Spacer()
+            }
+            .foregroundStyle(c.inspectorText)
+            .padding(.horizontal, 4)
+            .frame(height: 19)
+        }
+        .frame(maxWidth: .infinity, minHeight: 110, maxHeight: 110)
+        .overlay { Rectangle().stroke(c.inspectorTableBorder, lineWidth: 1) }
     }
 }
 

@@ -2,91 +2,95 @@ import AppKit
 import YcodeBuild
 import YcodeIDECore
 
-/// A row of the build log outline: a target section, a step, or an issue.
-final class BuildLogNode: NSObject {
-    let title: String
-    var subtitle: String?
-    var badge: String?
-    var transcript: [String] = []
-    var severity: Diagnostic.Severity?
-    var isSection = false
-    var children: [BuildLogNode] = []
-    init(title: String) { self.title = title }
-
-    static func make(_ sections: [BuildLogSection], subtitle: String) -> [BuildLogNode] {
-        func step(_ s: BuildLogStep) -> BuildLogNode {
-            let n = BuildLogNode(title: s.displayTitle)
-            n.badge = s.badge
-            n.transcript = s.transcript
-            n.children = s.children.map(step) + s.issues.map { d in
-                let i = BuildLogNode(title: d.message)
-                i.severity = d.severity
-                return i
-            }
-            return n
-        }
-        return sections.map { sec in
-            let n = BuildLogNode(title: sec.title)
-            n.isSection = true
-            n.subtitle = subtitle
-            n.children = sec.steps.map(step)
-            return n
-        }
-    }
-}
-
-/// The build log (reference-ui-2.md §5): a scope bar, one section per
-/// target with nested steps (badges and transcript buttons), and a footer.
+/// The build log (P-122, as measured in `workflows-observed.md` §7): a
+/// 27-point scope bar ("All" | "Recent", "All Messages" | "All Issues" |
+/// "Errors Only" as toggles with pills, then "Export…" and the filter at
+/// the right) over the log on #262626 (light #FFFFFF): for a clean build
+/// under the default scope only the 42-point summary row; for a failed one
+/// the target row, its steps, tasks and messages, then the summary. The
+/// rows are `BuildLogPage`'s, as on Linux.
 @MainActor
-public final class BuildLogView: NSView, NSOutlineViewDataSource, NSOutlineViewDelegate {
+public final class BuildLogView: NSView, NSTableViewDataSource, NSTableViewDelegate {
     public let report: BuildReport
-    public let scope = NSSegmentedControl(labels: ["All", "Recent"], trackingMode: .selectOne, target: nil, action: nil)
-    public let kind = NSSegmentedControl(labels: ["All Messages", "All Issues", "Errors Only"], trackingMode: .selectOne, target: nil, action: nil)
+    public let scope = BuildLogToggleGroup(BuildLogChrome.scopeToggles)
+    public let kind = BuildLogToggleGroup(BuildLogChrome.messageToggles)
+    public let export = BuildLogExportButton()
+    /// The filter field (177 × 24).
     public let filter = NSSearchField()
-    let outline = NSOutlineView()
-    let sections: [BuildLogSection]
-    var nodes: [BuildLogNode] = []
-    /// Steps whose transcript is shown.
-    var expandedTranscripts: Set<ObjectIdentifier> = []
+    /// The scope bar and its bottom separator.
+    public let bar: NSView = BuildLogFillView(BuildLogChrome.barBackground)
+    let barSeparator = BuildLogFillView(BuildLogChrome.barSeparator)
+    let groupSeparator = BuildLogFillView(BuildLogChrome.barSeparator)
+    public let table = NSTableView()
+    let scroll = NSScrollView()
+    /// Open rows and shown transcripts (scope, messages and the filter's
+    /// text come from the controls).
+    var state = BuildLogPage()
+    /// The rows drawn.
+    public private(set) var rows: [BuildLogPage.Row] = []
 
     public init(report: BuildReport) {
         self.report = report
-        sections = BuildLogModel.sections(report)
         super.init(frame: NSRect(x: 0, y: 0, width: 800, height: 500))
-        scope.selectedSegment = 0
-        kind.selectedSegment = 1
-        for c in [scope, kind] as [NSControl] { c.target = self; c.action = #selector(refresh); c.controlSize = .small }
-        filter.placeholderString = "Filter"
+        scope.selectedSegment = BuildLogPage.defaultScope.rawValue
+        kind.selectedSegment = BuildLogPage.defaultMessages.rawValue
+        for g in [scope, kind] { g.onChange = { [weak self] in self?.refresh() } }
+        filter.placeholderString = BuildLogChrome.filterPlaceholder
         filter.controlSize = .small
+        filter.sendsSearchStringImmediately = true
         filter.target = self
         filter.action = #selector(refresh)
-        let export = NSButton(title: "Export…", target: self, action: #selector(exportLog))
-        export.controlSize = .small
-        export.bezelStyle = .push
-        let bar = NSStackView(views: [scope, kind, export, filter])
-        bar.spacing = 10
-        bar.edgeInsets = NSEdgeInsets(top: 6, left: 10, bottom: 6, right: 10)
+        filter.setAccessibilityLabel(BuildLogChrome.filterPlaceholder)
+        export.target = self
+        export.action = #selector(exportLog)
         let col = NSTableColumn(identifier: .init("step"))
-        outline.addTableColumn(col)
-        outline.outlineTableColumn = col
-        outline.headerView = nil
-        outline.usesAutomaticRowHeights = true
-        outline.dataSource = self
-        outline.delegate = self
-        let scroll = NSScrollView()
-        scroll.documentView = outline
+        col.resizingMask = .autoresizingMask
+        table.addTableColumn(col)
+        table.headerView = nil
+        table.columnAutoresizingStyle = .uniformColumnAutoresizingStyle
+        table.intercellSpacing = NSSize(width: 0, height: 0)
+        table.selectionHighlightStyle = .regular
+        table.style = .plain
+        table.usesAlternatingRowBackgroundColors = false
+        table.gridStyleMask = []
+        table.backgroundColor = BuildLogFillView.color(BuildLogChrome.logBackground)
+        table.dataSource = self
+        table.delegate = self
+        scroll.documentView = table
         scroll.hasVerticalScroller = true
-        let footer = footerView()
-        for v in [bar, scroll, footer] {
+        scroll.drawsBackground = true
+        scroll.backgroundColor = table.backgroundColor
+        scroll.automaticallyAdjustsContentInsets = false
+        for v in [scope, groupSeparator, kind, export, filter, barSeparator] as [NSView] {
+            v.translatesAutoresizingMaskIntoConstraints = false
+            bar.addSubview(v)
+        }
+        for v in [bar, scroll] {
             v.translatesAutoresizingMaskIntoConstraints = false
             addSubview(v)
         }
+        let inset = CGFloat(BuildLogChrome.barInset), gap = CGFloat(BuildLogChrome.groupSeparatorGap)
+        // The editor runs under the translucent bottom bar: the rows end at
+        // the safe area, above the bar (P-122 phase 2).
+        let safe = safeAreaLayoutGuide
         NSLayoutConstraint.activate([
             bar.topAnchor.constraint(equalTo: topAnchor), bar.leadingAnchor.constraint(equalTo: leadingAnchor),
-            bar.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor),
+            bar.trailingAnchor.constraint(equalTo: trailingAnchor), bar.heightAnchor.constraint(equalToConstant: CGFloat(BuildLogChrome.barHeight)),
+            scope.leadingAnchor.constraint(equalTo: bar.leadingAnchor, constant: inset), scope.centerYAnchor.constraint(equalTo: bar.centerYAnchor),
+            groupSeparator.leadingAnchor.constraint(equalTo: scope.trailingAnchor, constant: gap),
+            groupSeparator.centerYAnchor.constraint(equalTo: bar.centerYAnchor),
+            groupSeparator.widthAnchor.constraint(equalToConstant: 1),
+            groupSeparator.heightAnchor.constraint(equalToConstant: CGFloat(BuildLogChrome.groupSeparatorHeight)),
+            kind.leadingAnchor.constraint(equalTo: groupSeparator.trailingAnchor, constant: gap), kind.centerYAnchor.constraint(equalTo: bar.centerYAnchor),
+            filter.trailingAnchor.constraint(equalTo: bar.trailingAnchor, constant: -inset), filter.centerYAnchor.constraint(equalTo: bar.centerYAnchor),
+            filter.widthAnchor.constraint(equalToConstant: CGFloat(BuildLogChrome.filterSize.width)),
+            filter.heightAnchor.constraint(equalToConstant: CGFloat(BuildLogChrome.filterSize.height)),
+            export.trailingAnchor.constraint(equalTo: filter.leadingAnchor, constant: -inset), export.centerYAnchor.constraint(equalTo: bar.centerYAnchor),
+            export.leadingAnchor.constraint(greaterThanOrEqualTo: kind.trailingAnchor, constant: inset),
+            barSeparator.leadingAnchor.constraint(equalTo: bar.leadingAnchor), barSeparator.trailingAnchor.constraint(equalTo: bar.trailingAnchor),
+            barSeparator.bottomAnchor.constraint(equalTo: bar.bottomAnchor), barSeparator.heightAnchor.constraint(equalToConstant: 1),
             scroll.topAnchor.constraint(equalTo: bar.bottomAnchor), scroll.leadingAnchor.constraint(equalTo: leadingAnchor),
-            scroll.trailingAnchor.constraint(equalTo: trailingAnchor), scroll.bottomAnchor.constraint(equalTo: footer.topAnchor, constant: -8),
-            footer.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 12), footer.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -8),
+            scroll.trailingAnchor.constraint(equalTo: trailingAnchor), scroll.bottomAnchor.constraint(equalTo: safe.bottomAnchor),
         ])
         refresh()
     }
@@ -94,110 +98,109 @@ public final class BuildLogView: NSView, NSOutlineViewDataSource, NSOutlineViewD
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
 
-    /// The first section's title and every section's subtitle (§5.2).
-    public var sectionTitle: String { sections.first?.title ?? "Build target \(report.schemeName)" }
+    public override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        table.backgroundColor = BuildLogFillView.color(BuildLogChrome.logBackground)
+        scroll.backgroundColor = table.backgroundColor
+    }
+
+    /// The jump bar: "<project>" › "Build" › "No Selection" (P-122).
+    public static func jumpPath(_ r: BuildReport) -> [(String, String)] {
+        let parts = BuildLogChrome.jumpBar(r)
+        return [(parts[0], r.context.containerKind == "Package" ? "shippingbox" : "folder.badge.gearshape"), (parts[1], "hammer"), (parts[2], "")]
+    }
+
+    /// The page with the controls' scope, messages and filter text.
+    public var page: BuildLogPage {
+        var p = state
+        p.scope = BuildLogPage.Scope(rawValue: scope.selectedSegment) ?? BuildLogPage.defaultScope
+        p.messages = BuildLogModel.Messages(rawValue: kind.selectedSegment) ?? BuildLogPage.defaultMessages
+        p.filterText = filter.stringValue
+        return p
+    }
+
+    /// The first target section's title and every section's subtitle (§5.2).
+    public var sectionTitle: String {
+        BuildLogModel.sections(report).first { !$0.isPrepare }?.title ?? "Build target \(report.schemeName)"
+    }
     public var sectionSubtitle: String { BuildLogModel.subtitle(report.context) }
-    /// The footer's two lines (§5.4).
+    /// The summary row's two lines (§7).
     public var footerLines: (String, String) { BuildLogModel.footer(report) }
 
-    /// Sections the bar's settings show: All adds the steps carried over
-    /// from earlier builds; Recent is this build's steps only.
-    public var shownSections: [BuildLogSection] {
-        let base = scope.selectedSegment == 1 ? sections : BuildLogModel.merge(sections, report.context.carriedOver)
-        return BuildLogModel.filter(base, messages: BuildLogModel.Messages(rawValue: kind.selectedSegment) ?? .issues, text: filter.stringValue)
-    }
-    /// The shown outline as indented text (tests, Export).
+    /// Sections the bar's settings show: Recent is this build's steps; All
+    /// adds the steps carried over from earlier builds.
+    public var shownSections: [BuildLogSection] { page.sections(report) }
+    /// The shown outline as indented text (Export).
     public var shownLines: [String] { BuildLogModel.outline(shownSections) }
+    /// The drawn rows as text (tests).
+    public var rowText: [String] { BuildLogPage.text(rows) }
+
+    /// Row views replaced by the last reload, kept until the run loop turns:
+    /// a click on a row's own button (the transcript, a disclosure) reloads
+    /// the table from inside that button's action, which must not free it.
+    private var retired: [NSView] = []
 
     @objc func refresh() {
-        nodes = BuildLogNode.make(shownSections, subtitle: sectionSubtitle)
-        outline.reloadData()
-        outline.expandItem(nil, expandChildren: true)
+        rows = page.rows(report)
+        table.enumerateAvailableRowViews { rv, _ in retired.append(rv) }
+        if !retired.isEmpty { DispatchQueue.main.async { [weak self] in self?.retired.removeAll() } }
+        // One frame: no row animation when a transcript opens or closes.
+        NSAnimationContext.runAnimationGroup { ctx in
+            ctx.duration = 0
+            ctx.allowsImplicitAnimation = false
+            table.reloadData()
+        }
     }
 
-    public func outlineView(_ o: NSOutlineView, numberOfChildrenOfItem item: Any?) -> Int { (item as? BuildLogNode)?.children.count ?? nodes.count }
-    public func outlineView(_ o: NSOutlineView, child index: Int, ofItem item: Any?) -> Any { (item as? BuildLogNode)?.children[index] ?? nodes[index] }
-    public func outlineView(_ o: NSOutlineView, isItemExpandable item: Any) -> Bool { !((item as? BuildLogNode)?.children.isEmpty ?? true) }
-
-    public func outlineView(_ o: NSOutlineView, viewFor tableColumn: NSTableColumn?, item: Any) -> NSView? {
-        guard let n = item as? BuildLogNode else { return nil }
-        let title = NSTextField(labelWithString: n.title)
-        title.font = n.isSection ? .boldSystemFont(ofSize: 12) : .systemFont(ofSize: 12)
-        title.lineBreakMode = .byTruncatingTail
-        var left: [NSView] = []
-        if let sev = n.severity {
-            let icon = NSImageView(image: NSImage(systemSymbolName: sev == .error ? "xmark.octagon.fill" : "exclamationmark.triangle.fill", accessibilityDescription: nil)!)
-            icon.contentTintColor = sev == .error ? Theme.errorColor : .systemYellow
-            left.append(icon)
-        }
-        left.append(title)
-        let row = NSStackView(views: left)
-        row.spacing = 4
-        let spacer = NSView()
-        spacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
-        row.addArrangedSubview(spacer)
-        if let b = n.badge {
-            let badge = NSTextField(labelWithString: b)
-            badge.font = .systemFont(ofSize: 10, weight: .semibold)
-            badge.textColor = Theme.errorColor
-            row.addArrangedSubview(badge)
-        }
-        if !n.transcript.isEmpty {
-            let t = NSButton(image: NSImage(systemSymbolName: "line.3.horizontal", accessibilityDescription: "Transcript")!, target: self, action: #selector(toggleTranscript(_:)))
-            t.isBordered = false
-            t.toolTip = "Show the transcript"
-            t.identifier = .init("\(o.row(forItem: n))")
-            row.addArrangedSubview(t)
-        }
-        let col = NSStackView(views: [row])
-        col.orientation = .vertical
-        col.alignment = .leading
-        col.spacing = 2
-        if let s = n.subtitle {
-            let l = NSTextField(labelWithString: s)
-            l.font = .systemFont(ofSize: 11)
-            l.textColor = .secondaryLabelColor
-            col.addArrangedSubview(l)
-        }
-        if expandedTranscripts.contains(ObjectIdentifier(n)) {
-            let l = NSTextField(wrappingLabelWithString: n.transcript.joined(separator: "\n"))
-            l.font = .monospacedSystemFont(ofSize: 10, weight: .regular)
-            l.textColor = .secondaryLabelColor
-            col.addArrangedSubview(l)
-        }
-        row.widthAnchor.constraint(equalTo: col.widthAnchor).isActive = true
-        return col
+    /// Opens or closes a section or group step (its disclosure).
+    public func toggleRow(_ id: String) {
+        state.toggle(id)
+        refresh()
     }
 
-    @objc func toggleTranscript(_ sender: NSButton) {
-        let r = outline.row(for: sender)
-        guard r >= 0, let n = outline.item(atRow: r) as? BuildLogNode else { return }
-        let id = ObjectIdentifier(n)
-        if expandedTranscripts.contains(id) { expandedTranscripts.remove(id) } else { expandedTranscripts.insert(id) }
-        outline.reloadItem(n, reloadChildren: false)
+    /// Shows or hides a step's transcript under its row (its button).
+    public func toggleTranscript(_ id: String) {
+        state.toggleTranscript(id)
+        refresh()
     }
 
-    func footerView() -> NSView {
-        let icon = NSImageView(image: NSImage(systemSymbolName: report.succeeded ? "checkmark.circle.fill" : "xmark.octagon.fill", accessibilityDescription: nil)!)
-        icon.contentTintColor = report.succeeded ? .systemGreen : Theme.errorColor
-        icon.symbolConfiguration = .init(pointSize: 28, weight: .regular)
-        let (a, b) = footerLines
-        let l1 = NSTextField(labelWithString: a)
-        l1.font = .boldSystemFont(ofSize: 12)
-        let l2 = NSTextField(labelWithString: b)
-        l2.textColor = .secondaryLabelColor
-        let col = NSStackView(views: [l1, l2])
-        col.orientation = .vertical
-        col.alignment = .leading
-        col.spacing = 2
-        return NSStackView(views: [icon, col])
+    /// The drawn view of row `id`, if it is on screen.
+    public func rowView(_ id: String) -> NSView? {
+        guard let i = rows.firstIndex(where: { $0.id == id }) else { return nil }
+        return table.view(atColumn: 0, row: i, makeIfNecessary: true)
+    }
+
+    /// The summary row's view (the last row).
+    public var summaryView: NSView? { rowView("summary") }
+
+    public func numberOfRows(in tableView: NSTableView) -> Int { rows.count }
+
+    public func tableView(_ tableView: NSTableView, heightOfRow row: Int) -> CGFloat {
+        CGFloat(BuildLogMetrics.rowHeight(rows[row]))
+    }
+
+    public func tableView(_ tableView: NSTableView, shouldSelectRow row: Int) -> Bool { rows[row].kind != .transcript }
+
+    public func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
+        let r = rows[row]
+        if r.kind == .transcript { return BuildLogTranscriptBox(row: r) }
+        let v = BuildLogRowView(row: r)
+        v.onDisclosure = { [weak self] in self?.toggleRow(r.id) }
+        v.onTranscript = { [weak self] in self?.toggleTranscript(r.id) }
+        return v
     }
 
     @objc func exportLog() {
+        let text = (report.log + [""] + shownLines).joined(separator: "\n")
+        // Option-click copies the report (the button's help text).
+        if NSEvent.modifierFlags.contains(.option) {
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(text, forType: .string)
+            return
+        }
         guard let w = window, w.isVisible else { return }
         let p = NSSavePanel()
         p.nameFieldStringValue = "\(report.title).txt"
-        let text = (report.log + [""] + shownLines).joined(separator: "\n")
         p.beginSheetModal(for: w) { r in
             if r == .OK, let u = p.url { try? text.write(to: u, atomically: true, encoding: .utf8) }
         }
@@ -207,6 +210,11 @@ public final class BuildLogView: NSView, NSOutlineViewDataSource, NSOutlineViewD
 /// A test run's report pages (reference-ui-2.md §6): Summary (Insights),
 /// Tests, Coverage.
 @MainActor
+/// A test report page's document: flipped, so short pages start at the top.
+final class ReportDocumentView: NSView {
+    override var isFlipped: Bool { true }
+}
+
 public final class TestReportView: NSView {
     public enum Page: String { case summary = "Insights", tests = "Tests", coverage = "Coverage" }
     public let report: BuildReport
@@ -231,6 +239,8 @@ public final class TestReportView: NSView {
     public init(report: BuildReport, page: Page) {
         self.report = report
         self.page = page
+        // P-119: a run with failures opens on Failed Tests.
+        failedOnly = report.context.tests.contains { $0.status == .failed }
         super.init(frame: NSRect(x: 0, y: 0, width: 800, height: 500))
         stack.orientation = .vertical
         stack.alignment = .leading
@@ -243,16 +253,25 @@ public final class TestReportView: NSView {
         showTestBundles.target = self
         showTestBundles.action = #selector(filterChanged)
         let scroll = NSScrollView()
-        scroll.documentView = stack
+        // P-119: a flipped document at least as tall as the clip view keeps
+        // the header at the top (no empty area above it).
+        let document = ReportDocumentView()
+        document.translatesAutoresizingMaskIntoConstraints = false
+        document.addSubview(stack)
+        scroll.documentView = document
         scroll.hasVerticalScroller = true
         scroll.drawsBackground = false
         stack.translatesAutoresizingMaskIntoConstraints = false
         scroll.translatesAutoresizingMaskIntoConstraints = false
         addSubview(scroll)
+        let fill = document.heightAnchor.constraint(greaterThanOrEqualTo: scroll.contentView.heightAnchor)
         NSLayoutConstraint.activate([
             scroll.topAnchor.constraint(equalTo: topAnchor), scroll.bottomAnchor.constraint(equalTo: bottomAnchor),
             scroll.leadingAnchor.constraint(equalTo: leadingAnchor), scroll.trailingAnchor.constraint(equalTo: trailingAnchor),
-            stack.widthAnchor.constraint(equalTo: scroll.contentView.widthAnchor),
+            document.widthAnchor.constraint(equalTo: scroll.contentView.widthAnchor),
+            stack.topAnchor.constraint(equalTo: document.topAnchor), stack.leadingAnchor.constraint(equalTo: document.leadingAnchor),
+            stack.trailingAnchor.constraint(equalTo: document.trailingAnchor),
+            document.bottomAnchor.constraint(greaterThanOrEqualTo: stack.bottomAnchor), fill,
         ])
         rebuild()
     }
@@ -321,8 +340,7 @@ public final class TestReportView: NSView {
     }
 
     private func tests(into s: NSStackView) {
-        let c = report.context
-        s.addArrangedSubview(label(c.plan ?? planTitle, bold: true, size: 14))
+        s.addArrangedSubview(label(TestReportModel.testsTitle(report), bold: true, size: CGFloat(TestReportModel.testsTitleSize)))
         s.addArrangedSubview(label(TestReportModel.testsHeader(report), secondary: true))
         filterPopUps = TestReportFilters.menus(report).enumerated().map { i, m -> NSPopUpButton in
             let p = NSPopUpButton(frame: .zero, pullsDown: true)

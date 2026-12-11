@@ -40,6 +40,8 @@ public final class DeviceHubShellModel {
     /// Filter, search and collapsed sections (the macOS hub's model).
     public private(set) var sidebar = HubSidebarModel()
     public private(set) var selectedID: String?
+    /// An Apple TV's on-screen remote is shown (More Actions ▸ Hide Remote; DeviceHubScreen+TVRemote.swift).
+    public internal(set) var showsRemote = true
     public var inspectorTab: InspectorTab = .settings
     public var inspectorShown = true
     public var sidebarShown = true
@@ -168,6 +170,7 @@ public final class DeviceHubShellModel {
         if let s = screens[d.id] { return s }
         guard let connect = backend.display(d) else { return nil }
         let s = DeviceHubScreen(deviceID: d.id, connect: connect, spec: d.spec)
+        s.session.showsRemote = showsRemote
         screens[d.id] = s
         s.start()
         return s
@@ -261,6 +264,7 @@ public final class DeviceHubShellModel {
     /// on the live screen, Screenshot saves the server's PNG; Record is not
     /// in the Linux IDE yet (the device window's decision, §I.13).
     public func perform(_ c: DeviceCommand) {
+        if performTV(c) { return }   // DeviceHubScreen+TVRemote.swift
         guard let d = selected, let s = screens[d.id], s.isLive else {
             showBanner(selected?.isRunning == true ? "The display isn\u{2019}t live yet." : Self.startFirst, seconds: 3)
             return

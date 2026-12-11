@@ -999,6 +999,13 @@ public final class DarwinKernel {
         }
     }
 
+    /// What `gethostuuid` (BSD 142) answers: 16 bytes, the device's UDID in
+    /// device mode (`ycode-simd` sets it before the guest runs), so no host
+    /// identity reaches the guest and each device keeps its own (B7-RT272;
+    /// daemons of the 27.x runtimes ask for it, one of them hundreds of
+    /// times when it failed with ENOSYS).
+    nonisolated(unsafe) public static var hostUUID: [UInt8] = Array("Ycode-simulator!".utf8)
+
     private func bsdCall(_ n: Int, _ a: [UInt64], _ call: inout CallText, _ fallback: inout Int32,
                          _ mem: any KernelGuestMemory) throws -> BSDResult {
         let fs = fileSystem
@@ -1056,6 +1063,12 @@ public final class DarwinKernel {
         case BSD.getpid:
             call.set("getpid()")
             return .value(UInt64(UInt32(bitPattern: pid)))
+
+        case 142:
+            // gethostuuid(uuid_buf, timeoutp): the device's own UUID (`hostUUID`).
+            call.set("gethostuuid(\(hx(a[0])), \(hx(a[1])))")
+            try mem.write(va: a[0], bytes: Self.hostUUID)
+            return .value(0)
         case BSD.getuid, BSD.geteuid:
             call.set(n == BSD.getuid ? "getuid()" : "geteuid()")
             return .value(UInt64(DarwinFileSystem.guestUID))

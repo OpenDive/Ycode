@@ -8,6 +8,12 @@ public enum Ycrun {
     public static let usage = """
         usage: ycrun [--local | --remote | --host <name>] simctl <verb> [arguments]   Ycode's simulators with simctl's verbs
                ycrun remote setup|list|status|test|link|remove …                    set up, check and link simulator hosts
+               ycrun ui [--device D] [--json] snapshot|tap|type|swipe|scroll|wait|expect|…  the screen as text, a tester's hands (ycrun ui --help)
+               ycrun mcp                                                            the simulator tools for coding agents (MCP over stdio)
+               ycrun test [--device <d>] [--junit <path>] [ycodebuild test options]    an app's unit and UI tests on a Ycode simulator
+               ycrun pool|pause|resume|state|limits …                              warm pools, pause, saved states, limits (`ycrun pool help`)
+               ycrun share start|link|list|revoke|stop …                            share a running device by link (a web viewer)
+               ycrun [--host <name>] net capture|list|show|clear|har|mock …        the Network inspector: requests, mocks (ycrun net help)
                ycrun --find <tool>                                                 the path of one of Ycode's tools
                ycrun <tool> [arguments]                                            run one of Ycode's tools (\(tools.joined(separator: ", ")))
                ycrun --install-link [<dir>]                                        put ycrun on your PATH (a link in /usr/local/bin or ~/.local/bin)
@@ -49,8 +55,16 @@ public enum Ycrun {
             case "simctl":
                 try takePlacement()
                 return Simctl(env: env, request: request).run(a)
+            case "test": try takePlacement(); return try YcrunTest.run(a, request: request, env: env)
             case "remote":
                 return RemoteCommands(env: env).run(a)
+            case "ui":  // B7-SIMAGENT: the screen as text and a tester's hands (YcrunUI.swift)
+                try takePlacement(); return YcrunUI(env: env, request: request).run(a)
+            case "mcp":  // B7-SIMAGENT: the simulator tools as an MCP server (SimAgentMCPServer.swift)
+                try takePlacement(); return SimAgentMCPServer.main(a, env: env, request: request)
+            case _ where Fleet.tools.contains(tool): return Fleet(env: env, request: request).run(tool, a)
+            case "share": return ShareCommands(env: env, request: request).run(a)
+            case "net": return NetCommands(env: env, request: request).run(a)
             case "--find", "-f":
                 guard let t = a.first else { throw YcrunError.usage("--find <tool>") }
                 let path = SimctlFormat.toolPath(t, next: env.executable, environment: env.environment)

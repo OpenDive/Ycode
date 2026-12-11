@@ -6,6 +6,178 @@ Notable changes to Ycode are recorded here. The format follows
 
 ## [Unreleased]
 
+## [1.0.0-beta.7] - 2026-12-11
+
+Beta 7 takes an app the whole way. On an arm64 Linux machine, the Linux IDE creates a new iOS app, builds it with your
+own SDK copy, signs it, and runs it on a Ycode simulator on the same machine, with its output in the console. Product ▸
+Archive and the Organizer's Distribute App then archive it and export an `.ipa`, on both IDEs (an archive for App Store
+Connect needs the device SDK; see Known limitations). Around that loop, the project editor, the scheme editor, the build
+log, the debugger and source control gain their depth, and the Linux IDE gets its own project and scheme editors.
+Ycode's simulators add the 27.2 runtimes and tvOS, and gain tools for agents, an Accessibility Inspector, a network
+inspector, device pools, sharing by link and test runs.
+
+### Added
+
+- **An iOS app end to end on Linux:** see [docs/E2E-LINUX.md](docs/E2E-LINUX.md).
+  - The destination menu lists this computer's own Ycode simulators, newest runtime first, and an iOS product opens on
+    the newest iPhone. Run (⌘R) builds with your SDK copy, signs ad hoc, installs, launches, opens the simulator viewer
+    and streams the app's output to the console. Stop saves the device, and a second Run rebuilds only what changed.
+  - Settings ▸ Locations ▸ iOS Apps shows the iOS Simulator SDK, the linker and their status. A missing SDK is one issue
+    that says how to fix it.
+  - Ycode's own macro plug-ins let SwiftUI and SwiftData apps build on Linux: `@State`, `@Entry`, `#Preview`,
+    `@Previewable`, `@Model`, `@Attribute`, `@Relationship`, `@Transient`, `@Query`, `@ModelActor`, and `#Predicate`,
+    `#Expression` and `#bundle`. They ship in the Flatpak and the tarball.
+- **Code signing without Apple's tools:** Ycode signs with its own signer on macOS and Linux, ad hoc or with a PKCS #12
+  or PEM identity, with entitlements and the hardened runtime. An app signed on Linux passes the Mac's strict signature
+  check.
+  - Simulator builds are signed as a build step, with their entitlements. The build log has a Sign step, and signing
+    problems are issues.
+  - `ycode codesign` takes codesign's arguments, plus `--verify` and `--display`. A password comes from a file or an
+    environment variable, never the command line.
+  - Signing & Capabilities shows the real signing status on both IDEs: errors in red, warnings in yellow.
+  - Provisioning profiles are read on Linux, too. On Linux, identities are kept encrypted, with their key in the desktop
+    keyring or, if there is none, in a file only you can read.
+- **Accounts:** one Accounts pane on both IDEs.
+  - App Store Connect API keys: Ycode stores the key ID, the issuer ID and the file's path, not the private key.
+  - Manage Certificates… imports a `.p12` (its password is asked for, never stored), creates Apple Development and Apple
+    Distribution certificates, and removes them. Import Profiles… and Download Manual Profiles are there, too.
+  - **Apple Account sign-in:** + ▸ Apple Account, then your password and a two-factor code. Your teams are listed and
+    automatic signing works through Apple's developer services. The password is never stored. This code is adapted from
+    [xtool](https://github.com/xtool-org/xtool) (MIT), credited in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+- **Automatic signing with an API key:** in the IDE's build, in `ycodebuild -allowProvisioningUpdates` and in the new
+  `ycode provision` (with `--dry-run`). Ycode registers the bundle ID, turns on capabilities, creates a certificate,
+  registers devices, and creates and installs a "Ycode Managed" profile. The Team pop-up lists your teams. It never
+  removes a capability, and replaces only profiles that Ycode made.
+- **Archive and distribute (both IDEs):** Product ▸ Archive for iOS opens the Organizer, which shows iOS App Archives
+  with Distribute App, Validate App, an editable comment and Delete Archive… (to the Trash).
+  - Distribute App offers App Store Connect, TestFlight Internal Only, Release Testing, Enterprise, Debugging and
+    Custom, with Custom's pages for the destination, options and re-signing, then review, progress and result pages.
+  - `ycodebuild -exportArchive` writes an `.ipa` for iOS. Uploads to App Store Connect use an API key only, with
+    `--dry-run`, and raise the build number when needed.
+- **The project editor on Linux:** the target list (+, −, Filter, Duplicate, Delete), every target tab, the project's
+  Info, Build Settings and Package Dependencies tabs, a New Target sheet, the capability library window and Signing's
+  pop-ups. The File inspector edits the project document, and with several files selected shows "Multiple Values" and a
+  Target Membership box per target.
+- **The project editor (both IDEs):**
+  - The target menu has Duplicate, Delete and Build in Active Scheme.
+  - Build Phases edits Compiler Flags and gives Link Binary With Libraries Name and Status columns.
+  - Build Rules lists the target's rules and the system rules, and Copy to Target makes a system rule your own.
+  - A test bundle's General tab has a Testing section (Host Application). Localizations lists Base first, marks the
+    default and has Set Default.
+  - The capability library is its own window, with search, keys and App Sandbox's options. It lists every capability
+    (owner decision 14); one that needs an Apple service writes its entitlements and says that Ycode can't register the
+    service.
+  - The project document's File inspector edits Organization and Class Prefix and has the Compatibility pop-up.
+- **The scheme editor on Linux,** with Edit Scheme… and Manage Schemes… in the chooser and in Product ▸ Scheme.
+- **Schemes (both IDEs):** the Test action's Info, Arguments, Options and Diagnostics tabs; Run's API Validation and
+  Shader Validation; Profile's Options. The editor reopens on the last section and tab. Manage Schemes has Show, Shared,
+  the order, +, −, Duplicate and Import…. The Test navigator's row menu has Run Repeatedly… and its sheet.
+- **Source control:** Integrate ▸ Commit… opens commit mode (All Changes, Unstaged, Staged and Amend). Selecting a
+  commit in History shows its diffs inline. The change-bar menu has Show, Stage and Discard Change. A commit's details
+  popover offers Show Commit, Open in Code Review and Email. The branch menu has Merge from Branch… and Merge into
+  Branch…. The Linux IDE gains the Assistant editor, Code Review and Authors.
+- **The debugger:**
+  - Data tips: while paused, resting on a variable shows its value. Structs expand, with Quick Look and Print
+    Description.
+  - The paused debug bar's path is three pop-ups (process, thread with its stack, frame).
+  - The breakpoint menus, the six kinds in the "+" menu and the breakpoint popover (Name, Condition, "times before
+    stopping", Add Action; Escape closes it) follow Xcode. Exception breakpoints turn on and off.
+  - The Issue navigator's filter options: Deprecation, Add Filter, Clear Recents.
+  - On Linux: the whole debug bar, the variables menu (watchpoints, Edit Value…), read-only disassembly in the editor,
+    and Clean Build Folder… with its confirmation.
+- **Gauge:** Ycode ▸ Open Developer Tool ▸ Gauge on both IDEs. On Linux, Product ▸ Profile (⌘I) and Profile Without
+  Building work on My Computer, with the timeline and the Call Tree, Flame Graph and Source views.
+- **The build log (both IDEs):** a "Prepare build" section, readable step titles, status glyphs, each step's transcript
+  inline, a filter, error and warning counts and a summary row. The Linux IDE shows the same Log page.
+- **Simulator runtimes 27.2:** iOS 27.2 on iPhone Duo, iPhone 18 Pro and iPad Pro 13-inch (M5); watchOS 27.2 on Apple
+  Watch Series 12, paired with an iPhone; visionOS 27.2 on Apple Vision Pro, which now reaches its home view.
+- **tvOS:** tvOS 27.2 on Apple TV 4K (3rd generation) at 1080p or 4K, a tvOS App template that builds and runs, and an
+  on-screen remote in the device window (View ▸ Hide Remote on macOS, More Actions ▸ Hide Remote on Linux). The arrow
+  keys, Return, Escape and Space work the remote; `ycrun simctl remote` presses its buttons.
+- **Tools for agents:** `ycrun ui` reads the screen of an app as text with stable references, then taps, types, swipes,
+  scrolls, waits and checks by reference; it also launches apps, opens URLs, sends pushes and reads logs and crash
+  reports. The same is offered as MCP tools through `ycrun mcp` and `ycode mcp`.
+- **Accessibility Inspector (both IDEs):** Open Developer Tool ▸ Accessibility Inspector shows a simulator app's live
+  hierarchy over its screen, runs seven kinds of audit and saves an HTML report, has a contrast calculator and actions,
+  and changes the simulator's accessibility settings (contrast, transparency, motion, button shapes, grayscale, Dynamic
+  Type).
+- **Network inspector (both IDEs):** each app's HTTP and HTTPS traffic, without installing a certificate, with response
+  mocking and HAR export. It opens from the Debug navigator's Network gauge; `ycrun net` and MCP tools do the same.
+- **Device pools and saved states:** `ycrun pool`, `ycrun pause` / `resume`, `ycrun state` and `ycrun limits`, and in
+  Device Hub Pause and Resume, Save State…, Restore State, Resource Limits… and a Pools section. A resumed device
+  responds within a fraction of a second.
+- **Share a device by link:** Device Hub's Share… or `ycrun share` makes a View Only or Full Control link that expires
+  after 15 minutes to 7 days. The browser viewer shows the screen live and takes touches, keys and buttons. Sharing
+  beyond this machine always uses TLS.
+- **Tests on Ycode simulators:** ⌘U on both IDEs, `ycode test` and `ycrun test` run unit and UI tests on a Ycode
+  simulator, with results in the test navigator and report, a result bundle, JUnit XML and a failing exit status.
+- **CI on arm64 Linux:** a GitHub Action and recipes for shell and GitLab boot a Ycode simulator and run an app's tests.
+  Apple's software is never cached; runtimes are fetched only if you opt in. See [docs/CI-LINUX.md](docs/CI-LINUX.md).
+- **OpenViews tables:** sortable, resizable columns, outline rows, sections, context menus and multiple selection, which
+  the Linux project and scheme editors use.
+
+### Changed
+
+- **Which iPhone a runtime offers:** iOS 27.0 offers iPhone 18 Pro, 27.1 iPhone Duo, and 27.2 both, with iPhone Duo
+  first. `ycrun simctl create` refuses a device type the runtime doesn't have, and a device reports its real OS version.
+- **Timings on a quiet host:** in the Linux walk, an incremental build took 2 s, signing and installing under a second,
+  and Run to the app's first frame about 35 s from a saved device. A new project's first build takes several minutes,
+  most of it building the macro plug-ins once. iPhone Duo on 27.2 reached its home screen in about 30 s, visionOS 27.2
+  in about 46–56 s and tvOS in about 30 s.
+- **Tests:** ⌘U shows the Test navigator; counts read "2 Tests, 1 Failing"; results are diamonds in the gutter that run
+  the test on a click; the report opens on Failed Tests when one failed.
+- **The scheme editor:** Escape and ⌘. close it as Close does; the first press only ends an edit in progress.
+- **The project editor:** the tabs are small text buttons, Build Phases starts collapsed, and the target list is 163 pt
+  wide with a faster slide (none with Reduce Motion). Turning off Hardened Runtime writes NO.
+- **The debugger:** the paused line, the "(lldb)" prompt band, the Debug navigator's rows and the debug bar's buttons
+  follow Xcode. "Debug session ended" appears when the session ends.
+- **The build log:** it opens on Recent; a failed build shows a red Error image in the Report navigator.
+- **Source control:** "No Changes" when there is nothing to commit; 5-pt rounded change bars; Code Review draws deleted
+  lines inline; commit mode enters in three steps.
+- **Linux menus:** Editor ▸ Minimap, Show All Issues, Jump to Next / Previous Change and Placeholder, Find and Select
+  Next / Previous, Open using Tab, View ▸ Show / Hide Toolbar, and the Assistant, Code Review and Authors items now
+  work.
+- **Momentum scrolling on Linux** follows the display's refresh rate, up to 240 Hz.
+- **`YCODE_PREVIEW_MACROS` is now `YCODE_SDK_MACROS`.**
+
+### Fixed
+
+- New Project ▸ iOS ▸ App, and apps that use `@State` or `@Query`, build on Linux.
+- An app's output on Linux appears while it runs, not after the device stops, and IDE runs no longer end after 25
+  minutes.
+- ⌘B, ⌘R and ⌘U show their toolbar activity at once.
+- Test failures are no longer counted a second time as errors.
+- Ycode's own state and bookmark files no longer show as changes, and commits no longer show "No Author".
+- Commit needs a message and staged changes, and nothing is staged for you.
+- On Linux, diff headers no longer appear as rows, spaces in diffs are kept, and the change-bar menu opens for the bar
+  you clicked.
+- All threads show at the first pause, and long data tips scroll.
+- The build log no longer shows wrong task names, duplicate steps or colour codes.
+- Taps land correctly in letterboxed apps, accessibility is on for every app launch, and a relaunched app keeps its
+  environment.
+- tvOS's home screen no longer crash-loops, tvOS apps install and launch, and `ycrun simctl list` has no duplicate rows.
+- A rare crash in the editor's structure header during a panel slide (macOS).
+
+### Known limitations
+
+- **The loop's last steps:** on Linux, archives are simulator builds unless your SDK copy has the device platform; they
+  export, but App Store Connect won't accept them. Installing on physical devices and notarization aren't there yet.
+- **Apple Account sign-in** needs an anisette server that you choose and type in; there is no default. Neither it nor
+  automatic signing with an API key has been run against Apple's servers yet.
+- **tvOS:** the screen saver crashes at launch (the screen stays black until you press TV), and Settings ▸ Video and
+  Audio crashes.
+- **iPhone Duo on iOS 27.2:** the cover screen draws only its widgets and Safari, with a black wallpaper and no clock.
+  The main screen, and the cover screen on 27.1, draw fully.
+- **Saves on a busy host:** stopping a device soon after it boots, or on a heavily loaded machine, may save nothing, so
+  the next Run boots cold. The default stop and restore timeouts are tight for such a host.
+- **SwiftData:** `#Unique` and `#Index` expand to nothing, with a warning, so they don't reach the schema.
+- **Agent tools and the Accessibility Inspector** can't read the home screen, alerts or the lock screen; only apps that
+  Ycode launched.
+- **Timings:** most simulator timings were measured on a busy, shared host and aren't representative; the figures above
+  are from quiet runs.
+- The network inspector doesn't record WebSockets, streams or background sessions; UI tests run one app launch per run.
+- Simulators are slower than Apple's on a Mac, and parts are missing: see [docs/SIMULATOR.md](docs/SIMULATOR.md).
+
 ## [1.0.0-beta.6] - 2026-12-01
 
 Beta 6 is about the editor in depth and its overlays, on both IDEs: folding, the minimap, several insertion points,

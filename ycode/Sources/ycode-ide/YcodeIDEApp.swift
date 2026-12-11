@@ -32,8 +32,10 @@ struct YcodeIDEApp: App {
         YcodeRelease.handleVersionFlag(tool: "ycode-ide")
         YcodeRelease.adoptBundledHelpers()
         ShellLook.apply()
+        ShellNetInspectorModel.shared.openWindow = { ShellApp.model.openWindow($0) }   // B7-NETINSPECT
         // P-197: tooltips on the macOS IDE's timing, Welcome included (ShellTooltips.swift).
         ShellTooltips.apply()
+        AppleIDLinuxAccounts.registerProvisioning()   // Apple Accounts for automatic signing (B7-APPLEID, AppleIDSignInSheet.swift)
         // The models' Copy commands (Debug ▸ Console ▸ Copy Row) write here.
         ShellPasteboard.writer = { ShellClipboard.copy($0) }
         #if os(Linux)
@@ -107,7 +109,34 @@ struct YcodeIDEApp: App {
         }
         .defaultSize(width: DeviceHubWindowView.windowSize.width, height: DeviceHubWindowView.windowSize.height)
         .commandsRemoved()
+        // Gauge, the profiler (GaugeWindow.swift, L-158): Product ▸ Profile and trace files.
+        Window(GaugeTexts.windowTitle, id: ShellAppModel.gaugeWindowID) {
+            GaugeWindowView(model: ShellApp.model.gauge).shellAppearance()
+        }
+        .defaultSize(width: GaugeWindowView.windowSize.width, height: GaugeWindowView.windowSize.height)
+        .defaultLaunchBehavior(ShellApp.model.gauge.wantsWindow ? .presented : .suppressed)
+        .commandsRemoved()
+        // Accessibility Inspector (AccessibilityInspectorWindow.swift, B7-AXINSPECT): Open Developer Tool ▸ Accessibility Inspector.
+        Window(AXInspectorConstants.windowTitle, id: ShellAppModel.accessibilityInspectorWindowID) {
+            AccessibilityInspectorWindowView(model: ShellAXInspector.shared).shellAppearance()
+        }
+        .defaultSize(width: AccessibilityInspectorWindowView.windowSize.width, height: AccessibilityInspectorWindowView.windowSize.height)
+        .defaultLaunchBehavior(.suppressed)
+        .commandsRemoved()
+        // The Network inspector (NetInspectorWindow.swift, B7-NETINSPECT): the Debug navigator's Network gauge row.
+        Window(ShellNetInspectorModel.windowTitle, id: ShellNetInspectorModel.windowID) { NetInspectorWindowView(model: .shared).shellAppearance() }
+            .defaultSize(width: NetInspectorWindowView.windowSize.width, height: NetInspectorWindowView.windowSize.height).defaultLaunchBehavior(.suppressed).commandsRemoved()
         #endif
+        // The capability library, a window of its own as the reference's
+        // dialog and the macOS panel (CapabilityLibraryWindow.swift, P-099):
+        // no title bar, 681 × 504, the menus on demand.
+        Window(ProjectEditorModel.capabilityLibraryTitle, id: CapabilityLibraryWindow.id) {
+            CapabilityLibraryWindowView().shellAppearance()
+        }
+        .defaultSize(width: CGFloat(CapabilityCatalog.panelSize.width), height: CGFloat(CapabilityCatalog.panelSize.height))
+        .windowStyle(.plain)
+        .windowResizability(.contentSize)
+        .commandsRemoved()
         // The simulator runtime wizard, in a window of its own as on macOS
         // (RuntimeSetupSheet.swift).
         Window("Simulator Runtimes", id: ShellAppModel.runtimeSetupWindowID) {
@@ -313,7 +342,8 @@ enum ShellOpenTypes {
     static var all: [UTType] {
         [UTType(filenameExtension: "xcodeproj", conformingTo: .package),
          UTType(filenameExtension: "xcworkspace", conformingTo: .package),
-         .swiftSource, .folder].compactMap { $0 }
+         .swiftSource, .folder,
+         UTType(filenameExtension: "gaugetrace", conformingTo: .data)].compactMap { $0 }   // Gauge's traces (P-130)
     }
 }
 

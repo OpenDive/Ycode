@@ -3,6 +3,7 @@ import AppKit
 import CYcodeTestOffscreen
 import Foundation
 import Testing
+import YcodeSubprocess
 @testable import YcodeIDECore
 @testable import YcodeUI
 
@@ -39,8 +40,9 @@ private let ycodeDir = URL(fileURLWithPath: #filePath).deletingLastPathComponent
         p.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
         p.arguments = ["-x", "-o", "-l\(w.windowNumber)", path]
         YcodeOffscreenOpaqueDuringCapture(w) {
-            try? p.run()
-            p.waitUntilExit()
+            let pExit = ProcessExit(of: p)
+            let pRan = (try? p.run()) != nil
+            if pRan { pExit.wait() }
         }
         log("screenshot \(path) (\(p.terminationStatus))")
     }

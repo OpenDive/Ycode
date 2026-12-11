@@ -51,5 +51,6 @@ line>" in the issue navigator. Not offered for packages.
   documentation on distributing apps and the Organizer (level 1).
 - OPEN QUESTION: whether the reference stores the comment as `Comment` in
   `Info.plist`; how status is recorded; the other distribution methods
-  (App Store Connect, Developer ID, Direct Distribution); the archive
+  (iOS methods: `specs/ide/distribution.md`; macOS Developer ID and
+  Direct Distribution remain open); the archive
   icon; editing comments.

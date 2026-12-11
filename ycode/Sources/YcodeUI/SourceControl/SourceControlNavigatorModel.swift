@@ -14,9 +14,12 @@ public enum SourceControlNavigatorModel {
         (repository, branch ?? "HEAD")
     }
 
-    /// Changes: the repository header and "Uncommitted Changes" with its count.
+    /// Changes: the repository header and "Uncommitted Changes" with its
+    /// count; none with nothing to commit ("No Changes").
     public static func changesTree(repository: String, branch: String?, changes: [GitRepository.Change], root: URL,
                                    integration: GitRepository.IntegrationState = .none) -> [OutlineItem] {
+        // P-049: nothing to commit shows "No Changes" (the navigator's empty state).
+        if ChangesNavigatorLook.showsNoChanges(changes: changes, integration: integration) { return [] }
         let rows = changes.map { c -> OutlineItem in
             let name = URL(fileURLWithPath: c.path).deletingPathExtension().lastPathComponent
             // The project navigator's file glyph and colour (both IDEs;

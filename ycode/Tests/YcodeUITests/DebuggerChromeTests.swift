@@ -102,7 +102,8 @@ private final class ChromeAdapter: DAPTransport, @unchecked Sendable {
         #expect(threads.map(\.title) == ["Thread 1  Queue: com.apple.main-thread (serial)", "Thread 2  Queue: com.apple.root.default-qos (concurrent)"])
         #expect(threads[0].middleTruncation)
         let frames = threads[0].children
-        #expect(frames.map(\.title) == ["0 Shape.area(scale:)", "1 main", frames[2].title, "2 start"])
+        // §8: user frames, a 2-pt dotted separator, then the outermost frame dimmed.
+        #expect(frames.map(\.title) == ["0 Shape.area(scale:)", "1 main", frames[2].title, "3 _pthread_start"], "\(frames.map(\.title))")
         #expect(frames[2].isSeparator && frames[3].dimmed && frames[0].symbol == "person.fill")
 
         // Debug bar: path, extra buttons, branch.
@@ -149,6 +150,7 @@ private final class ChromeAdapter: DAPTransport, @unchecked Sendable {
         let console = session.consoleText(.all)
         #expect(console.contains("Debug session ended with code 9: killed\n"))
         #expect(console.contains("Program ended with exit code: 9"))
+        #expect(console.hasSuffix(DebugPresentation.killedLine + "\n"))   // §8: it ends the history
         #expect(session.activity == .finished("Finished running Shapes"))
         #expect(wc.navigator.rows(6).isEmpty)
     }

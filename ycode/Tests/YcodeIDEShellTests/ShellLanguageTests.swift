@@ -240,6 +240,9 @@ final class ShellFakeServer: DAPTransport, @unchecked Sendable {
         #expect(m.navigator == .find && m.findText == "Greeting" && m.findCountText == "Greeting — 2 references")
         // Files in path order ("Sources/Demo/" before "Sources/DemoCore/").
         #expect(m.findRows.map(\.name) == ["main.swift", "Greeting.swift"])
+        // A slow server (its 15-s timeout under load) fails this test, not
+        // the whole runner.
+        try #require(m.findRows.count >= 2 && !m.findRows[1].matches.isEmpty)
         #expect(m.findRows[0].matches.first.map { $0.before + $0.match + $0.after } == "print(Greeting(name: \"x\").text)")
         #expect(m.findRows[0].matches.first?.match == "Greeting")
         // A row opens its place.
@@ -252,6 +255,7 @@ final class ShellFakeServer: DAPTransport, @unchecked Sendable {
         #expect(m.callHierarchy.rows.map(\.name) == ["Greeting.init(name:)", "main"])
         #expect(m.callHierarchy.rows.map(\.detail) == ["Greeting.swift:1", "main.swift:2"])
         // A row opens the function's declaration.
+        try #require(m.callHierarchy.rows.count >= 2)
         m.callHierarchy.selection = m.callHierarchy.rows[1].id
         #expect(m.document?.name == "main.swift" && m.editor?.buffer.caretLine == 1)
         // A search of its own replaces the title and the tree.

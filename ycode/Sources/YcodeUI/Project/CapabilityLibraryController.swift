@@ -1,36 +1,64 @@
 import AppKit
 import YcodeIDECore
 
-/// The "+ Capability" library panel (reference-ui-3.md §1.5): a filter
-/// field, list/grid toggles, an alphabetical list with icons, a detail pane
-/// for the selection, and an error footer when no team is set.
+/// The "+ Capability" library (P-099, `workflows-observed.md` §5): a
+/// separate 681 × 504 window over the workspace window. The top bar has a
+/// filter glyph, a borderless "Capabilities" search (557 × 36, caret on
+/// open, its text kept between openings) and the "Switch to Icon View" and
+/// "Hide Details" toggles. The 272-pt list has 48-pt rows and a rounded
+/// selection inset 10 pt; the first row is selected on open. The 370-pt
+/// detail pane is centred (bold title, the description, and Ycode's note on
+/// service-backed or not-yet-supported capabilities). With no team, a
+/// banner under the list says so. Return or a double-click adds the
+/// selection and closes the window; Escape closes it. The entries come
+/// from `CapabilityCatalog` (its `listing` switch decides option (a) or (b)).
 @MainActor
 public final class CapabilityLibraryController: NSViewController, NSTableViewDataSource, NSTableViewDelegate, NSSearchFieldDelegate {
     public enum Layout: Int { case list, grid }
 
-    public private(set) var items: [Capability] = []
-    public private(set) var selected: Capability?
+    /// The filter text, kept between openings (§5).
+    static var lastFilter = ""
+
+    public private(set) var items: [CapabilityDefinition] = []
+    public private(set) var selected: CapabilityDefinition?
     public private(set) var layout: Layout = .list
-    public var filter = "" { didSet { reload() } }
-    /// Capabilities already on the target (shown, but not addable).
-    public let present: Set<Capability>
-    /// Footer lines ("Error Loading Capabilities" …) or nil.
+    public var filter = CapabilityLibraryController.lastFilter {
+        didSet {
+            if CapabilityCatalog.keepsFilterText { Self.lastFilter = filter }
+            reload()
+        }
+    }
+    /// The detail pane is hidden ("Hide Details").
+    public private(set) var detailsHidden = false
+    /// Capabilities already on the target (shown, but not addable), by name.
+    public let present: Set<String>
+    /// The target's platforms (empty: every capability).
+    public let platforms: Set<String>
+    /// Footer lines (a heading, then its text) or nil.
     public let error: [String]?
     /// Adds the capability; returns an error message or nil.
-    public var onAdd: ((Capability) -> String?)?
+    public var onAdd: ((CapabilityDefinition) -> String?)?
 
     let searchField = NSSearchField()
-    let layoutControl = NSSegmentedControl()
+    /// "Switch to Icon View" and "Hide Details" (18 × 18 each).
+    let iconViewToggle = NSButton()
+    let hideDetailsToggle = NSButton()
     let table = NSTableView()
     let grid = NSStackView()
     private let listScroll = NSScrollView()
+    private let gridScroll = NSScrollView()
     let detailIcon = NSImageView()
     let detailName = NSTextField(labelWithString: "")
     let detailText = NSTextField(wrappingLabelWithString: "")
+    let detailNote = NSTextField(wrappingLabelWithString: "")
     let footer = NSTextField(wrappingLabelWithString: "")
+    let footerHeading = NSTextField(labelWithString: "")
+    let footerBar = NSStackView()
+    private let detail = NSStackView()
 
-    public init(present: Set<Capability>, error: [String]?) {
+    public init(present: Set<String>, platforms: Set<String> = [], error: [String]?) {
         self.present = present
+        self.platforms = platforms
         self.error = error
         super.init(nibName: nil, bundle: nil)
         title = ProjectEditorModel.capabilityLibraryTitle
@@ -40,106 +68,212 @@ public final class CapabilityLibraryController: NSViewController, NSTableViewDat
     required init?(coder: NSCoder) { fatalError() }
 
     public override func loadView() {
-        let root = NSView(frame: NSRect(x: 0, y: 0, width: 560, height: 420))
-        searchField.placeholderString = "Filter"
+        let size = CapabilityCatalog.panelSize
+        let root = NSView(frame: NSRect(x: 0, y: 0, width: size.width, height: size.height))
+        // A borderless search field with the window's title as a large
+        // grey placeholder.
+        searchField.placeholderString = CapabilityCatalog.searchPlaceholder
+        searchField.stringValue = filter
+        searchField.isBordered = false
+        searchField.drawsBackground = false
+        searchField.focusRingType = .none
+        searchField.font = .systemFont(ofSize: 20)
         searchField.delegate = self
         searchField.target = self
         searchField.action = #selector(searchChanged)
-        layoutControl.segmentCount = 2
-        layoutControl.setImage(NSImage(systemSymbolName: "list.bullet", accessibilityDescription: "List"), forSegment: 0)
-        layoutControl.setImage(NSImage(systemSymbolName: "square.grid.2x2", accessibilityDescription: "Grid"), forSegment: 1)
-        layoutControl.trackingMode = .selectOne
-        layoutControl.selectedSegment = 0
-        layoutControl.target = self
-        layoutControl.action = #selector(layoutChosen)
+        searchField.translatesAutoresizingMaskIntoConstraints = false
+        // The filter glyph stands left of the field; the field has none.
+        (searchField.cell as? NSSearchFieldCell)?.searchButtonCell = nil
+        for (b, symbol, label) in [(iconViewToggle, "square.grid.2x2", CapabilityCatalog.barToggleTitles[0]),
+                                   (hideDetailsToggle, "sidebar.right", CapabilityCatalog.barToggleTitles[1])] {
+            b.image = NSImage(systemSymbolName: symbol, accessibilityDescription: label)
+            b.setButtonType(.pushOnPushOff)
+            b.isBordered = false
+            b.toolTip = label
+            b.setAccessibilityLabel(label)
+            b.identifier = .init(label)
+            b.target = self
+            b.translatesAutoresizingMaskIntoConstraints = false
+            b.widthAnchor.constraint(equalToConstant: 18).isActive = true
+            b.heightAnchor.constraint(equalToConstant: 18).isActive = true
+        }
+        iconViewToggle.action = #selector(iconViewToggled)
+        hideDetailsToggle.action = #selector(hideDetailsToggled)
         let col = NSTableColumn(identifier: .init("cap"))
-        col.width = 240
+        col.width = CapabilityCatalog.listWidth - 2 * CapabilityCatalog.selectionInset
         table.addTableColumn(col)
         table.headerView = nil
-        table.rowHeight = 28
+        table.rowHeight = CapabilityCatalog.rowHeight
+        table.style = .plain
+        table.backgroundColor = .clear
+        table.intercellSpacing = .zero
         table.dataSource = self
         table.delegate = self
         table.target = self
         table.doubleAction = #selector(rowDoubleClicked)
         listScroll.documentView = table
         listScroll.hasVerticalScroller = true
+        listScroll.drawsBackground = false
         grid.orientation = .vertical
         grid.alignment = .leading
-        grid.isHidden = true
-        detailIcon.symbolConfiguration = .init(pointSize: 40, weight: .regular)
-        detailName.font = .boldSystemFont(ofSize: 15)
-        detailText.textColor = .secondaryLabelColor
-        detailText.preferredMaxLayoutWidth = 260
-        let detail = NSStackView(views: [detailIcon, detailName, detailText])
+        gridScroll.documentView = grid
+        gridScroll.hasVerticalScroller = true
+        gridScroll.drawsBackground = false
+        gridScroll.isHidden = true
+        grid.translatesAutoresizingMaskIntoConstraints = false
+        // The detail pane is centred.
+        detailIcon.symbolConfiguration = .init(pointSize: 48, weight: .regular)
+        detailIcon.widthAnchor.constraint(equalToConstant: CapabilityCatalog.detailImageSize.width).isActive = true
+        detailIcon.heightAnchor.constraint(equalToConstant: CapabilityCatalog.detailImageSize.height).isActive = true
+        detailName.font = .boldSystemFont(ofSize: CapabilityCatalog.detailTitleSize)
+        detailName.alignment = .center
+        for t in [detailText, detailNote] {
+            t.alignment = .center
+            t.textColor = .secondaryLabelColor
+            t.preferredMaxLayoutWidth = CapabilityCatalog.detailWidth - 30
+        }
+        detailNote.font = .systemFont(ofSize: 11)
+        detailNote.identifier = .init("capabilityServiceNote")
+        detail.setViews([detailIcon, detailName, detailText, detailNote], in: .top)
         detail.orientation = .vertical
-        detail.alignment = .leading
-        footer.stringValue = error?.joined(separator: "\n") ?? ""
-        footer.textColor = .systemRed
+        detail.alignment = .centerX
+        detail.spacing = 8
+        // The banner: ⚠ (34 × 34) with a bold heading, then its text.
+        let warn = NSImageView(image: NSImage(systemSymbolName: "exclamationmark.triangle.fill", accessibilityDescription: "Warning")!)
+        warn.contentTintColor = .systemYellow
+        warn.symbolConfiguration = .init(pointSize: 24, weight: .regular)
+        warn.widthAnchor.constraint(equalToConstant: 34).isActive = true
+        warn.heightAnchor.constraint(equalToConstant: 34).isActive = true
+        footerHeading.stringValue = error?.first ?? ""
+        footerHeading.font = CapabilityCatalog.footerHeadingIsBold ? .boldSystemFont(ofSize: 12) : .systemFont(ofSize: 12)
+        footer.stringValue = error.map { $0.dropFirst().joined(separator: "\n") } ?? ""
+        footer.textColor = .secondaryLabelColor
+        footer.font = .systemFont(ofSize: 11)
+        let footerText = NSStackView(views: [footerHeading, footer])
+        footerText.orientation = .vertical
+        footerText.alignment = .leading
+        footerText.spacing = 2
+        footerBar.setViews([warn, footerText], in: .leading)
+        footerBar.alignment = .top
+        footerBar.isHidden = error == nil
         footer.isHidden = error == nil
-        let add = NSButton(title: "Add", target: self, action: #selector(addSelected))
-        add.keyEquivalent = "\r"
-        let top = NSStackView(views: [searchField, layoutControl])
-        let middle = NSStackView(views: [listScroll, grid, detail])
-        middle.alignment = .top
+        let glyph = NSImageView(image: NSImage(systemSymbolName: "line.3.horizontal.decrease.circle", accessibilityDescription: "Filter")!)
+        glyph.symbolConfiguration = .init(pointSize: 20, weight: .regular)
+        glyph.contentTintColor = .secondaryLabelColor
+        glyph.widthAnchor.constraint(equalToConstant: 34).isActive = true
+        glyph.heightAnchor.constraint(equalToConstant: 34).isActive = true
+        let top = NSStackView(views: [glyph, searchField, iconViewToggle, hideDetailsToggle])
+        top.spacing = 8
+        top.edgeInsets = NSEdgeInsets(top: 8, left: 12, bottom: 8, right: 14)
+        let rule = NSBox()
+        rule.boxType = .separator
+        let listDivider = NSBox()
+        listDivider.boxType = .separator
+        let middle = NSStackView(views: [listScroll, gridScroll, listDivider, detail])
+        middle.alignment = .centerY
         middle.distribution = .fill
-        let bottom = NSStackView(views: [footer, add])
-        let stack = NSStackView(views: [top, middle, bottom])
+        middle.spacing = 0
+        let bannerRule = NSBox()
+        bannerRule.boxType = .separator
+        bannerRule.isHidden = error == nil
+        footerBar.edgeInsets = NSEdgeInsets(top: 8, left: 14, bottom: 10, right: 14)
+        let stack = NSStackView(views: [top, rule, middle, bannerRule, footerBar])
         stack.orientation = .vertical
         stack.alignment = .leading
-        stack.edgeInsets = NSEdgeInsets(top: 12, left: 12, bottom: 12, right: 12)
+        stack.spacing = 0
+        // The list and detail panes take the height the bars leave.
+        stack.distribution = .fill
+        for v in [rule, bannerRule] { v.setContentHuggingPriority(.required, for: .vertical) }
+        // Stack views hug through their own priority.
+        for v in [top, footerBar] { v.setHuggingPriority(.required, for: .vertical) }
+        middle.setHuggingPriority(.init(1), for: .vertical)
         stack.translatesAutoresizingMaskIntoConstraints = false
         root.addSubview(stack)
         NSLayoutConstraint.activate([
             stack.topAnchor.constraint(equalTo: root.topAnchor), stack.bottomAnchor.constraint(equalTo: root.bottomAnchor),
             stack.leadingAnchor.constraint(equalTo: root.leadingAnchor), stack.trailingAnchor.constraint(equalTo: root.trailingAnchor),
-            listScroll.widthAnchor.constraint(equalToConstant: 250), listScroll.heightAnchor.constraint(equalToConstant: 300),
-            searchField.widthAnchor.constraint(equalToConstant: 420),
+            // A fixed-size dialog (681 x 504): the panes fill what the bars leave.
+            root.widthAnchor.constraint(equalToConstant: size.width), root.heightAnchor.constraint(equalToConstant: size.height),
+            top.widthAnchor.constraint(equalTo: stack.widthAnchor),
+            searchField.widthAnchor.constraint(equalToConstant: CapabilityCatalog.searchFieldSize.width),
+            searchField.heightAnchor.constraint(equalToConstant: CapabilityCatalog.searchFieldSize.height),
+            rule.widthAnchor.constraint(equalTo: stack.widthAnchor),
+            middle.widthAnchor.constraint(equalTo: stack.widthAnchor),
+            bannerRule.widthAnchor.constraint(equalTo: stack.widthAnchor),
+            footerBar.widthAnchor.constraint(equalTo: stack.widthAnchor),
+            listScroll.widthAnchor.constraint(equalToConstant: CapabilityCatalog.listWidth),
+            gridScroll.widthAnchor.constraint(equalToConstant: CapabilityCatalog.listWidth),
+            listScroll.heightAnchor.constraint(equalTo: middle.heightAnchor),
+            gridScroll.heightAnchor.constraint(equalTo: middle.heightAnchor),
+            listDivider.heightAnchor.constraint(equalTo: middle.heightAnchor),
+            detail.widthAnchor.constraint(equalToConstant: CapabilityCatalog.detailWidth),
+            grid.widthAnchor.constraint(equalTo: gridScroll.contentView.widthAnchor),
         ])
         view = root
         reload()
     }
 
+    /// The image of a catalog entry's glyph.
+    static func image(_ d: CapabilityDefinition) -> NSImage {
+        NSImage(systemSymbolName: d.symbol, accessibilityDescription: d.name)
+            ?? NSImage(systemSymbolName: "checkmark.seal", accessibilityDescription: d.name)!
+    }
+
     func reload() {
         guard isViewLoaded else { return }
-        items = ProjectEditorModel.capabilityLibrary(filter: filter)
+        items = CapabilityCatalog.library(platforms: platforms, filter: filter)
         table.reloadData()
         grid.arrangedSubviews.forEach { $0.removeFromSuperview() }
         for row in stride(from: 0, to: items.count, by: 3) {
-            let buttons = items[row..<min(row + 3, items.count)].map { c -> NSButton in
-                let b = NSButton(title: c.rawValue, image: NSImage(systemSymbolName: c.symbolName, accessibilityDescription: nil)!,
-                                 target: self, action: #selector(gridClicked(_:)))
+            let buttons = items[row..<min(row + 3, items.count)].map { d -> NSButton in
+                let b = NSButton(title: d.name, image: Self.image(d), target: self, action: #selector(gridClicked(_:)))
                 b.imagePosition = .imageAbove
                 b.isBordered = false
-                b.identifier = .init(c.rawValue)
-                b.widthAnchor.constraint(equalToConstant: 80).isActive = true
+                b.font = .systemFont(ofSize: 11)
+                b.identifier = .init(d.name)
+                b.widthAnchor.constraint(equalToConstant: 84).isActive = true
                 return b
             }
             grid.addArrangedSubview(NSStackView(views: buttons))
         }
-        select(selected.flatMap { items.contains($0) ? $0 : nil } ?? items.first)
+        select(selected.flatMap { s in items.first { $0.name == s.name } } ?? items.first)
     }
 
-    public func select(_ c: Capability?) {
-        selected = c
-        if let c, let i = items.firstIndex(of: c) { table.selectRowIndexes([i], byExtendingSelection: false) }
-        detailIcon.image = c.flatMap { NSImage(systemSymbolName: $0.symbolName, accessibilityDescription: $0.rawValue) }
-        detailName.stringValue = c?.rawValue ?? ""
-        detailText.stringValue = c.map { present.contains($0) ? $0.summary + "\n\nAlready added." : $0.summary } ?? ""
+    public func select(_ d: CapabilityDefinition?) {
+        selected = d
+        if let d, let i = items.firstIndex(where: { $0.name == d.name }) { table.selectRowIndexes([i], byExtendingSelection: false) }
+        detailIcon.image = d.map(Self.image)
+        detailName.stringValue = d?.name ?? ""
+        detailText.stringValue = d.map { present.contains($0.name) ? $0.summary + "\n\nAlready added." : $0.summary } ?? ""
+        detailNote.stringValue = d?.serviceNote ?? ""
+        detailNote.isHidden = d?.serviceNote == nil
     }
+
+    /// Selects an entry by name.
+    public func select(named name: String) { select(items.first { $0.name == name }) }
 
     public func setLayout(_ l: Layout) {
         _ = view
         layout = l
-        layoutControl.selectedSegment = l.rawValue
+        iconViewToggle.state = l == .grid ? .on : .off
         listScroll.isHidden = l == .grid
-        grid.isHidden = l == .list
+        gridScroll.isHidden = l == .list
     }
 
-    /// Adds the selection; closes the panel on success.
+    /// Hides or shows the detail pane ("Hide Details").
+    public func setDetailsHidden(_ hidden: Bool) {
+        _ = view
+        detailsHidden = hidden
+        hideDetailsToggle.state = hidden ? .on : .off
+        detail.isHidden = hidden
+    }
+
+    /// Adds the selection; closes the window on success. A listed name
+    /// whose payload Ycode does not know cannot be added.
     @discardableResult
     public func addSelectedCapability() -> Bool {
-        guard let c = selected, !present.contains(c) else { return false }
-        if onAdd?(c) != nil { return false }
+        guard let d = selected, d.canAdd, !present.contains(d.name) else { return false }
+        if onAdd?(d) != nil { return false }
         dismissLibrary()
         return true
     }
@@ -154,7 +288,8 @@ public final class CapabilityLibraryController: NSViewController, NSTableViewDat
     /// Escape and ⌘. close the library without adding (P-098).
     public override func cancelOperation(_ sender: Any?) { dismissLibrary() }
 
-    @objc private func addSelected() { addSelectedCapability() }
+    @objc private func iconViewToggled() { setLayout(iconViewToggle.state == .on ? .grid : .list) }
+    @objc private func hideDetailsToggled() { setDetailsHidden(hideDetailsToggle.state == .on) }
 
     /// A row double-click adds that row's capability.
     @objc private func rowDoubleClicked() {
@@ -164,52 +299,112 @@ public final class CapabilityLibraryController: NSViewController, NSTableViewDat
         addSelectedCapability()
     }
     @objc private func searchChanged() { filter = searchField.stringValue }
-    @objc private func layoutChosen() { setLayout(Layout(rawValue: layoutControl.selectedSegment) ?? .list) }
-    @objc private func gridClicked(_ b: NSButton) { select(Capability(rawValue: b.identifier?.rawValue ?? "")) }
+    @objc private func gridClicked(_ b: NSButton) { select(named: b.identifier?.rawValue ?? "") }
 
     public func controlTextDidChange(_ obj: Notification) { filter = searchField.stringValue }
 
-    /// Escape in the filter closes the library (the field would otherwise
-    /// only clear its text).
+    /// Escape in the search closes the library (the field would otherwise
+    /// only clear its text); Return adds the selection; the arrows move it.
     public func control(_ control: NSControl, textView: NSTextView, doCommandBy sel: Selector) -> Bool {
-        guard sel == #selector(NSResponder.cancelOperation(_:)) else { return false }
-        dismissLibrary()
-        return true
+        switch sel {
+        case #selector(NSResponder.cancelOperation(_:)):
+            dismissLibrary()
+            return true
+        case #selector(NSResponder.insertNewline(_:)):
+            addSelectedCapability()
+            return true
+        case #selector(NSResponder.moveDown(_:)), #selector(NSResponder.moveUp(_:)):
+            guard let s = selected, let i = items.firstIndex(where: { $0.name == s.name }) else { return false }
+            let j = sel == #selector(NSResponder.moveDown(_:)) ? min(i + 1, items.count - 1) : max(i - 1, 0)
+            select(items[j])
+            table.scrollRowToVisible(j)
+            return true
+        default:
+            return false
+        }
     }
 
     public func numberOfRows(in tableView: NSTableView) -> Int { items.count }
 
     public func tableView(_ tableView: NSTableView, viewFor c: NSTableColumn?, row: Int) -> NSView? {
-        let cap = items[row]
-        let icon = NSImageView(image: NSImage(systemSymbolName: cap.symbolName, accessibilityDescription: nil)!)
-        let name = NSTextField(labelWithString: cap.rawValue)
-        name.textColor = present.contains(cap) ? .secondaryLabelColor : .labelColor
-        return NSStackView(views: [icon, name])
+        let d = items[row]
+        let icon = NSImageView(image: Self.image(d))
+        icon.symbolConfiguration = .init(pointSize: CapabilityCatalog.rowGlyphSize * 0.75, weight: .regular)
+        icon.contentTintColor = .controlAccentColor
+        icon.widthAnchor.constraint(equalToConstant: CapabilityCatalog.rowIconWidth).isActive = true
+        icon.heightAnchor.constraint(equalToConstant: CapabilityCatalog.rowGlyphSize).isActive = true
+        let name = NSTextField(labelWithString: d.name)
+        name.font = .systemFont(ofSize: 13)
+        name.lineBreakMode = .byTruncatingTail
+        name.textColor = present.contains(d.name) || !d.canAdd ? .secondaryLabelColor : .labelColor
+        let row = NSStackView(views: [icon, name])
+        row.spacing = 8
+        let inset = CapabilityCatalog.selectionInset + 4
+        row.edgeInsets = NSEdgeInsets(top: 0, left: inset, bottom: 0, right: inset)
+        return row
     }
 
+    public func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? { CapabilityRowView() }
+
     public func tableViewSelectionDidChange(_ notification: Notification) {
-        if table.selectedRow >= 0, table.selectedRow < items.count, items[table.selectedRow] != selected { select(items[table.selectedRow]) }
+        if table.selectedRow >= 0, table.selectedRow < items.count, items[table.selectedRow].name != selected?.name { select(items[table.selectedRow]) }
     }
 }
 
-/// The capability library's window (P-098): a floating panel over the
-/// workspace window, not a sheet. Escape and ⌘. close it without adding,
-/// and so does a click outside it (the panel stops being key).
+/// A list row whose selection is a rounded fill inset from both list
+/// edges (`CapabilityCatalog.selectionInset`, `selectionFillHex`).
+final class CapabilityRowView: NSTableRowView {
+    static let fill = NSColor(srgbRed: 0x2E / 255, green: 0x46 / 255, blue: 0x61 / 255, alpha: 1)
+
+    override func drawSelection(in dirtyRect: NSRect) {
+        guard selectionHighlightStyle != .none else { return }
+        let inset = CGFloat(CapabilityCatalog.selectionInset)
+        let r = bounds.insetBy(dx: inset, dy: 2)
+        (isEmphasized ? Self.fill : Self.fill.withAlphaComponent(0.7)).setFill()
+        NSBezierPath(roundedRect: r, xRadius: 6, yRadius: 6).fill()
+    }
+}
+
+/// The capability library's window (P-098, P-099): a separate window over
+/// the workspace window, not a sheet, about centred over it
+/// (`workflows-observed.md` §5). It appears and goes in one step. Escape and ⌘. close it without adding, and so does a click
+/// outside it (the panel stops being key).
 @MainActor
 public final class CapabilityLibraryPanel: NSPanel {
     /// Shows `library` centred over `parent`'s content and makes it key.
     @discardableResult
     public static func show(_ library: CapabilityLibraryController, over parent: NSWindow) -> CapabilityLibraryPanel {
-        let panel = CapabilityLibraryPanel(contentRect: NSRect(origin: .zero, size: library.view.frame.size),
-                                           styleMask: [.titled, .closable, .utilityWindow], backing: .buffered, defer: false)
-        panel.contentViewController = library
+        let size = library.view.frame.size
+        let panel = CapabilityLibraryPanel(contentRect: NSRect(origin: .zero, size: size), styleMask: [.borderless, .fullSizeContentView],
+                                           backing: .buffered, defer: false)
         panel.title = ProjectEditorModel.capabilityLibraryTitle
         panel.isReleasedWhenClosed = false
         panel.isFloatingPanel = true
         panel.hidesOnDeactivate = true
         panel.isExcludedFromWindowsMenu = true
-        let p = parent.frame, size = panel.frame.size
-        panel.setFrameOrigin(NSPoint(x: p.midX - size.width / 2, y: p.midY - size.height / 2))
+        panel.backgroundColor = .clear
+        panel.isOpaque = false
+        panel.hasShadow = true
+        panel.animationBehavior = CapabilityCatalog.animates ? .default : .none
+        if #available(macOS 26, *) {
+            let glass = NSGlassEffectView(frame: NSRect(origin: .zero, size: size))
+            glass.cornerRadius = 18
+            glass.contentView = library.view
+            panel.contentView = glass
+        } else {
+            let effect = NSVisualEffectView(frame: NSRect(origin: .zero, size: size))
+            effect.material = .popover
+            effect.state = .active
+            effect.wantsLayer = true
+            effect.layer?.cornerRadius = 12
+            effect.layer?.masksToBounds = true
+            library.view.frame = effect.bounds
+            library.view.autoresizingMask = [.width, .height]
+            effect.addSubview(library.view)
+            panel.contentView = effect
+        }
+        let p = parent.frame
+        panel.setFrameOrigin(NSPoint(x: (p.midX - size.width / 2).rounded(), y: (p.midY - size.height / 2).rounded()))
         parent.addChildWindow(panel, ordered: .above)
         panel.makeKeyAndOrderFront(nil)
         panel.makeFirstResponder(library.searchField)
@@ -217,6 +412,8 @@ public final class CapabilityLibraryPanel: NSPanel {
     }
 
     public override var canBecomeKey: Bool { true }
+    /// Never main: the workspace window keeps its active look.
+    public override var canBecomeMain: Bool { false }
 
     /// Escape (and ⌘.) close the panel without adding.
     public override func cancelOperation(_ sender: Any?) { close() }

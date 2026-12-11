@@ -41,6 +41,8 @@ public final class ShellAppModel {
     @ObservationIgnored public let organizer = OrganizerShellModel()
     /// Device Hub (ShellAppModel+DeviceHub.swift).
     @ObservationIgnored public let deviceHub = DeviceHubShellModel()
+    /// Gauge, the profiler's window (ShellAppModel+Gauge.swift, L-158).
+    @ObservationIgnored public let gauge = ShellGaugeModel()
     /// Opens a window scene by id (the views install the toolkit's action).
     @ObservationIgnored public var openWindow: (String) -> Void = { _ in }
     /// Where New Project remembers its choices (tests pass their own).
@@ -121,6 +123,8 @@ public final class ShellAppModel {
             openError = "Enter the path of a project, workspace or package."
             return false
         }
+        // A Gauge trace opens in the profiler's window (ShellAppModel+Gauge.swift).
+        if !GaugeSettings.tracePaths([expanded]).traces.isEmpty { return openGaugeTrace(expanded) }
         let url = URL(fileURLWithPath: expanded)
         if workspace?.hasUnsavedChanges == true {
             pendingClose = .open(expanded)

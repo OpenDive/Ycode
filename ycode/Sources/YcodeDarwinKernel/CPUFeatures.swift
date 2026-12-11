@@ -468,6 +468,21 @@ public struct GuestCPUProfile: Equatable, Sendable {
         }
     }
 
+    /// Read without the lock by `SysctlTable.baseEntries`, which runs under it
+    /// (from `currentTable`); written only under it.
+    nonisolated(unsafe) static var osVersion = (product: "27.1", build: "24A94401")
+
+    /// `SysctlTable.guestOSVersion`'s storage, under the table's lock.
+    static var guestOSVersion: (product: String, build: String) { lock.withLock { osVersion } }
+
+    /// Sets the guest OS version and drops the cached table.
+    static func setGuestOSVersion(_ v: (product: String, build: String)) {
+        lock.withLock {
+            osVersion = v
+            table = nil
+        }
+    }
+
     /// The sysctl table for `current` and `GuestCPUs.count` (built once per install).
     static var currentTable: SysctlTable {
         lock.withLock {

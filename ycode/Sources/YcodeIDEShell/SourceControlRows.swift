@@ -43,9 +43,12 @@ public enum SourceControlRows {
     }
 
     /// The Changes tree: "<repository>  <branch>", "Uncommitted Changes"
-    /// with the count, one row per change with its status letter.
+    /// with the count, one row per change with its status letter; none
+    /// with nothing to commit (the navigator shows "No Changes").
     public static func changes(_ s: SourceControlSnapshot, collapsed: Set<String>) -> [OutlineRow] {
         guard s.repository != nil else { return [] }
+        // P-049: nothing to commit, no rows ("No Changes").
+        if ChangesNavigatorLook.showsNoChanges(changes: s.changes, integration: s.integration) { return [] }
         var out = [header(s, collapsed: collapsed, repositories: false)]
         guard !collapsed.contains("repository") else { return out }
         let gid = "group:Uncommitted Changes"
@@ -172,6 +175,8 @@ public struct CommitDetail: Equatable, Sendable {
     public var files: [CommitFile]
     /// Local branches containing the commit.
     public var branches: [String]
+    /// Each file's diff, shown inline under the header (P-134).
+    public var diffs: [CommitDiffs.File] = []
 }
 
 public struct CommitFile: Equatable, Sendable, Identifiable {

@@ -27,8 +27,9 @@ public struct Simctl: Sendable {
         guard let h = try? FileHandle(forWritingTo: file) else { return (127, "no temporary file") }
         p.standardOutput = h
         p.standardError = h
+        let exited = ProcessExit(of: p)
         guard (try? p.runWithSignalsUnblocked()) != nil else { return (127, "xcrun not found") }
-        p.waitUntilExit()
+        exited.wait()
         try? h.close()
         return (p.terminationStatus, (try? String(contentsOf: file, encoding: .utf8)) ?? "")
     }
@@ -340,9 +341,10 @@ extension WorkspaceSession {
         p.arguments = ["-n", "-f", marker]
         guard let out = try? SpawnPipe(childReads: false) else { return nil }
         p.standardOutput = out.childEnd
+        let exited = ProcessExit(of: p)
         guard (try? p.runWithSignalsUnblocked(closingChildEndsOf: out)) != nil else { return nil }
         let d = out.fileHandleForReading.readDataToEndOfFile()
-        p.waitUntilExit()
+        exited.wait()
         return Int(String(decoding: d, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines))
     }
 

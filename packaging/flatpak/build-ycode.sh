@@ -8,7 +8,7 @@ arch=$(uname -m)
 export HOME="$root/.home"
 mkdir -p "$HOME"
 
-python3 packaging/flatpak/prepare-swift-deps.py deps ycode ycode/Tools/ycode-swb
+python3 packaging/flatpak/prepare-swift-deps.py deps ycode ycode/Tools/ycode-swb ycode/Tools/ycode-sdk-macros
 
 # Source paths in the binaries become relative; lld because the runtime has no gold.
 # The package runs from wherever it is unpacked: libraries are found relative to
@@ -33,6 +33,11 @@ done
 for tool in ycode-swb SWBBuildServiceBundle; do
     swift_build ycode/Tools/ycode-swb ycode-swb "$tool"
 done
+# The plug-in for the SDK macros whose plug-ins exist for macOS only (@State,
+# @Entry, #Preview, @Model…; docs/beta7/b7-macros.md), for iOS builds.
+for tool in ycode-sdk-macros ycode-foundation-macros; do
+    swift_build ycode/Tools/ycode-sdk-macros ycode-sdk-macros "$tool"
+done
 
 bin=$(cd ycode && swift build -c release --show-bin-path)
 swb=$(cd ycode/Tools/ycode-swb && swift build -c release --show-bin-path)
@@ -42,6 +47,8 @@ for tool in $tools; do
 done
 install -m755 "$bin/libYcodeGaugeAgent.so" /app/lib/
 install -m755 "$swb/ycode-swb" "$swb/SWBBuildServiceBundle" /app/bin/
+macros=$(cd ycode/Tools/ycode-sdk-macros && swift build -c release --show-bin-path)
+install -m755 "$macros/ycode-sdk-macros" "$macros/ycode-foundation-macros" /app/bin/
 # SwiftPM resource folders: a tool looks for them next to itself (the UI's fonts,
 # swift-build's specifications, both open source; see THIRD_PARTY_NOTICES.md).
 for folder in "$bin"/*.resources "$bin"/*.bundle "$swb"/*.resources "$swb"/*.bundle; do
@@ -51,6 +58,8 @@ done
 # The script a run on a simulator host builds with (ShellRemoteRun.toolsRoot finds
 # a scripts/ folder up to three levels above the executable).
 install -Dm755 ycode/scripts/ycode-ios-build-linux /app/scripts/ycode-ios-build-linux
+install -Dm755 ycode/scripts/ycode-sdk-macros /app/scripts/ycode-sdk-macros
+install -Dm755 ycode/scripts/ycode-tvos-build-linux /app/scripts/ycode-tvos-build-linux
 
 # Tools that run on the host, through flatpak-spawn.
 install -m755 packaging/flatpak/host-tool.sh /app/libexec/ycode-host/host-tool

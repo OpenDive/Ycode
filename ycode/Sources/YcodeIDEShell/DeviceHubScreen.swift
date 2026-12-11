@@ -30,6 +30,8 @@ public final class DeviceHubScreen {
     public private(set) var isTakenOver = false
     /// The server's hello arrived: the device's type, OS and controls are known.
     public private(set) var hasHello = false
+    /// An Apple TV's on-screen remote: the control drawn pressed (DeviceHubScreen+TVRemote.swift).
+    public internal(set) var remotePressed: TVRemoteControl?
     @ObservationIgnored private var pumpScheduled = false
     @ObservationIgnored private var lastSample: UInt64 = 0
     @ObservationIgnored private var ticker: Task<Void, Never>?
@@ -119,6 +121,7 @@ public final class DeviceHubScreen {
             session.tick(now: now)
         }
         session.idle(now: Double(now) / 1e9)
+        syncRemote()
         hasHello = session.hello != nil
         if phase != session.phase { phase = session.phase }
         if isTakenOver != session.isTakenOver { isTakenOver = session.isTakenOver }
@@ -153,9 +156,10 @@ public final class DeviceHubScreen {
     public func pointerDown(x: Double, y: Double) {
         if session.isTakenOver { session.takeBack(); return }
         session.pointerDown(x: x, y: y, multiTouch: false, shift: false)
+        syncRemote()
     }
-    public func pointerMoved(x: Double, y: Double) { session.pointerMoved(x: x, y: y, multiTouch: false) }
-    public func pointerUp(x: Double, y: Double) { session.pointerUp(x: x, y: y) }
+    public func pointerMoved(x: Double, y: Double) { session.pointerMoved(x: x, y: y, multiTouch: false); syncRemote() }
+    public func pointerUp(x: Double, y: Double) { session.pointerUp(x: x, y: y); syncRemote() }
 
     /// Another viewer (the device window of a run) has the display: take it back.
     public func takeBack() { session.takeBack() }

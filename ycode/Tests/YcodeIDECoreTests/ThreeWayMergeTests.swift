@@ -161,10 +161,12 @@ struct ThreeWayMergeTests {
     @Test func sourceControlRowMenus() {
         typealias M = SourceControlRowMenu
         func titles(_ key: String, _ ctx: M.Context) -> [String] { M.items(forKey: key, in: ctx).map { $0.action == nil ? "|" : $0.title } }
-        let ctx = M.Context(currentBranch: "main", remotes: ["origin"])
-        // The current branch (Ycode's choice): no merge group, Pull and Push.
-        #expect(titles("branch:main", ctx) == ["Switch to \u{201C}main\u{201D}…", "New Branch from \u{201C}main\u{201D}…",
+        let ctx = M.Context(currentBranch: "main", remotes: ["origin"], branches: ["main", "dev"])
+        // The current branch (P-136): the "Current location" header, Merge
+        // from / into Branch…, then Pull and Push.
+        #expect(titles("branch:main", ctx) == ["Current location", "New Branch from \u{201C}main\u{201D}…",
                                               "Rename \u{201C}main\u{201D}…", "Tag \u{201C}main\u{201D}…", "|",
+                                              "Merge from Branch…", "Merge into Branch…", "|",
                                               "New \u{201C}Repository\u{201D} Remote…", "Add Existing Remote…", "Pull…", "Push \u{201C}main\u{201D}…", "|",
                                               "View on Host…", "|", "Apply Stashed Changes…", "Export Stashed Changes as Patch File…", "|", "Delete…"])
         #expect(M.items(forKey: "branch:main", in: ctx).last?.isEnabled == false)

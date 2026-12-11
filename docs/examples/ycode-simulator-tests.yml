@@ -1,0 +1,89 @@
+# Example: run an iOS app's tests on a Ycode simulator in GitHub Actions.
+#
+# Copy this file into your own repository's .github/workflows/ and adjust
+# the project, the scheme and the runner. It is kept under docs/ so that it
+# does not run on Ycode's own repository. docs/CI-LINUX.md explains each
+# step, what the runner needs and what has been tried.
+#
+# The runner must be arm64 Linux with KVM (docs/CI-LINUX.md §2). The usual
+# choice is a self-hosted runner (an arm64 server or board such as an NVIDIA
+# Jetson) with three things on its disk:
+#   - your own copy of Xcode's simulator platform and toolchain resources
+#     (the repository variable YCODE_USER_SDK names the folder),
+#   - your own copy of a simulator runtime (YCODE_RUNTIME_PATH), or leave it
+#     empty and set runtime-download: true to have Ycode fetch it from Apple
+#     for that runner,
+#   - a persistent data folder (YCODE_DATA_DIR), so the device's saved state
+#     is found again and later runs resume it instead of booting cold.
+# Apple's SDK and runtimes are never put in the Actions cache or in an artifact.
+name: iOS tests on a Ycode simulator
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  # One run at a time per branch: the device on the runner is shared by name.
+  group: ycode-simulator-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  tests:
+    name: Tests (Ycode iOS simulator)
+    runs-on: [self-hosted, linux, ARM64, kvm]
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Pin the action to a Ycode release tag or, better, to that tag's commit SHA.
+      - id: ycode
+        uses: MarcoDotIO/Ycode/.github/actions/ycode-simulator@v1.0.0-beta.7
+        with:
+          project: MyApp.xcodeproj
+          scheme: MyApp
+          # only-testing: |
+          #   MyAppTests
+          sdk-path: ${{ vars.YCODE_USER_SDK }}
+          runtime: "27.1"
+          runtime-path: ${{ vars.YCODE_RUNTIME_PATH }}
+          data-dir: ${{ vars.YCODE_DATA_DIR }}
+          device-type: iphone-18-pro
+          # One device per runner, found again by name for a warm boot.
+          device-name: ycode-ci-${{ runner.name }}
+
+      - name: Results
+        if: always()
+        env:
+          TESTS: ${{ steps.ycode.outputs.tests }}
+          FAILURES: ${{ steps.ycode.outputs.failures }}
+          RUNNER: ${{ steps.ycode.outputs.test-runner }}
+        run: echo "$TESTS test cases, $FAILURES failed (runner $RUNNER); the JUnit report and screenshots are in the ycode-simulator-results artifact."
+
+  # A GitHub-hosted arm64 runner instead (docs/CI-LINUX.md §2): the action
+  # stops at its first step if the runner offers no /dev/kvm, and nothing
+  # persists between runs (every boot is cold; with runtime-download the
+  # runtime is fetched from Apple each time). The SDK must be on the runner
+  # before the action runs, from storage only you can read.
+  #
+  # hosted:
+  #   runs-on: ubuntu-24.04-arm
+  #   timeout-minutes: 180
+  #   steps:
+  #     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+  #       with:
+  #         persist-credentials: false
+  #     - name: Get my SDK copy (from my own private storage)
+  #       run: ./ci/fetch-my-sdk.sh "$RUNNER_TEMP/user-sdk"
+  #     - uses: MarcoDotIO/Ycode/.github/actions/ycode-simulator@v1.0.0-beta.7
+  #       with:
+  #         project: MyApp.xcodeproj
+  #         scheme: MyApp
+  #         sdk-path: ${{ runner.temp }}/user-sdk
+  #         runtime: "27.1"
+  #         runtime-download: true

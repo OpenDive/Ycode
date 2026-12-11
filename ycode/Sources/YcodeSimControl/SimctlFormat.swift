@@ -30,7 +30,7 @@ public enum SimctlFormat {
         var o: [String: Any] = ["identifier": r.identifier, "name": r.name, "platform": r.platform, "isAvailable": true,
                                 "runtimeRoot": r.root, "host": ctx.label, "placement": ctx.entry.isLocal ? "local" : "remote",
                                 "supportedArchitectures": ["arm64"],
-                                "supportedDeviceTypes": SimDeviceTypes.all.filter { $0.platform == r.platform && $0.runs(onRuntimeVersion: r.version) }
+                                "supportedDeviceTypes": SimDeviceTypes.supported(on: r)
                                     .map { ["identifier": $0.id, "name": $0.name, "productFamily": SimDeviceTypes.productFamily($0)] }]
         if let v = r.version { o["version"] = v }
         if let b = r.build { o["buildversion"] = b }
@@ -96,6 +96,7 @@ public enum SimctlHelp {
           ui <device> appearance [light|dark] | content_size [<size>] | increase_contrast [enabled|disabled]
           pair <watch> <phone>  |  unpair <pair UUID>  |  pair_activate <pair UUID>
           view <device> [viewer options]  (Ycode only: the live screen in ycode-sim-viewer)
+          remote <device> <button>… | swipe <direction> [<n>] | list  (Ycode only: an Apple TV's remote)
           help [<verb>]
 
         A device is `booted`, a UDID or a name. Not supported by Ycode's simulator yet:
@@ -151,6 +152,7 @@ public enum SimctlHelp {
         case "pair_activate": return "usage: ycrun simctl pair_activate <pair UUID>"
         case "rename": return "usage: ycrun simctl rename <device> <new name>"
         case "view": return "usage: ycrun simctl view <device> [ycode-sim-viewer options]\nOpens the booted device's live screen (Ycode only)."
+        case "remote": return SimctlRemote.help
         case "": return overview
         default:
             if let why = unsupported[verb] { return "`simctl \(verb)` is not supported by Ycode's simulator yet" + (why.isEmpty ? "." : ": \(why).") }

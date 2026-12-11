@@ -2,6 +2,7 @@ import AppKit
 import Foundation
 import Testing
 import YcodeDebug
+import YcodeSubprocess
 @testable import YcodeIDECore
 @testable import YcodeUI
 
@@ -271,9 +272,10 @@ extension Simctl {
         let out = Pipe()
         p.standardOutput = out
         p.standardError = out
+        let pExit = ProcessExit(of: p)
         guard (try? p.run()) != nil else { return "" }
         let d = out.fileHandleForReading.readDataToEndOfFile()
-        p.waitUntilExit()
+        pExit.wait()
         return String(decoding: d, as: UTF8.self)
     }
 }

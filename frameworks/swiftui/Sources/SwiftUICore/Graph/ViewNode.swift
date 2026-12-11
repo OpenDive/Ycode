@@ -520,6 +520,7 @@ package final class ViewNode {
             q.hasDirtyDescendant = true
             p = q.parent
         }
+        if graph.isFinishingPass { graph.onLateInvalidation?(self) }
         graph.scheduleUpdate(transaction: transaction)
     }
 
@@ -605,6 +606,7 @@ package final class ViewNode {
     package func setNeedsLayout(transaction: Transaction = Transaction()) {
         guard isAlive else { return }
         invalidateLowering()
+        if graph.isFinishingPass { graph.onLateInvalidation?(self) }
         graph.scheduleUpdate(transaction: transaction)
     }
 

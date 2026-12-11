@@ -13,7 +13,10 @@ import YcodeIDECore
 extension WorkspaceShellModel {
     public var fileInspector: [InspectorSection] {
         // A folder or group selected in the navigator shows its own File
-        // inspector (P-089), else the open file's.
+        // inspector (P-089), else the open file's; several files selected
+        // together show what they share (P-091).
+        let files = inspectedFiles
+        if files.count > 1 { return multipleFilesInspector(files) }
         guard let path = inspectedFolder ?? document?.path else { return [] }
         let url = URL(fileURLWithPath: path)
         let isFolder = inspectedFolder != nil
@@ -23,8 +26,9 @@ extension WorkspaceShellModel {
         let isImage = !isFolder && ImageHeaderInfo.isImage(url)
         let isResource = !isFolder && (isImage || FileTypeRoles.isResource(url, recorded: info.recordedType))
         var identity = [InspectorRow(key: "Name", value: .field(url.lastPathComponent))]
-        // A folder has no Type (the macOS IDE's `isPlainFolder`).
-        if !isFolder {
+        // A folder has no Type (the macOS IDE's `isPlainFolder`), nor has
+        // a project document (`workflows-observed.md` §4, P-090).
+        if !isFolder && !isProject {
             identity.append(InspectorRow(key: "Type", value: .popUp("Default - " + WorkspaceChrome.fileTypeName(for: url, recordedType: info.recordedType)),
                                          ruleAfter: true))
         }
@@ -34,6 +38,8 @@ extension WorkspaceShellModel {
             InspectorRow(key: "Location", value: .popUp(isProject ? "Absolute" : "Relative to Group",
                                                         button: info.inSynchronizedFolder ? nil : "folder",
                                                         enabled: !isProject && !info.inSynchronizedFolder)),
+        ]
+        identity += [
             InspectorRow(key: "", value: .label(url.lastPathComponent, bold: false)),
             InspectorRow(key: "Full Path", value: .path(url.path, button: "arrow.right.circle.fill"), ruleAfter: true),
         ]
@@ -42,6 +48,8 @@ extension WorkspaceShellModel {
             identity.append(InspectorRow(key: "Relative Path", value: .text(rel)))
         }
         var sections = [InspectorSection(title: "Identity and Type", rows: identity)]
+        // reference-ui-3.md §1.13 (P-090).
+        if isProject, let doc = projectDocumentSection(path) { sections.append(doc) }
         if !isProject && !info.isPackageFile {
             // A resource (an image, Markdown, JSON) has a "Tags" field
             // (editor-area.md §D.8, row 230).
@@ -69,9 +77,13 @@ extension WorkspaceShellModel {
             let p = Preferences.shared
             let config = EditorConfig.settings(for: url)
             let tabs = config.indentStyle.map { $0 == .tab } ?? p.indentWithTabs
-            var text = [
+            // A project document's Text Settings have only the indentation
+            // (§4, P-090).
+            var text = isProject ? [] : [
                 InspectorRow(key: "Text Encoding", value: .popUp(WorkspaceChrome.textEncodingItems[0], dimmed: true)),
                 InspectorRow(key: "Line Endings", value: .popUp(WorkspaceChrome.lineEndingItems[0], dimmed: true), ruleAfter: true),
+            ]
+            text += [
                 InspectorRow(key: "Indent Using", value: .popUp(tabs ? "Tabs" : "Spaces", enabled: !config.providesIndentation)),
                 InspectorRow(key: "Widths", value: .steppers([("Tab", config.tabWidth ?? p.tabWidth), ("Indent", config.indentSize ?? p.indentWidth)],
                                                              enabled: !config.providesIndentation)),
@@ -114,6 +126,15 @@ public struct InspectorRow: Equatable, Sendable {
         /// and whether the file is in it (the box lists the members; "+"
         /// the others).
         case membership([TargetMembership])
+        /// A small checkbox with its title (Project Document's Encoding and
+        /// Decoding, P-090).
+        case checkbox(String, on: Bool, enabled: Bool)
+        /// A bordered text field showing a value (Organization, Class
+        /// Prefix; shown, not written, as on macOS).
+        case textField(String)
+        /// A checkbox per target with its help (Target Membership for
+        /// several files, P-091).
+        case checkboxes([InspectorCheck], help: String)
 
         public static func == (a: Value, b: Value) -> Bool { String(describing: a) == String(describing: b) }
     }

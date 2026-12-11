@@ -14,45 +14,60 @@ import AppKit
 
 // MARK: - The breakpoint editor popover
 
-/// The popover over the whole window, its arrow at the breakpoint (the
-/// gutter's line or the navigator's row). A click outside it, Escape or
-/// Done closes it; changes apply as they are made.
+private typealias L = BreakpointEditorLayout
+
+/// The popover over the whole window (P-126, `workflows-observed.md` §8,
+/// `popovers.md` §11.1): 476 × 220, below the line, centred on the
+/// gutter's breakpoint marker with its arrow up (or below the navigator
+/// row it was opened from). It fades in
+/// (`BreakpointEditorLayout.openFadeSeconds`) and closes in one frame; a
+/// click outside it or Escape closes it; changes apply as they are made.
 struct BreakpointEditorLayer: View {
     var model: WorkspaceShellModel
-    static let width: CGFloat = 448
+    static var width: CGFloat { CGFloat(BreakpointEditorLayout.popoverWidth) }
 
     var body: some View {
         let d = model.debug
         GeometryReader { geo in
             if let e = d.breakpointEditor, let anchor = e.anchor {
                 let origin = geo.frame(in: .global).origin
-                let a = anchor.offsetBy(dx: -origin.x, dy: -origin.y)
-                let height = estimatedHeight(d)
-                let x = min(a.maxX + 9, max(8, geo.size.width - Self.width - 8))
-                let y = min(max(8, a.midY - 30), max(8, geo.size.height - height - 8))
+                let a = Self.arrowAnchor(anchor.offsetBy(dx: -origin.x, dy: -origin.y), fromRow: e.rowID != nil)
+                let place = PopoverPlacement.place(anchor: a, bodySize: CGSize(width: Self.width, height: estimatedHeight(d)),
+                                                   edge: BreakpointEditorLayout.edge,
+                                                   bounds: CGRect(x: 8, y: 0, width: max(Self.width, geo.size.width - 16), height: geo.size.height))
                 ZStack(alignment: .topLeading) {
                     Color.black.opacity(0.001)
                         .frame(width: geo.size.width, height: geo.size.height)
                         .contentShape(Rectangle())
                         .onTapGesture { d.closeBreakpointEditor() }
-                    BreakpointEditorCard(model: model)
-                        .offset(x: x, y: y)
-                    PopoverArrowLeft().fill(PopoverChrome.fill(scheme))
-                        .overlay { PopoverArrowLeft().stroke(PopoverChrome.edge(scheme), lineWidth: 1) }
-                        .frame(width: 9, height: 18)
-                        .offset(x: x - 8, y: a.midY - 9)
+                        .shellTarget("breakpoint editor outside")
+                    BreakpointEditorCard(model: model, arrowTipX: CGFloat(place.arrowTipX))
+                        .id(Self.identity(e))
+                        .offset(x: place.body.minX, y: place.body.minY - CGFloat(PopoverMetrics.arrowHeight))
                 }
             }
         }
         .allowsHitTesting(model.debug.breakpointEditor?.anchor != nil)
     }
 
-    @Environment(\.colorScheme) private var scheme
+    /// The gutter's anchor is the marker's centre already; a navigator
+    /// row's is the whole row, so the arrow goes under its title.
+    static func arrowAnchor(_ a: CGRect, fromRow: Bool) -> CGRect {
+        fromRow ? CGRect(x: a.minX + 60, y: a.minY, width: 2, height: a.height) : a
+    }
+
+    static func identity(_ e: BreakpointEditorState) -> String {
+        switch e.target {
+        case .line(let f, let l): "line:\(f):\(l)"
+        case .symbolic(let i): "symbolic:\(i)"
+        case .exception(let f): "exception:\(f)"
+        }
+    }
 
     func estimatedHeight(_ d: ShellDebugModel) -> CGFloat {
         switch d.breakpointEditor?.target {
-        case .line?: 196 + CGFloat(d.editorActions.count) * 62
-        default: 130
+        case .line?: CGFloat(BreakpointEditorLayout.popoverHeight) + CGFloat(d.editorActions.count) * 62
+        default: 120
         }
     }
 }
@@ -65,70 +80,99 @@ enum PopoverChrome {
     static func edge(_ scheme: ColorScheme) -> Color { scheme == .dark ? Color.white.opacity(0.16) : Color.black.opacity(0.14) }
 }
 
-/// A triangle pointing left (the popover's arrow beside the gutter).
-struct PopoverArrowLeft: Shape {
-    func path(in r: CGRect) -> Path {
-        var p = Path()
-        p.move(to: CGPoint(x: r.maxX, y: r.minY))
-        p.addLine(to: CGPoint(x: r.minX, y: r.midY))
-        p.addLine(to: CGPoint(x: r.maxX, y: r.maxY))
-        return p
-    }
-}
-
-/// The editor's rows (`debug.md` §Breakpoint editing): for a line
-/// breakpoint Condition, Ignore n times before stopping, the actions (Add
-/// Action; each with its kind, "+", "−" and its text) and "Automatically
-/// continue after evaluating actions"; for a symbolic one Symbol and
-/// Condition; for an exception one the kind and Break (On Throw / On Catch).
+/// The editor's rows (P-126, `BreakpointEditorLayout`): for a line
+/// breakpoint the header checkbox "Enable Breakpoint in File:12", Name,
+/// Condition, Ignore with its stepper, Action ("Add Action"; each action
+/// with its kind, "+", "−" and its text) and Options; focus opens in
+/// Condition and Tab goes Condition → Ignore (its text selected) → Action →
+/// Name; Escape closes it; fields #525252 in dark (§8). For a symbolic one
+/// Symbol and Condition; for an exception one the kind and Break (On Throw
+/// / On Catch).
 struct BreakpointEditorCard: View {
     var model: WorkspaceShellModel
+    var arrowTipX: CGFloat
     @FocusState private var symbolFocused: Bool
+    @FocusState private var focus: BreakpointEditorLayout.Field?
+    @State private var shown = false
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
         let c = ShellColors(scheme)
         let d = model.debug
+        let dark = scheme == .dark
         VStack(alignment: .leading, spacing: 10) {
-            Text(verbatim: d.breakpointEditorTitle).font(ShellFonts.rowBold).foregroundStyle(c.label)
-                .shellTarget("breakpoint editor title")
             switch d.breakpointEditor?.target {
-            case .line?: lineRows(d, c)
-            case .symbolic?: symbolicRows(d, c)
-            case .exception(let f)?: exceptionRows(d, c, filter: f)
+            case .line?:
+                Toggle(isOn: Binding(get: { d.editorEnabled }, set: { d.editorEnabled = $0 })) {
+                    Text(verbatim: d.editorHeaderTitle).font(ShellFonts.rowBold).foregroundStyle(c.label)
+                }
+                .toggleStyle(.checkbox)
+                .shellTarget("breakpoint editor title")
+                lineRows(d, c)
+            case .symbolic?:
+                title(d, c)
+                symbolicRows(d, c)
+            case .exception(let f)?:
+                title(d, c)
+                exceptionRows(d, c, filter: f)
             case nil: EmptyView()
-            }
-            HStack {
-                Spacer()
-                Button("Done") { d.closeBreakpointEditor() }
-                    .shellTarget("breakpoint editor done")
             }
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 14)
         .frame(width: BreakpointEditorLayer.width, alignment: .leading)
+        .frame(minHeight: CGFloat(BreakpointEditorLayout.popoverHeight), alignment: .top)
+        .padding(.top, CGFloat(PopoverMetrics.arrowHeight))
         .background {
-            RoundedRectangle(cornerRadius: 10, style: .continuous).fill(PopoverChrome.fill(scheme))
-                .shadow(color: Color.black.opacity(scheme == .dark ? 0.5 : 0.18), radius: 12, y: 4)
-                .overlay { RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(PopoverChrome.edge(scheme), lineWidth: 1) }
+            AnchoredPopoverBackground(edge: BreakpointEditorLayout.edge, arrowTipX: arrowTipX, fill: PopoverMaterial.chooserBody(dark: dark), dark: dark)
         }
+        .opacity(shown ? 1 : 0)
         .onTapGesture {}
-        .onKeyPress(.escape) { d.closeBreakpointEditor(); return .handled }
-        .onAppear { if d.breakpointEditor?.focusesSymbol == true { symbolFocused = true } }
+        .onKeyPress(.escape) {
+            guard BreakpointEditorLayout.closesOnEscape else { return .ignored }
+            d.closeBreakpointEditor()
+            return .handled
+        }
+        .onKeyPress(keys: [.tab]) { press in
+            guard case .line? = d.breakpointEditor?.target else { return .ignored }
+            focus = BreakpointEditorLayout.next(after: focus ?? BreakpointEditorLayout.initialFocus, reverse: press.modifiers.contains(.shift))
+            return .handled
+        }
+        .onAppear {
+            withAnimation(.easeOut(duration: BreakpointEditorLayout.openFadeSeconds)) { shown = true }
+            if d.breakpointEditor?.focusesSymbol == true { symbolFocused = true }
+            if case .line? = d.breakpointEditor?.target { focus = BreakpointEditorLayout.initialFocus }
+        }
         .shellTarget("breakpoint editor")
     }
 
+    func title(_ d: ShellDebugModel, _ c: ShellColors) -> some View {
+        Text(verbatim: d.breakpointEditorTitle).font(ShellFonts.rowBold).foregroundStyle(c.label)
+            .shellTarget("breakpoint editor title")
+    }
+
     static let labelWidth: CGFloat = 76
+    /// Controls start `labelToControl` right of the labels' column (§8).
+    static var gap: CGFloat { CGFloat(BreakpointEditorLayout.labelToControl) }
 
     func label(_ s: String, _ c: ShellColors) -> some View {
         Text(verbatim: s).font(ShellFonts.row).foregroundStyle(c.label)
             .frame(width: Self.labelWidth, alignment: .trailing)
     }
 
+    /// The fields' fill: #525252 in dark (§8); `fieldFillLight` in light (not observed).
+    var fieldFill: Color {
+        let f = BreakpointEditorLayout.fieldFill(dark: scheme == .dark)
+        return Color(.sRGB, red: Double(f.red) / 255, green: Double(f.green) / 255, blue: Double(f.blue) / 255)
+    }
+
     func field(_ placeholder: String, _ get: @escaping () -> String, _ set: @escaping (String) -> Void, target: String) -> some View {
         TextField(placeholder, text: Binding(get: get, set: set))
-            .textFieldStyle(.roundedBorder)
+            .textFieldStyle(.plain)
             .font(ShellFonts.editor(12))
+            .padding(.horizontal, 4)
+            .frame(minHeight: CGFloat(BreakpointEditorLayout.nameFieldSize.height))
+            .background { RoundedRectangle(cornerRadius: 4, style: .continuous).fill(fieldFill) }
             .onSubmit { model.debug.closeBreakpointEditor() }
             .onKeyPress(.escape) { model.debug.closeBreakpointEditor(); return .handled }
             .shellTarget(target)
@@ -136,37 +180,68 @@ struct BreakpointEditorCard: View {
 
     @ViewBuilder
     func lineRows(_ d: ShellDebugModel, _ c: ShellColors) -> some View {
-        HStack(spacing: 8) {
-            label("Condition", c)
-            field("", { d.editorCondition }, { d.editorCondition = $0 }, target: "breakpoint condition")
+        let labels = L.rowLabels
+        HStack(alignment: .top, spacing: Self.gap) {
+            label(labels[0], c).padding(.top, 2)
+            VStack(alignment: .leading, spacing: 2) {
+                field("", { d.editorName }, { d.editorName = $0 }, target: "breakpoint name")
+                    .focused($focus, equals: .name)
+                    .frame(width: L.nameFieldSize.width)
+                // §8: the small-print hint.
+                Text(verbatim: L.nameHint).font(ShellFonts.mini).foregroundStyle(c.secondaryLabel)
+                    .shellTarget("breakpoint name hint")
+            }
         }
-        HStack(spacing: 8) {
-            label("Ignore", c)
+        HStack(spacing: Self.gap) {
+            label(labels[1], c)
+            field("", { d.editorCondition }, { d.editorCondition = $0 }, target: "breakpoint condition")
+                .focused($focus, equals: .condition)
+                .frame(width: L.nameFieldSize.width)
+        }
+        HStack(spacing: Self.gap) {
+            label(labels[2], c)
             field("", { d.editorIgnoreCount }, { d.editorIgnoreCount = $0 }, target: "breakpoint ignore")
-                .frame(width: 48)
-            Text("times before stopping").font(ShellFonts.row).foregroundStyle(c.label)
+                .focused($focus, equals: .ignore)
+                .frame(width: L.ignoreFieldSize.width, height: L.ignoreFieldSize.height)
+            Stepper(label: { EmptyView() }, onIncrement: { d.stepIgnoreCount(by: 1) }, onDecrement: { d.stepIgnoreCount(by: -1) })
+                .labelsHidden()
+                .shellTarget("breakpoint ignore stepper")
+            Text(verbatim: L.ignoreSuffix).font(ShellFonts.row).foregroundStyle(c.label)
             Spacer(minLength: 0)
         }
-        HStack(alignment: .top, spacing: 8) {
-            label("Action", c).padding(.top, 3)
+        HStack(alignment: .top, spacing: Self.gap) {
+            label(labels[3], c).padding(.top, 3)
             VStack(alignment: .leading, spacing: 8) {
                 if d.editorActions.isEmpty {
-                    Button("Add Action") { d.addBreakpointAction() }
-                        .shellTarget("breakpoint add action")
+                    Button { d.addBreakpointAction() } label: {
+                        Text(verbatim: L.addActionTitle).font(ShellFonts.row).foregroundStyle(scheme == .dark ? Color.white : c.label)
+                            .frame(width: L.addActionSize.width, height: L.addActionSize.height)
+                            .background { RoundedRectangle(cornerRadius: 5, style: .continuous).fill(addActionFill(c)) }
+                    }
+                    .buttonStyle(.plain)
+                    .focusable()
+                    .focused($focus, equals: .action)
+                    .shellTarget("breakpoint add action")
                 }
                 ForEach(Array(d.editorActions.enumerated()), id: \.offset) { pair in
                     actionRow(pair.offset, pair.element, d, c)
                 }
             }
         }
-        HStack(spacing: 8) {
-            label("Options", c)
-            Toggle("Automatically continue after evaluating actions",
+        HStack(spacing: Self.gap) {
+            label(labels[4], c)
+            Toggle(L.autoContinueTitle,
                    isOn: Binding(get: { d.editorAutoContinue }, set: { d.editorAutoContinue = $0 }))
                 .toggleStyle(.checkbox)
                 .font(ShellFonts.row)
                 .shellTarget("breakpoint auto continue")
         }
+    }
+
+    /// "Add Action"'s fill: #58595A in dark (§8); the pop-up fill in light.
+    func addActionFill(_ c: ShellColors) -> Color {
+        let f = BreakpointEditorLayout.addActionFill
+        return scheme == .dark ? Color(.sRGB, red: Double(f.red) / 255, green: Double(f.green) / 255, blue: Double(f.blue) / 255) : c.popUpFill
     }
 
     @ViewBuilder
@@ -178,6 +253,8 @@ struct BreakpointEditorCard: View {
                         Button(k.rawValue) { d.setBreakpointActionKind(k, at: i) }
                     }
                 }
+                .focusable(i == 0)
+                .focused($focus, equals: i == 0 ? .action : nil)
                 .shellTarget("breakpoint action kind \(i)")
                 Spacer(minLength: 4)
                 Button { d.addBreakpointAction(after: i) } label: { BarIcon("plus.circle", size: 13) }
@@ -266,21 +343,68 @@ struct PopUpMenu<Items: View>: View {
 
 // MARK: - Context menus and the "+" menu
 
-/// A breakpoint's context menu in the gutter: Edit Breakpoint…, Disable
-/// (Enable) Breakpoint, Delete Breakpoint, Reveal in Breakpoint Navigator.
+/// The breakpoint context menus (P-125, `workflows-observed.md` §8): the
+/// Breakpoint navigator row's (Move Breakpoint To › with "User" and the
+/// project, each with its glyph) and the gutter marker's own shorter one,
+/// from the shared `BreakpointMenu` tables.
+struct BreakpointContextMenuItems: View {
+    var model: WorkspaceShellModel
+    var refs: [BreakpointRef]
+    /// Edit Breakpoint…'s popover: at the gutter's marker, or at the row.
+    var anchor: CGRect?
+    var rowID: String?
+    /// The gutter marker's menu rather than the row's.
+    var gutter = false
+
+    var body: some View {
+        let d = model.debug
+        let entries = gutter ? d.gutterBreakpointMenu(for: refs) : d.breakpointMenu(for: refs)
+        ForEach(Array(entries.enumerated()), id: \.offset) { pair in
+            let e = pair.element
+            if e.separatorBefore { Divider() }
+            if e.command == .moveTo {
+                Menu(e.title) {
+                    ForEach(Array(e.submenu.enumerated()), id: \.offset) { t in
+                        Button {} label: { BreakpointMoveTargetLabel(target: t.element) }
+                            .disabled(!t.element.isEnabled)
+                    }
+                }
+                .disabled(!e.isEnabled)
+            } else {
+                Button(e.title) { d.performBreakpointMenu(e.command, refs: refs, anchor: anchor, rowID: rowID) }
+                    .disabled(!e.isEnabled)
+            }
+        }
+    }
+}
+
+/// A Move Breakpoint To › place: "User" with a user glyph, the project
+/// with its glyph (§8).
+struct BreakpointMoveTargetLabel: View {
+    var target: BreakpointMoveTarget
+
+    var body: some View {
+        HStack(spacing: 6) {
+            if target.glyph == .user {
+                Image(systemName: "person.fill").font(.system(size: 11)).frame(width: 14, height: 14)
+            } else {
+                YcodeSmallMark(size: 14)
+            }
+            Text(verbatim: (target.isChecked ? "✓ " : "") + target.title)
+        }
+    }
+}
+
+/// A breakpoint's context menu in the gutter (§8: its own list).
 struct BreakpointMenuItems: View {
     var model: WorkspaceShellModel
     var breakpoint: BreakpointStore.Breakpoint
     let controller: SourceEditorController
 
     var body: some View {
-        let d = model.debug
         let b = breakpoint
-        Button("Edit Breakpoint…") { d.editBreakpoint(file: b.file, line: b.line, anchor: DebugGutter.anchor(controller, line: b.line)) }
-        Button(b.isEnabled ? "Disable Breakpoint" : "Enable Breakpoint") { d.session.breakpoints.toggleEnabled(file: b.file, line: b.line) }
-        Button("Delete Breakpoint") { d.session.breakpoints.remove(file: b.file, line: b.line) }
-        Divider()
-        Button("Reveal in Breakpoint Navigator") { d.revealInBreakpointNavigator(file: b.file, line: b.line) }
+        BreakpointContextMenuItems(model: model, refs: [.line(file: b.file, line: b.line)], anchor: DebugGutter.anchor(controller, line: b.line),
+                                   gutter: true)
     }
 }
 
@@ -290,88 +414,38 @@ struct BreakpointRowMenuItems: View {
     var row: DebugNavigatorRow
 
     var body: some View {
-        let d = model.debug
-        if row.kind == .breakpoint {
-            Button("Edit Breakpoint…") { d.editBreakpointRow(row.id) }
-            if let on = row.marker {
-                Button(on ? "Disable Breakpoint" : "Enable Breakpoint") { d.toggleBreakpointEnabled(row.id) }
-            }
-            Button("Delete Breakpoint") { d.deleteBreakpoint(row.id) }
+        if row.kind == .breakpoint, let r = model.debug.breakpointRef(row: row.id) {
+            BreakpointContextMenuItems(model: model, refs: [r], rowID: row.id)
         }
     }
 }
 
-/// The Breakpoint navigator's "+" menu (`debug.md` §Breakpoint editing):
-/// the kinds this computer can stop on. The others (Runtime Issue,
-/// Constraint Error, Test Failure) need Apple's runtimes.
+/// The Breakpoint navigator's "+" menu (L-168, §8): the six kinds, all
+/// enabled, no separators, no key equivalents (`BreakpointAddKind`).
 struct BreakpointAddMenuItems: View {
     var model: WorkspaceShellModel
 
     var body: some View {
         let d = model.debug
-        Button("Swift Error Breakpoint") { d.addSwiftErrorBreakpoint() }
-            .disabled(d.breakpoints.exceptionFilters.contains("swift_throw"))
-        Button("Exception Breakpoint…") { d.addExceptionBreakpoint() }
-        Button("Symbolic Breakpoint…") { d.addSymbolicBreakpoint() }
+        ForEach(BreakpointAddKind.allCases, id: \.rawValue) { k in
+            Button(k.title) { d.add(k) }
+                .disabled(!d.isAddKindEnabled(k))
+        }
     }
 }
 
-// MARK: - Over the editor: disassembly and memory
+// MARK: - Over the editor: memory
 
 /// What covers the source editor while the debugger shows something else:
-/// the memory browser (View Memory) or the disassembly (Always Show
-/// Disassembly).
+/// the memory browser (View Memory). The disassembly is shown in the
+/// source editor itself (DisassemblyEditor.swift, P-130 / L-171).
 struct DebugEditorOverlay: View {
     var model: WorkspaceShellModel
 
     var body: some View {
-        let d = model.debug
-        if d.memoryBrowser != nil {
+        if model.debug.memoryBrowser != nil {
             MemoryBrowserView(model: model)
-        } else if d.showsDisassembly {
-            DisassemblyView(model: model)
         }
-    }
-}
-
-/// The selected frame's instructions, read-only, the program counter's
-/// line marked as the stopped line (`debug.md` §Disassembly).
-struct DisassemblyView: View {
-    var model: WorkspaceShellModel
-    @Environment(\.colorScheme) private var scheme
-
-    var body: some View {
-        let c = ShellColors(scheme)
-        let d = model.debug
-        let lines = d.disassemblyLines
-        VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 6) {
-                Image(systemName: "cpu").font(.system(size: 11)).foregroundStyle(c.secondaryLabel)
-                Text(verbatim: d.disassemblyTitle).font(ShellFonts.small).foregroundStyle(c.label)
-                Spacer()
-            }
-            .padding(.horizontal, 10)
-            .frame(height: 24)
-            Hairline(color: c.separator, vertical: false)
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 0) {
-                    ForEach(Array(lines.enumerated()), id: \.offset) { pair in
-                        let pc = pair.offset == d.disassemblyPCIndex
-                        HStack(spacing: 0) {
-                            Rectangle().fill(pc ? DebugColors.pcLine.opacity(0.9) : Color.clear).frame(width: 3)
-                            Text(verbatim: pair.element).font(ShellFonts.editor(12)).foregroundStyle(c.label).lineLimit(1)
-                                .padding(.leading, 10)
-                            Spacer(minLength: 0)
-                        }
-                        .frame(height: 17)
-                        .background(pc ? DebugColors.pcLine.opacity(0.25) : Color.clear)
-                    }
-                }
-                .padding(.vertical, 6)
-            }
-        }
-        .background(c.content)
-        .shellTarget("disassembly")
     }
 }
 

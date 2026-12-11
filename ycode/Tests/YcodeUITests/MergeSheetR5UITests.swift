@@ -267,9 +267,13 @@ import Testing
     print(out.joined(separator: " "))
     """#
 
-    /// Runs the driver against this process and returns its answer, turning
-    /// the main run loop meanwhile (accessibility requests are served on it).
-    func drive(_ role: String, _ title: String, press: Bool = false, in dir: URL) throws -> [String: String] {
+    /// Runs the driver against this process and returns its answer. It
+    /// waits by suspending, so the main thread is back in its run loop, where
+    /// accessibility requests are served, and other main-actor tests go on.
+    /// (A `RunLoop.main.run(until:)` pump here held the main actor for as
+    /// long as the driver took, minutes in a loaded full run: other suites'
+    /// watchdogs ended the run; docs/beta7/b7-fix-runner.md.)
+    func drive(_ role: String, _ title: String, press: Bool = false, in dir: URL) async throws -> [String: String] {
         let script = dir.appendingPathComponent("ax-driver.swift")
         if !FileManager.default.fileExists(atPath: script.path) { try Self.driver.write(to: script, atomically: true, encoding: .utf8) }
         let p = Process()
@@ -280,7 +284,7 @@ import Testing
         p.standardError = FileHandle.nullDevice
         try p.run()
         let deadline = Date().addingTimeInterval(120)
-        while p.isRunning, Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
+        while p.isRunning, Date() < deadline { try await Task.sleep(for: .milliseconds(20)) }
         if p.isRunning { p.terminate() }
         let text = String(decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
         print("MergeSheetR5UITests: driver \(title): \(text.trimmingCharacters(in: .whitespacesAndNewlines))")
@@ -358,8 +362,8 @@ import Testing
         let scm = wc.sourceControl
         let alert = try #require(scm.presentMergeAlert(branch: "feature"))
         win.contentView?.superview?.layoutSubtreeIfNeeded()
-        let m = try drive(kAXButtonRole, "Merge", in: r.folder)
-        let c = try drive(kAXButtonRole, "Cancel", in: r.folder)
+        let m = try await drive(kAXButtonRole, "Merge", in: r.folder)
+        let c = try await drive(kAXButtonRole, "Cancel", in: r.folder)
         #expect(m["found"] == "1", "Merge found from the application element through children only")
         let path = (m["path"] ?? "").split(separator: ">").map(String.init)
         #expect(path.first == kAXApplicationRole && path.contains(kAXWindowRole) && path.dropLast().last == kAXSheetRole, "\(path)")
@@ -376,7 +380,7 @@ import Testing
         #expect(m["parentRole"] == kAXSheetRole && m["isDefault"] == "1" && c["isCancel"] == "1")
 
         // The press opens the merge sheet, within the 3-second timeout.
-        let pressed = try drive(kAXButtonRole, "Merge", press: true, in: r.folder)
+        let pressed = try await drive(kAXButtonRole, "Merge", press: true, in: r.folder)
         #expect(pressed["press"] == "0" && (Double(pressed["pressTime"] ?? "9") ?? 9) < 3, "\(pressed)")
         await waitFor("source control") { await scm.idle() }
         let sheet = try #require(scm.mergeSheet)
@@ -385,8 +389,8 @@ import Testing
         #expect(sw.isVisible && sw.parent === win && !NSScreen.screens.contains { $0.frame.intersects(sw.frame) })
 
         // The sheet's Cancel and Merge, found the same way.
-        let sc = try drive(kAXButtonRole, "Cancel", in: r.folder)
-        let sm = try drive(kAXButtonRole, "Merge", in: r.folder)
+        let sc = try await drive(kAXButtonRole, "Cancel", in: r.folder)
+        let sm = try await drive(kAXButtonRole, "Merge", in: r.folder)
         #expect(sc["found"] == "1" && sm["found"] == "1")
         #expect(sc["parentRole"] == kAXSheetRole && sc["isCancel"] == "1" && sm["isDefault"] == "1", "\(sc) \(sm)")
         #expect(sm["enabled"] == "0", "Merge disabled while a conflict is undecided")

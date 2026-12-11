@@ -462,6 +462,7 @@ struct MenuPickerButton: View {
     @Environment(\._desktopChrome) private var desktop
     @Environment(\._menuStyle) private var menuStyle
     @Environment(\.fullKeyboardAccess) private var fullKeyboardAccess
+    @Environment(\._menuRowHeight) private var rowHeight
     @State private var ref = NodeRef()
     @State private var box = PopupBox()
     @State private var isFocused = false
@@ -474,12 +475,13 @@ struct MenuPickerButton: View {
         // selected row lands on it (the desktop styles below).
         let textInset: CGFloat = desktop && menuStyle == 2 ? 6 : (columnWidth != nil ? 8 : 0)
         let overSelection = desktop
+        let rowHeight = rowHeight
         let open: @MainActor () -> Void = {
             let rows = ForEach(Array(options.enumerated()), id: \.offset) { i, o in
                 MenuRow(label: o.view, checked: i == selected, trailing: nil, isDestructive: false, action: { choose(i) })
             }
             openPopup(services: services, ref: ref, box: box, submenu: false, over: overSelection ? (selected ?? 0) : nil,
-                      textInset: textInset, content: AnyView(rows))
+                      textInset: textInset, rowHeight: rowHeight, content: AnyView(rows))
         }
         Group {
             if desktop && menuStyle == 2 {

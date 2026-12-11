@@ -23,6 +23,8 @@ enum DeviceFamily: String, Sendable {
     case vision
     /// Apple Watch (UIKit's idiom `watch`, `UIDeviceFamily` 4; watchos.md §3).
     case watch
+    /// Apple TV (UIKit's idiom `tv`, `UIDeviceFamily` 3; TVDeviceTypes.swift).
+    case tv
 }
 
 /// The simulator platform a runtime is for (visionos.md §2.1, V-2; watchos.md
@@ -34,11 +36,13 @@ enum RuntimePlatform: String, Sendable, CaseIterable {
     case iOS
     case visionOS
     case watchOS
+    case tvOS
 
     init(productName: String?) {
         switch productName {
         case "xrOS": self = .visionOS
         case "Watch OS": self = .watchOS
+        case "Apple TVOS", "tvOS": self = .tvOS
         default: self = .iOS
         }
     }
@@ -57,6 +61,7 @@ enum RuntimePlatform: String, Sendable, CaseIterable {
         case .iOS: 7
         case .watchOS: 9
         case .visionOS: 12
+        case .tvOS: 8
         }
     }
 }
@@ -197,7 +202,7 @@ struct DeviceType: Equatable, Sendable {
     static let `default` = iPhoneDuo
 
     /// Every type `--device-type` accepts, the default first.
-    static let all: [DeviceType] = [iPhoneDuo, iPhone18Pro, iPadA16, iPadPro13M5, visionPro] + watches
+    static let all: [DeviceType] = [iPhoneDuo, iPhone18Pro, iPadA16, iPadPro13M5, visionPro] + tvs + watches  // the TVs before the watches (WatchDeviceTypeTests: the watches close the list)
 
     static func named(_ id: String) -> DeviceType? { all.first { $0.id == id } }
 
@@ -210,6 +215,7 @@ struct DeviceType: Equatable, Sendable {
         case .iOS: .default
         case .visionOS: visionPro
         case .watchOS: appleWatchSeries12_46mm
+        case .tvOS: appleTV4K1080p
         }
     }
 
@@ -223,7 +229,7 @@ struct DeviceType: Equatable, Sendable {
         case .iOS: return [iPhoneDuo, iPhone18Pro].first { $0.runs(onVersion: version) } ?? .default(for: platform)
         // On watchOS the first watch of watchos.md §3.1 that runs on the version.
         case .watchOS: return watches.first { $0.runs(onVersion: version) } ?? .default(for: platform)
-        case .visionOS: return .default(for: platform)
+        case .visionOS, .tvOS: return .default(for: platform)
         }
     }
 

@@ -31,7 +31,7 @@ public final class AppCommands: NSObject {
 
     static let actions: Set<String> = [
         "showDeveloperDocumentation:", "showHumanInterfaceGuidelines:", "showSwiftBook:", "openMoreDeveloperTools:",
-        "openDeveloperTool:", "showDownloads:", "compareFiles:", "showAboutWindow:", "showYcodeHelp:", "showReleaseNotes:", "reportBug:",
+        "openDeveloperTool:", "showGauge:", "showAccessibilityInspector:", "showDownloads:", "compareFiles:", "showAboutWindow:", "showYcodeHelp:", "showReleaseNotes:", "reportBug:",
         "terminateKeepingWindows:",
     ]
 
@@ -53,6 +53,12 @@ public final class AppCommands: NSObject {
     @objc public func reportBug(_ sender: Any?) { Self.open(ProductIdentity.bugReportURL()) }
     /// Ycode ▸ Open Developer Tool ▸ More Developer Tools….
     @objc public func openMoreDeveloperTools(_ sender: Any?) { Self.open(Links.moreDeveloperTools) }
+
+    /// Ycode ▸ Open Developer Tool ▸ Gauge: the profiler's window, an open
+    /// one brought forward (as the Linux IDE's one Gauge window).
+    @objc public func showGauge(_ sender: Any?) {
+        (GaugeWindowController.windows.first ?? GaugeWindowController(title: "Gauge")).present()
+    }
 
     /// Ycode ▸ Open Developer Tool ▸ <tool>: opens that application.
     @objc public func openDeveloperTool(_ sender: Any?) {

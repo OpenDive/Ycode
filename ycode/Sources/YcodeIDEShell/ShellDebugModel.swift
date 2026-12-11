@@ -1,6 +1,7 @@
 import Foundation
 import Observation
 import YcodeDebug
+import YcodeEditorKit
 import YcodeIDECore
 
 /// The debugger's state for the SwiftUI shell (`specs/ide/debug.md`,
@@ -25,6 +26,8 @@ public final class ShellDebugModel {
     public var isPaused: Bool { stoppedThread != nil }
     public private(set) var threads: [DebugThread] = []
     public private(set) var frames: [StackFrame] = []
+    /// Every thread's stack at this stop (the bar's thread submenus, P-129).
+    public private(set) var threadStacks: [Int: [StackFrame]] = [:]
     public private(set) var selectedFrameID: Int?
     public private(set) var variables: [Variable] = []
     public private(set) var badges: [String: String] = [:]
@@ -39,6 +42,10 @@ public final class ShellDebugModel {
     public private(set) var breakpointIDs: [String: String] = [:]
     /// "<process> › Thread <n> › <index> <function>" (the debug bar).
     public private(set) var barPath = ""
+    /// The debug bar's Backtrace in Editor toggle (P-129, L-165).
+    public var backtraceInEditor = false
+    /// A debug bar note asked for from the menu bar (Capture View Hierarchy; ShellMenuWiring.swift).
+    public var barNote: String?
     /// The console's text for `consoleFilter`.
     public private(set) var consoleText = ""
     /// Watch expressions' values at this stop (listed first).
@@ -46,6 +53,8 @@ public final class ShellDebugModel {
     /// Always Show Disassembly's instructions and the PC's index.
     public private(set) var disassembly: [Instruction] = []
     public private(set) var disassemblyPCIndex: Int?
+    /// The disassembly's editor document (ShellDebugModel+Disassembly.swift).
+    @ObservationIgnored var disassemblyCache: EditorDocument?
 
     // MARK: View state
 
@@ -64,10 +73,17 @@ public final class ShellDebugModel {
     /// The Debug and Breakpoint navigators' selected and collapsed rows.
     public var debugSelection: String?
     public var collapsedDebugRows: Set<String> = []
+    /// The Debug navigator's header (P-128): the gauge toggle and the
+    /// View Process by Thread / Queue pop-up.
+    public var showsGauges = true
+    public var processView = DebugNavigatorLayout.ProcessView.byThread
     public var breakpointSelection: String?
     public var collapsedBreakpointRows: Set<String> = []
     /// The console row a click selected (Debug ▸ Console ▸ Copy Row).
     public var selectedConsoleRow: Int?
+    /// The console's metadata columns (Metadata Options, P-127 / L-167;
+    /// ShellDebugModel+Metadata.swift).
+    public var consoleMetadata = ConsoleMetadata()
     // Editing (ShellDebugModel+Editing.swift).
     /// The breakpoint editor popover, when open.
     public var breakpointEditor: BreakpointEditorState?
@@ -83,6 +99,8 @@ public final class ShellDebugModel {
     public var memoryBrowser: MemoryBrowserState?
     /// Debug ▸ Debug Workflow ▸ Navigate to Source File when Process Pauses.
     public var navigatesToSourceOnPause = true
+    /// Data tips over the editor (P-124, +DataTips.swift).
+    @ObservationIgnored public let dataTips: ShellDataTips
     /// Copy and Copy Value (the toolkit's pasteboard, set by the app).
     @ObservationIgnored public var pasteboard: (any DebugPasteboard)?
     /// Where ↑/↓ are in the console history (nil: the line being typed).
@@ -93,6 +111,7 @@ public final class ShellDebugModel {
 
     init(session: WorkspaceSession) {
         self.session = session
+        dataTips = ShellDataTips(session: session)
         breakpoints = session.breakpoints
         session.observe { [weak self] change in self?.sessionChanged(change) }
     }
@@ -138,6 +157,7 @@ public final class ShellDebugModel {
         stoppedThread = session.stoppedThread
         threads = session.threads
         frames = session.frames
+        if threadStacks != session.threadStacks { threadStacks = session.threadStacks }
         selectedFrameID = session.selectedFrameID
         badges = session.variableBadges
         let frame = frames.first { $0.id == selectedFrameID } ?? frames.first
@@ -243,7 +263,10 @@ public final class ShellDebugModel {
 
     /// A click on a line number: adds a breakpoint, or enables or disables
     /// the line's (`BreakpointStore.click`).
-    public func gutterClick(file: String, line: Int) { session.breakpoints.click(file: file, line: line) }
+    public func gutterClick(file: String, line: Int) {
+        guard !ShellDisassembly.isDocument(file) else { return }   // no breakpoints in the disassembly
+        session.breakpoints.click(file: file, line: line)
+    }
 
     /// A breakpoint dragged out of the gutter is deleted; dragged along it,
     /// moved.
@@ -254,6 +277,7 @@ public final class ShellDebugModel {
     /// What the gutter and the text show for a file: its breakpoints, and
     /// the selected frame's line with the stop's annotation.
     public func marks(for file: String) -> EditorDebugMarks {
+        if ShellDisassembly.isDocument(file) { return disassemblyMarks() }
         var m = EditorDebugMarks()
         m.breakpointsActive = breakpoints.isActive
         for b in breakpoints.all where b.file == file {
@@ -287,35 +311,64 @@ public final class ShellDebugModel {
         guard processOpen else { return out }
         let gaugeSymbols = ["CPU": "cpu", "Memory": "square.stack.3d.up", "Energy Impact": "gauge.with.dots.needle.33percent",
                             "Disk": "archivebox", "Network": "globe"]
-        for (title, value) in p.gauges.rows {
+        // P-128: 33-point gauge rows (§8) with a sparkline; Energy Impact as text.
+        for (title, value) in p.gauges.rows where showsGauges {
             var g = DebugNavigatorRow(id: "gauge:\(title)", level: 1, title: title, symbol: gaugeSymbols[title] ?? "gauge.with.dots.needle.33percent",
                                       tint: .secondary, kind: .gauge)
             g.trailing = value
-            if title == "Energy Impact" { g.fill = p.gauges.energyLevel }
+            g.height = DebugNavigatorLayout.gaugeRowHeight
+            g.sparkline = p.history.series(title)
             out.append(g)
         }
-        for t in threads {
-            let stopped = t.id == stoppedThread
-            let id = "thread:\(t.id)"
-            let open = stopped && !collapsedDebugRows.contains(id)
-            out.append(DebugNavigatorRow(id: id, level: 1, title: DebugPresentation.threadRow(t), symbol: "list.bullet.rectangle",
-                                         tint: stopped ? .accent : .secondary, isExpandable: stopped && !frames.isEmpty, isExpanded: open,
-                                         kind: .thread))
-            guard open else { continue }
-            for row in DebugPresentation.groupFrames(frames, isUser: isUserFrame) {
-                switch row {
-                case .separator:
-                    out.append(DebugNavigatorRow(id: "separator:\(out.count)", level: 2, title: "┈┈┈┈┈┈┈┈┈┈┈┈", symbol: "ellipsis",
-                                                 tint: .secondary, isDimmed: true, kind: .separator))
-                case .frame(let i, let f, let user):
-                    var r = DebugNavigatorRow(id: Self.frameRowID(f.id), level: 2, title: "\(i) \(f.name)", symbol: user ? "person.fill" : "cpu",
-                                              tint: user ? .accent : .secondary, isDimmed: !user, kind: .frame)
-                    r.frameID = f.id
-                    out.append(r)
-                }
+        var groups: [(String?, [DebugThread])] = [(nil, threads)]
+        if processView == .byQueue {
+            groups = []
+            for t in threads {
+                let q = t.queue ?? "Threads"
+                if let i = groups.firstIndex(where: { $0.0 == q }) { groups[i].1.append(t) } else { groups.append((q, [t])) }
             }
         }
+        for (queue, list) in groups {
+            var level = 1
+            if let queue {
+                let id = "queue:\(queue)"
+                let open = !collapsedDebugRows.contains(id)
+                out.append(DebugNavigatorRow(id: id, level: 1, title: queue, symbol: "list.bullet.rectangle", tint: .secondary, isExpandable: true,
+                                             isExpanded: open, kind: .thread))
+                guard open else { continue }
+                level = 2
+            }
+            for t in list { appendThread(t, level: level, to: &out) }
+        }
         return out
+    }
+
+    private func appendThread(_ t: DebugThread, level: Int, to out: inout [DebugNavigatorRow]) {
+        let stopped = t.id == stoppedThread
+        let id = "thread:\(t.id)"
+        let open = stopped && !collapsedDebugRows.contains(id)
+        out.append(DebugNavigatorRow(id: id, level: level, title: DebugPresentation.threadRow(t), symbol: "list.bullet.rectangle",
+                                     tint: stopped ? .accent : .secondary, isExpandable: stopped && !frames.isEmpty, isExpanded: open,
+                                     kind: .thread))
+        guard open else { return }
+        for row in DebugPresentation.compressedFrames(frames, isUser: isUserFrame) {
+            switch row {
+            case .separator:
+                // §8: a 2-point dotted separator row.
+                var r = DebugNavigatorRow(id: "separator:\(out.count)", level: level + 1, title: "", symbol: "ellipsis",
+                                          tint: .secondary, isDimmed: true, kind: .separator)
+                r.height = DebugNavigatorLayout.separatorRowHeight
+                out.append(r)
+            case .frame(let i, let f, let user):
+                // §8: 22-point rows; the last frame dimmed.
+                var r = DebugNavigatorRow(id: Self.frameRowID(f.id), level: level + 1, title: "\(i) \(f.name)", symbol: user ? "person.fill" : "cpu",
+                                          tint: user ? .accent : .secondary,
+                                          isDimmed: DebugNavigatorLayout.isDimmed(index: i, count: frames.count, user: user), kind: .frame)
+                r.frameID = f.id
+                r.height = DebugNavigatorLayout.frameRowHeight
+                out.append(r)
+            }
+        }
     }
 
     /// A user frame has its source on this computer: on Linux the C
@@ -332,6 +385,7 @@ public final class ShellDebugModel {
     /// opens its line.
     public func selectDebugRow(_ id: String) {
         debugSelection = id
+        if ShellNetInspectorModel.debugRowSelected(id, destination: session.destination) { return }   // B7-NETINSPECT
         guard let row = debugRows.first(where: { $0.id == id }), let frameID = row.frameID,
               let f = frames.first(where: { $0.id == frameID }) else { return }
         selectedFrameID = frameID
@@ -364,8 +418,11 @@ public final class ShellDebugModel {
             out.append(DebugNavigatorRow(id: "exceptions", level: 1, title: "Exception Breakpoints", symbol: "xmark.octagon", tint: .secondary,
                                          isBold: true, kind: .group))
             for f in store.exceptionFilters {
-                out.append(DebugNavigatorRow(id: "exception:\(f)", level: 2, title: exceptionNames[f] ?? f, symbol: "tag.fill", tint: .accent,
-                                             isDimmed: !store.isActive, kind: .breakpoint))
+                let on = !store.disabledExceptionFilters.contains(f)
+                var r = DebugNavigatorRow(id: "exception:\(f)", level: 2, title: exceptionNames[f] ?? f, symbol: "tag.fill", tint: .accent,
+                                          isDimmed: !(on && store.isActive), kind: .breakpoint)
+                r.marker = on
+                out.append(r)
             }
         }
         if !store.symbolic.isEmpty {
@@ -394,13 +451,11 @@ public final class ShellDebugModel {
                 let key = "\(b.file):\(b.line)"
                 // "report(_:)  17" in the function around it, else "line 17".
                 let symbol = SourceSymbolLocator.symbol(file: b.file, line: b.line)
-                let place = b.column.map { "\(b.line):\($0)" } ?? "\(b.line)"
-                let base = symbol.map { "\($0.name)  \(place)" } ?? "line \(place)"
                 var r = DebugNavigatorRow(id: "bp:\(key)" + (b.column.map { ":\($0)" } ?? ""), level: 2,
-                                          title: b.condition.isEmpty ? base : "\(base) [\(b.condition)]",
+                                          title: BreakpointRowText.title(b, symbol: symbol),
                                           symbol: symbol == nil ? "tag.fill" : "square.fill", tint: .accent,
                                           isDimmed: !(b.isEnabled && store.isActive), kind: .breakpoint)
-                r.letter = symbol.map { $0.method ? "M" : "F" }
+                r.letter = BreakpointRowText.letter(symbol: symbol)
                 r.trailing = "ID " + (breakpointIDs[key] ?? "\(ordinals[key] ?? 0).1")
                 r.marker = b.isEnabled
                 r.location = (b.file, b.line)
@@ -422,6 +477,10 @@ public final class ShellDebugModel {
 
     /// The enabled marker at a breakpoint row's end.
     public func toggleBreakpointEnabled(_ id: String) {
+        if let r = breakpointRef(row: id), case .exception = r, let on = breakpoints.isEnabled(r) {
+            session.breakpoints.setEnabled([r], !on)
+            return
+        }
         if id.hasPrefix("symbolic:"), let i = Int(id.dropFirst("symbolic:".count)), session.breakpoints.symbolic.indices.contains(i) {
             session.breakpoints.symbolic[i].isEnabled.toggle()
             return
@@ -596,8 +655,13 @@ public struct DebugNavigatorRow: Identifiable, Equatable, Sendable {
     public var kind: Kind
     /// A value at the row's right end (a gauge's reading, a breakpoint's ID).
     public var trailing: String?
-    /// The Energy Impact bar's fill (0…1).
+    /// The Energy Impact bar's fill (0…1); unused since P-128 (energy
+    /// reads as text).
     public var fill: Double?
+    /// A row taller than the outline's (the 28-point gauge rows, P-128).
+    public var height: Double?
+    /// A gauge's sparkline: its last samples, 0…1, oldest first.
+    public var sparkline: [Double]?
     /// A breakpoint's enabled marker (nil: none).
     public var marker: Bool?
     /// The kind letter drawn on the row's icon ("F" function, "M" method).
@@ -628,7 +692,7 @@ public struct DebugNavigatorRow: Identifiable, Equatable, Sendable {
     public static func == (a: Self, b: Self) -> Bool {
         a.id == b.id && a.level == b.level && a.title == b.title && a.symbol == b.symbol && a.tint == b.tint && a.isBold == b.isBold
             && a.isExpandable == b.isExpandable && a.isExpanded == b.isExpanded && a.isDimmed == b.isDimmed && a.kind == b.kind
-            && a.trailing == b.trailing && a.fill == b.fill && a.marker == b.marker && a.letter == b.letter && a.frameID == b.frameID
+            && a.trailing == b.trailing && a.fill == b.fill && a.height == b.height && a.sparkline == b.sparkline && a.marker == b.marker && a.letter == b.letter && a.frameID == b.frameID
             && a.location?.file == b.location?.file && a.location?.line == b.location?.line
     }
 }

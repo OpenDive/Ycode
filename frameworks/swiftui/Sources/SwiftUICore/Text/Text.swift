@@ -26,6 +26,8 @@ package struct TextAttributes: Hashable, Sendable {
     package var underline: Text.LineStyle?
     package var strikethrough: Text.LineStyle?
     package var foregroundColor: Color?
+    /// (B7) A background behind the segment's glyphs (`runBackground`).
+    package var backgroundColor: Color?
 
     package init() {}
 
@@ -46,6 +48,7 @@ package struct TextAttributes: Hashable, Sendable {
         r.underline = underline ?? outer.underline
         r.strikethrough = strikethrough ?? outer.strikethrough
         r.foregroundColor = foregroundColor ?? outer.foregroundColor
+        r.backgroundColor = backgroundColor ?? outer.backgroundColor
         return r
     }
 
@@ -177,6 +180,13 @@ public struct Text: Equatable, Sendable {
         styled { $0.strikethrough = isActive ? LineStyle(pattern: pattern, color: color) : nil }
     }
     public func foregroundColor(_ color: Color?) -> Text { styled { $0.foregroundColor = color } }
+
+    /// (B7, OpenViews only: SwiftUI spells this as an attributed string's
+    /// `backgroundColor`.) Fills `color` behind this text's glyphs, line by
+    /// line, from each line's ascent to its descent, so a run inside a
+    /// concatenated, wrapping `Text` keeps its highlight where it breaks
+    /// (find results). Segments that set their own background keep it.
+    public func runBackground(_ color: Color?) -> Text { styled { $0.backgroundColor = color } }
     public func foregroundStyle(_ color: Color) -> Text { foregroundColor(color) }
 }
 
@@ -213,7 +223,8 @@ extension Text: PrimitiveView {
             return ResolvedText.Run(string: s, font: a.textFont(in: environment),
                                     tracking: a.tracking ?? 0, kerning: a.kerning ?? 0,
                                     baselineOffset: a.baselineOffset ?? 0,
-                                    color: a.foregroundColor?.resolve(in: environment))
+                                    color: a.foregroundColor?.resolve(in: environment),
+                                    background: a.backgroundColor?.resolve(in: environment))
         }
         return ResolvedText(runs: runs, paragraph: ResolvedText.Paragraph(environment: environment))
     }

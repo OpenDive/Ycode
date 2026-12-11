@@ -301,22 +301,22 @@ final class DeviceHubToolbar: NSObject, NSToolbarDelegate, NSMenuDelegate, NSToo
     /// Add Device (§3 item 2; §2.3): the simulator kinds and Pair Nearby
     /// Device…. Ycode decision: Ycode's simulators are its runtimes and
     /// device types, set in Settings ▸ Components ▸ Simulator Host, so iPhone… and iPad…
-    /// open that pane; Ycode has no TV or headset simulator to create here,
-    /// so those items are disabled. Apple Watch… creates a watch simulator
+    /// open that pane. Apple Watch… creates a watch simulator
     /// and iPhone with Paired Watch… a paired iPhone and watch
     /// (device-pairing.md §13), when a watchOS runtime is set up; Apple
     /// Vision Pro… creates a Vision Pro when a visionOS runtime is set up
-    /// (§I.11). Ycode has no TV simulator: Apple TV… stays disabled.
+    /// (§I.11); Apple TV… creates an Apple TV when a tvOS runtime is set up
+    /// (b7-tvos, `DevicesController+TV.swift`).
     static func addItems(target: AnyObject?, hub: DevicesController? = nil) -> [NSMenuItem] {
         var out: [NSMenuItem] = []
         let watches = hub?.canCreateWatches ?? false
-        let visions = hub?.canCreateVisionDevices ?? false
-        for (title, on) in [("iPhone…", true), ("iPad…", true), ("Apple Watch…", watches), ("Apple Vision Pro…", visions), ("Apple TV…", false)] {
-            let watch = title == "Apple Watch…", vision = title == "Apple Vision Pro…"
+        let visions = hub?.canCreateVisionDevices ?? false, tvs = hub?.canCreateTVDevices ?? false
+        for (title, on) in [("iPhone…", true), ("iPad…", true), ("Apple Watch…", watches), ("Apple Vision Pro…", visions), ("Apple TV…", tvs)] {
+            let watch = title == "Apple Watch…", vision = title == "Apple Vision Pro…", tv = title == "Apple TV…"
             let action = watch ? #selector(DevicesController.newWatchChosen(_:))
-                : vision ? #selector(DevicesController.newVisionDeviceChosen(_:)) : #selector(addSimulator(_:))
+                : vision ? #selector(DevicesController.newVisionDeviceChosen(_:)) : tv ? #selector(DevicesController.newTVDeviceChosen(_:)) : #selector(addSimulator(_:))
             let i = NSMenuItem(title: title, action: on ? action : nil, keyEquivalent: "")
-            i.target = watch || vision ? hub : target
+            i.target = watch || vision || tv ? hub : target
             i.isEnabled = on
             out.append(i)
             if watch {
@@ -383,6 +383,7 @@ final class DeviceHubToolbar: NSObject, NSToolbarDelegate, NSMenuDelegate, NSToo
         stats.target = self
         stats.state = owner.canvas.showsStatistics ? .on : .off
         out += [bezels, stats]
+        out += owner.shareMenuItems(for: r)   // B7-SHARE: Share… (DeviceSharePopover.swift)
         if r.isYcodeRemote || owner.isSimctlOperated(r), let i = owner.rows.firstIndex(where: { $0.identifier == r.identifier }) {
             out.append(.separator())
             let erase = NSMenuItem(title: DevicesController.eraseTitle, action: #selector(DevicesController.eraseChosen(_:)), keyEquivalent: "")

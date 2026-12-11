@@ -35,7 +35,7 @@ extension WorkspaceShellModel {
     @discardableResult
     public func renameInspectedFile(to name: String) -> Bool {
         let name = name.trimmingCharacters(in: .whitespaces)
-        guard let path = inspectedPath, !name.isEmpty, !name.contains("/"), name != (path as NSString).lastPathComponent,
+        guard inspectedFiles.isEmpty, let path = inspectedPath, !name.isEmpty, !name.contains("/"), name != (path as NSString).lastPathComponent,
               let id = root.idPath(to: path)?.last else { return false }
         return renameNavigatorRow(id, to: name) != nil
     }
@@ -52,8 +52,18 @@ extension WorkspaceShellModel {
         case "Text Encoding": WorkspaceChrome.textEncodingItems
         case "Line Endings": WorkspaceChrome.lineEndingItems
         case "Indent Using": ["Spaces", "Tabs"]
+        case "Compatibility": ProjectDocumentInspectorModel.compatibilityMenu(current: title).map(\.title)
         default: [title]
         }
+    }
+
+    /// Whether a pop-up item can be chosen: Compatibility's versions whose
+    /// writes are not specified yet are listed but disabled
+    /// (`workflows-observed.md` §4).
+    public func inspectorPopUpItemEnabled(_ key: String, title: String, index: Int) -> Bool {
+        guard key == "Compatibility" else { return true }
+        let menu = ProjectDocumentInspectorModel.compatibilityMenu(current: title)
+        return menu.indices.contains(index) && menu[index].enabled
     }
 
     /// The item a pop-up shows (its title when nothing was chosen).
@@ -67,7 +77,11 @@ extension WorkspaceShellModel {
     /// show the choice, as on macOS.
     public func chooseInspectorPopUp(_ key: String, title: String, index: Int) {
         let items = inspectorPopUpItems(key, title: title)
-        guard items.indices.contains(index) else { return }
+        guard items.indices.contains(index), inspectorPopUpItemEnabled(key, title: title, index: index) else { return }
+        if key == "Compatibility" {
+            editInspectedProject { $0.setCompatibility(items[index]) }
+            return
+        }
         if key == "Indent Using" {
             Preferences.shared.indentWithTabs = items[index] == "Tabs"
             return

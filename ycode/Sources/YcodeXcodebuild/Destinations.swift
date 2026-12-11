@@ -133,9 +133,10 @@ enum Destinations {
         guard let pipe = try? SpawnPipe(childReads: false) else { return out }
         p.standardOutput = pipe.childEnd
         p.standardError = FileHandle.nullDevice
+        let exited = ProcessExit(of: p)
         guard (try? p.runWithSignalsUnblocked(closingChildEndsOf: pipe)) != nil else { return out }
         let text = String(decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
-        p.waitUntilExit()
+        exited.wait()
         for line in text.split(separator: "\n") {
             let parts = line.split(separator: ":", maxSplits: 1)
             guard parts.count == 2 else { continue }
@@ -378,9 +379,10 @@ func xcrun(_ args: [String]) -> Data? {
     guard let out = try? SpawnPipe(childReads: false) else { return nil }
     p.standardOutput = out.childEnd
     p.standardError = FileHandle.nullDevice
+    let exited = ProcessExit(of: p)
     guard (try? p.runWithSignalsUnblocked(closingChildEndsOf: out)) != nil else { return nil }
     let data = out.fileHandleForReading.readDataToEndOfFile()
-    p.waitUntilExit()
+    exited.wait()
     return p.terminationStatus == 0 ? data : nil
 }
 #endif

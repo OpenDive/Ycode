@@ -25,6 +25,15 @@ public final class SourceControlCoordinator {
     /// main thread by `scheduleRefresh()`.
     public private(set) var snapshot = SourceControlSnapshot()
     private var refreshTask: Task<Void, Never>?
+    /// The commit details popover while it is open (`+CommitDetails.swift`).
+    var commitDetailsPopover: NSPopover?
+    /// What it was shown against and on which side (tests).
+    public internal(set) var commitDetailsAnchor: (view: NSView, edge: NSRectEdge)?
+    /// Commit mode's timed entrance while it runs (`+CommitMode.swift`).
+    var entrance: Task<Void, Never>?
+    /// The entrance's steps and when each was taken (milliseconds after
+    /// the command): tests compare them with `CommitMode.entranceSteps`.
+    public internal(set) var entranceLog: [(step: CommitMode.EntranceStep, milliseconds: Double)] = []
     private var refreshAgain = false
     /// The git command running in the background (Integrate menu), if any;
     /// later commands wait for it.
@@ -85,8 +94,13 @@ public final class SourceControlCoordinator {
     /// Rebuilds the navigator tree for the current mode from the last
     /// snapshot (no git call).
     public func refresh() {
-        guard Preferences.shared.sourceControlEnabled, let repo = snapshot.repository else { owner.navigator.setSourceControlRoots([]); return }
+        guard Preferences.shared.sourceControlEnabled, let repo = snapshot.repository else {
+            owner.navigator.sourceControlEmptyText = nil
+            owner.navigator.setSourceControlRoots([])
+            return
+        }
         let name = repo.root.lastPathComponent, branch = snapshot.currentBranch
+        owner.navigator.sourceControlEmptyText = mode == .changes ? ChangesNavigatorLook.noChanges : nil   // P-049
         switch mode {
         case .changes:
             owner.navigator.setSourceControlRoots(SourceControlNavigatorModel.changesTree(
@@ -157,6 +171,7 @@ public final class SourceControlCoordinator {
     /// never waits).
     public func idle() async {
         while true {
+            if let t = entrance { await t.value; if entrance == t { entrance = nil }; continue }
             if let t = operation { await t.value; continue }
             if let t = refreshTask { await t.value; continue }
             if let c = commitEditor, c.loading != nil || c.working != nil { await c.idle(); continue }
@@ -248,7 +263,7 @@ public final class SourceControlCoordinator {
     }
 
     func install(_ vc: NSViewController) {
-        hideEditor()
+        removeOverlay()
         editorOverlay = vc
         let host = owner.editorArea
         host.addChild(vc)
@@ -261,8 +276,31 @@ public final class SourceControlCoordinator {
         ])
     }
 
-    /// Removes the commit editor or history (a file was opened).
+    /// Removes the commit editor or history (a file was opened from a
+    /// navigator). Commit mode stays when the file was selected in the
+    /// Project navigator (P-133, `CommitMode.projectNavigatorSelectionLeaves`):
+    /// the file opens behind the commit view. A double-click there, or a
+    /// row of another navigator, still leaves it.
     public func hideEditor() {
+        var clicks = 1
+        if let e = NSApp.currentEvent, [.leftMouseDown, .leftMouseUp].contains(e.type) { clicks = e.clickCount }
+        hideEditor(clickCount: clicks)
+    }
+
+    /// The same with the click count the navigator saw.
+    public func hideEditor(clickCount: Int) {
+        if keepsCommitMode(clickCount: clickCount) { return }
+        removeOverlay()
+    }
+
+    /// Whether a navigator open keeps commit mode: the commit view is
+    /// showing, the Project navigator is the one shown, and it was a
+    /// single click (or no click: the keyboard).
+    func keepsCommitMode(clickCount: Int) -> Bool {
+        !CommitMode.projectNavigatorSelectionLeaves && isInCommitMode && owner.navigator.selectedIndex == 0 && clickCount < 2
+    }
+
+    func removeOverlay() {
         guard let vc = editorOverlay else { return }
         vc.view.removeFromSuperview()
         vc.removeFromParent()

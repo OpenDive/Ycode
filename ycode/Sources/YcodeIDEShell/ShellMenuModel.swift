@@ -118,8 +118,8 @@ public enum ShellMenuModel {
     public static func title(_ c: MenuCommand, app: ShellAppModel) -> String { title(c, in: Pass(app)) }
 
     public static func title(_ c: MenuCommand, in pass: Pass) -> String {
-        // The workspace window always shows its toolbar on Linux.
-        if c.action == "toggleToolbarShown:", pass.app.workspace != nil { return "Hide Toolbar" }
+        // View ▸ Show / Hide Toolbar follows the window's toolbar
+        // (`MenuContext.toolbarShown`, ShellMenuCoverage+B7Carry.swift).
         return MenuTitles.title(for: c, in: pass.context)
     }
 
@@ -137,6 +137,8 @@ public enum ShellMenuModel {
 
     public static func isEnabled(_ c: MenuCommand, in pass: Pass) -> Bool {
         let app = pass.app
+        if MenuStateRules.governed.contains(c.action), MenuStateRules.isForcedOff(c.action, in: pass.context) { return false }   // §8, as macOS
+        if let s = app.wiringMenuState(c.action) { return s.enabled }   // ShellMenuWiring.swift (B7-FIX-WIRING)
         if let shell = command(for: c) {
             // Integrate's items from the pass's one source-control state.
             if shell.isSourceControl, app.workspace != nil { return pass.sourceControlEnabled(shell.action.selector) }
@@ -155,6 +157,7 @@ public enum ShellMenuModel {
         // With no workspace "Preview" is unchecked (P-006, council round 11, as macOS).
         if app.workspace == nil, c.action == "toggleCanvas:" { return false }
         if let shell = command(for: c) { return app.isChecked(shell) }
+        if ShellAppModel.wiringToggles.contains(c.action) { return app.wiringMenuState(c.action)?.checked }   // ShellMenuWiring.swift
         if MenuCoverage.toggles.contains(c.action), let s = app.menuCoverageState(c.action, tag: c.tag) { return s.checked }
         if ["toggleRawKeysAndValues:", "setPlistValueType:"].contains(c.action),
            let s = app.workspace?.editorActionState(c.action, tag: c.tag) { return s.checked }
@@ -164,6 +167,7 @@ public enum ShellMenuModel {
 
     /// Chooses the item.
     public static func perform(_ c: MenuCommand, app: ShellAppModel) {
+        if app.performWiringMenuAction(c.action) { return }   // ShellMenuWiring.swift (B7-FIX-WIRING)
         if app.workspace?.performProjectNavigatorAction(c.action) == true { return }
         if app.performMenuCoverageOverride(c.action, tag: c.tag) { return }   // ShellMenuCoverage.swift (P-213)
         if let shell = command(for: c) { app.perform(shell); return }

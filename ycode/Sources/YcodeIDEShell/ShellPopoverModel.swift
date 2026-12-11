@@ -102,7 +102,7 @@ extension WorkspaceShellModel {
         let p = popovers
         switch p.chooser {
         case .scheme?:
-            p.list = SchemeChooser.list(schemes: schemes, current: scheme, filter: p.filter, canEdit: false, canManage: false)
+            p.list = SchemeChooser.list(schemes: schemes, current: scheme, filter: p.filter, canEdit: true, canManage: true)   // L-155: the scheme editor and Manage Schemes exist (B7-SCHEMES)
         case .destination?:
             let groups = session.model.destinationGroups
             let extras = p.filter.isEmpty && containerKind != .package && !destinations.contains(where: { ShellRemoteRun.target(of: $0) != nil })

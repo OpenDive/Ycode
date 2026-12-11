@@ -112,7 +112,7 @@ let package = Package(
 
 // The release's version (ycode/VERSION is the source of truth); every shipped tool's `--version`.
 package.targets += [
-    .target(name: "YcodeRelease"),
+    .target(name: "YcodeRelease", dependencies: ["YcodeSubprocess"]),
     .testTarget(name: "YcodeReleaseTests", dependencies: ["YcodeRelease"]),
 ]
 
@@ -155,7 +155,7 @@ package.dependencies += [.package(url: "https://github.com/apple/swift-crypto.gi
 package.products += [.library(name: "YcodeSimLink", targets: ["YcodeSimLink"]),
                      .executable(name: "ycode-simhost", targets: ["ycode-simhost"])]
 package.targets += [
-    .target(name: "YcodeSimLink", dependencies: ["YcodeDisplayStream", "YcodeSubprocess", .product(name: "Crypto", package: "swift-crypto")]),
+    .target(name: "YcodeSimLink", dependencies: ["YcodeDisplayStream", "YcodeSubprocess", "YcodeSimFeatures", .product(name: "Crypto", package: "swift-crypto")]),
     .testTarget(name: "YcodeSimLinkTests", dependencies: ["YcodeSimLink", "YcodeDisplayStream"]),
     .executableTarget(name: "ycode-simhost", dependencies: ["YcodeRelease", "YcodeSimLink"]),
 ]
@@ -246,7 +246,7 @@ package.products += [.executable(name: "ycodebuild", targets: ["ycodebuild-cli"]
                      .executable(name: "ycode-bsp", targets: ["ycode-bsp"])]
 package.targets += [
     // Code signing (specs/ide/signing.md): Foundation only, because ycode-swb compiles the same sources.
-    .target(name: "YcodeSigning"),
+    .target(name: "YcodeSigning", dependencies: ["YcodeSubprocess"]),
     .testTarget(name: "YcodeSigningTests", dependencies: ["YcodeSigning"]),
     .target(name: "YcodeXcodebuild", dependencies: ["YcodeRelease", "YcodeProject", "YcodeWorkspace", "YcodeSettings", "YcodePlist", "YcodeBuild", "YcodeSubprocess", "YcodeSigning"]),
     // Target and directory are not named "ycodebuild": that collides with YcodeBuild on case-insensitive file systems.
@@ -272,7 +272,7 @@ package.targets += [
     .target(name: "YcodeEditorKit", dependencies: ["YcodeSyntax"]),
     .testTarget(name: "YcodeEditorKitTests", dependencies: ["YcodeEditorKit", "YcodeSyntax"]),
     .target(name: "YcodeIDEShell", dependencies: ["YcodeIDECore", "YcodeSyntax", "YcodeBuild", "YcodeXcodebuild", "YcodeSimLink", "YcodeEditorKit", "YcodeDebug", "YcodeAssistant",
-                                                  "YcodePreviews", "YcodeDeviceModel", "YcodeSubprocess", "YcodeRemoteViewer", "YcodeDisplayStream", "YcodeSimFeatures", "CYcodeCodec", "YcodeSimControl"]),
+                                                  "YcodePreviews", "YcodeDeviceModel", "YcodeSubprocess", "YcodeRemoteViewer", "YcodeDisplayStream", "YcodeSimFeatures", "CYcodeCodec", "YcodeSimControl", "YcodeSigning", "YcodeCodeSigner"]),
     .testTarget(name: "YcodeIDEShellTests", dependencies: ["YcodeIDEShell", "YcodeIDECore", "YcodeSyntax", "YcodeBuild", "YcodeEditorKit", "YcodeCompletion", "YcodeDebug", "YcodeAssistant",
                                                           "YcodePreviews", "YcodeDeviceModel", "YcodeDisplayStream", "YcodeSimControl"]),
 ]
@@ -283,7 +283,7 @@ package.targets += [
 package.products += [.library(name: "YcodeMCP", targets: ["YcodeMCP"])]
 package.targets += [
     .target(name: "YcodeMCP", dependencies: ["YcodeIDECore", "YcodeIDEShell", "YcodeAssistant", "YcodeCompletion", "YcodeBuild", "YcodePreviews",
-                                             "YcodeProject", "YcodeSettings", "YcodeWorkspace", "YcodeSubprocess"]),
+                                             "YcodeProject", "YcodeSettings", "YcodeWorkspace", "YcodeSubprocess", "YcodeSimControl"]),
     .testTarget(name: "YcodeMCPTests", dependencies: ["YcodeMCP", "YcodeIDECore", "YcodeAssistant", "YcodeCompletion", "YcodeBuild", "ycode"]),
 ]
 if let i = package.targets.firstIndex(where: { $0.name == "ycode" }) {
@@ -343,7 +343,56 @@ for i in package.targets.indices where package.targets[i].type == .test {
 // wizard); portable (macOS and Linux).
 package.products += [.executable(name: "ycrun", targets: ["ycrun"])]
 package.targets += [
-    .target(name: "YcodeSimControl", dependencies: ["YcodeRelease", "YcodeIDECore", "YcodeBuild", "YcodeSubprocess", "YcodeSimLink"]),
-    .testTarget(name: "YcodeSimControlTests", dependencies: ["YcodeSimControl", "YcodeIDECore", "YcodeSimLink"]),
+    .target(name: "YcodeSimControl", dependencies: ["YcodeRelease", "YcodeIDECore", "YcodeBuild", "YcodeSubprocess", "YcodeSimLink", "YcodeSimFeatures",
+                                                   // PNG decoding for the Accessibility Inspector's live screenshots.
+                                                   "YcodeAssetCatalog"]),
+    .testTarget(name: "YcodeSimControlTests", dependencies: ["YcodeSimControl", "YcodeIDECore", "YcodeSimLink", "YcodeSimFeatures"]),
     .executableTarget(name: "ycrun", dependencies: ["YcodeRelease", "YcodeSimControl"]),
 ]
+
+// Sharing a running simulator device by link (docs/beta7/b7-share.md): the
+// share server (HTTP/1.1, WebSocket, TLS 1.3 with swift-crypto), the relay
+// of the display stream to browsers, and the built-in web viewer.
+package.targets += [
+    .target(name: "YcodeSimShare", dependencies: ["YcodeDisplayStream", "YcodeSimLink", "YcodeSubprocess", .product(name: "Crypto", package: "swift-crypto")]),
+    .testTarget(name: "YcodeSimShareTests", dependencies: ["YcodeSimShare", "YcodeDisplayStream"]),
+]
+for (t, d) in [("YcodeSimControl", "YcodeSimShare"), ("YcodeSimControlTests", "YcodeSimShare"), ("YcodeMCP", "YcodeSimShare"), ("YcodeUI", "YcodeSimShare"),
+               ("YcodeUITests", "YcodeSimShare"), ("YcodeIDEShell", "YcodeSimShare"), ("YcodeIDEShellTests", "YcodeSimShare"), ("ycode-ide", "YcodeSimShare")] {
+    if let i = package.targets.firstIndex(where: { $0.name == t }) { package.targets[i].dependencies.append(.byName(name: d)) }
+}
+
+// Signing without Apple's codesign, on macOS and Linux (specs/ide/signing.md §8,
+// docs/beta7/b7-signing.md): PKCS #12 identities, the CMS signature and the
+// App Store Connect API key, with swift-crypto. Parts adapted from xtool (MIT).
+package.targets += [
+    .target(name: "YcodeCodeSigner", dependencies: ["YcodeSigning", .product(name: "Crypto", package: "swift-crypto"),
+                                                    .product(name: "_CryptoExtras", package: "swift-crypto")]),
+    .testTarget(name: "YcodeCodeSignerTests", dependencies: ["YcodeCodeSigner", "YcodeSigning"]),
+]
+if let i = package.targets.firstIndex(where: { $0.name == "ycode" }) { package.targets[i].dependencies.append("YcodeCodeSigner") }
+// B7-SIGNBUILD: the Signing & Capabilities status and Settings ▸ Accounts identities use the resolver and the identity store.
+for n in ["YcodeIDECore", "YcodeIDECoreTests"] { if let i = package.targets.firstIndex(where: { $0.name == n }) { package.targets[i].dependencies += ["YcodeSigning", "YcodeCodeSigner"] } }
+// B7-SIGNBUILD: swift-build engines sign after the build where swift-build cannot (PostBuildSigning.swift).
+if let i = package.targets.firstIndex(where: { $0.name == "YcodeBuild" }) { package.targets[i].dependencies += ["YcodeCodeSigner", "YcodeSettings"] }
+// Distribute App: re-signing exports and App Store Connect uploads (B7-ARCHIVE, specs/ide/distribution.md).
+if let i = package.targets.firstIndex(where: { $0.name == "YcodeXcodebuild" }) { package.targets[i].dependencies.append("YcodeCodeSigner") }
+if let i = package.targets.firstIndex(where: { $0.name == "YcodeXcodebuildTests" }) { package.targets[i].dependencies.append("YcodeCodeSigner") }
+#if os(macOS)
+if let i = package.targets.firstIndex(where: { $0.name == "YcodeCodeSignerTests" }) { package.targets[i].dependencies.append("CYcodeTestOffscreen") }
+#endif
+
+// Automatically manage signing (docs/beta7/b7-autoprov.md): the backend-neutral
+// provisioning protocol, its App Store Connect implementation and the engine.
+package.targets += [
+    .target(name: "YcodeProvisioning", dependencies: ["YcodeCodeSigner", "YcodeSigning", .product(name: "Crypto", package: "swift-crypto"),
+                                                      .product(name: "_CryptoExtras", package: "swift-crypto")]),
+    .testTarget(name: "YcodeProvisioningTests", dependencies: ["YcodeProvisioning", "YcodeCodeSigner", "YcodeSigning"]),
+]
+for name in ["ycode", "YcodeXcodebuild", "YcodeIDECore", "YcodeIDECoreTests", "YcodeUITests", "YcodeIDEShellTests"] {
+    if let i = package.targets.firstIndex(where: { $0.name == name }) { package.targets[i].dependencies.append("YcodeProvisioning") }
+}
+
+// Apple Account sign-in and developer services (B7-APPLEID, docs/beta7/b7-appleid.md); parts adapted from xtool (MIT).
+package.targets += [.target(name: "YcodeAppleID", dependencies: ["YcodeCodeSigner", "YcodeSigning", "YcodeProvisioning", .product(name: "Crypto", package: "swift-crypto"), .product(name: "_CryptoExtras", package: "swift-crypto")]), .testTarget(name: "YcodeAppleIDTests", dependencies: ["YcodeAppleID", "YcodeCodeSigner", "YcodeSigning", "YcodeProvisioning"])]
+for t in ["YcodeUI", "ycode-ide", "YcodeUITests"] { if let i = package.targets.firstIndex(where: { $0.name == t }) { package.targets[i].dependencies.append("YcodeAppleID") } }

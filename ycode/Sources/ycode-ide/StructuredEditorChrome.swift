@@ -18,6 +18,7 @@ struct StructuredEditorView: View {
         case .assetCatalog(let m): AssetCatalogEditorView(model: m)
         case .stringCatalog(let m): StringCatalogEditorView(model: m)
         case .interfaceBuilder(let m): InterfaceBuilderEditorView(model: m)
+        case .project(let m): ProjectEditorView(model: model, editor: m)   // ProjectEditorView.swift (P-107)
         }
     }
 }

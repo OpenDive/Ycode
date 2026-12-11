@@ -31,6 +31,8 @@ extension EditorAreaController {
             content = .auxiliary(u.path)
         } else if e.emptyView != nil {
             content = .startPage
+        } else if let t = e.auxiliaryTitle {
+            content = .titled(t)
         } else if let shown = e.pathComponents.last?.0, !shown.isEmpty {
             content = .titled(shown)
         } else {

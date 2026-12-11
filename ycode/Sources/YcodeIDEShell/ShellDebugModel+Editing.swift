@@ -314,7 +314,7 @@ extension ShellDebugModel {
         breakpointEditor?.focusesSymbol = true
     }
 
-    private func revealBreakpointNavigator() {
+    func revealBreakpointNavigator() {
         collapsedBreakpointRows.remove("root")
         workspace?.navigator = .breakpoints
         workspace?.isNavigatorShown = true
@@ -467,41 +467,6 @@ extension ShellDebugModel {
     }
 
     public func closeMemoryBrowser() { memoryBrowser = nil }
-
-    // MARK: Disassembly
-
-    /// Debug ▸ Debug Workflow ▸ Always Show Disassembly.
-    public var alwaysShowsDisassembly: Bool { session.alwaysShowDisassembly }
-
-    /// The editor shows the disassembly instead of the source: Always Show
-    /// Disassembly, or a selected frame without source on this computer
-    /// (a Swift error breakpoint stops in the runtime's `swift_willThrow`).
-    public var showsDisassembly: Bool {
-        guard isPaused, !disassembly.isEmpty else { return false }
-        let frame = frames.first { $0.id == selectedFrameID } ?? frames.first
-        return session.alwaysShowDisassembly || frame.map { !WorkspaceSession.hasLocalSource($0) } == true
-    }
-
-    /// "<address>  <instruction>    ; <symbol>" per instruction.
-    public var disassemblyLines: [String] {
-        disassembly.map { i in
-            // lldb-dap's instruction text may already end with "; <symbol>".
-            let text = i.instruction.trimmingCharacters(in: .whitespaces)
-            let symbol = i.symbol.flatMap { text.contains($0) ? nil : "    ; \($0)" } ?? ""
-            return "\(i.address)  \(text)" + symbol
-        }
-    }
-
-    /// "<function> (disassembly)".
-    public var disassemblyTitle: String {
-        let frame = frames.first { $0.id == selectedFrameID } ?? frames.first
-        return "\(frame?.name ?? "Disassembly") (disassembly)"
-    }
-
-    func toggleAlwaysShowDisassembly() {
-        session.alwaysShowDisassembly.toggle()
-        if !session.alwaysShowDisassembly, let loc = session.currentLocation { show(file: loc.file, line: loc.line) }
-    }
 
     /// Debug Workflow's check marks (nil: not a toggle).
     public func isChecked(_ c: ShellCommand) -> Bool? {

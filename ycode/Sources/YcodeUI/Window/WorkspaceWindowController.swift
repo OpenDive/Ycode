@@ -76,8 +76,20 @@ public final class WorkspaceWindowController: NSWindowController, NSToolbarDeleg
         var bezel = BuildBezelState()
     }
     let behaviorStore = BehaviorStore()
-    final class SchemeEditorState { var selection: (Int, Int) = (1, 0) }
-    let schemeEditorState = SchemeEditorState()
+    /// The scheme editor's last section and tab, kept in the preferences
+    /// (`SchemeEditorMemory`, P-114): every window and the next launch
+    /// reopen there.
+    final class SchemeEditorState {
+        let defaults: UserDefaults?
+        var selection: (Int, Int) {
+            didSet { SchemeEditorMemory.save(action: selection.0, tab: selection.1, to: defaults) }
+        }
+        init(defaults: UserDefaults? = SchemeEditorMemory.appDefaults) {
+            self.defaults = defaults
+            selection = SchemeEditorMemory.load(from: defaults) ?? SchemeEditorMemory.initial
+        }
+    }
+    var schemeEditorState = SchemeEditorState()
     /// The toolbar's issue counts (reference-ui-2.md §2).
     public let issueCapsule: IssueCapsuleView = {
         let v = IssueCapsuleView()
@@ -190,12 +202,14 @@ public final class WorkspaceWindowController: NSWindowController, NSToolbarDeleg
         e.onBreakpointMove = { [weak self] f, a, b in self?.session.breakpoints.move(file: f, from: a, to: b) }
         e.onBreakpointRemove = { [weak self] f, l in self?.session.breakpoints.remove(file: f, line: l) }
         e.onBreakpointEdit = { [weak self] f, l in self?.editBreakpoint(file: f, line: l) }
+        wireBreakpointMenu(e)   // Debug/BreakpointPopover.swift (P-125)
         e.onRunTest = { [weak self] f, l in
             guard let self else { return }
             let only = self.session.testsForDiamond(file: f, line: l)
             if !only.isEmpty { Task { await self.session.runTests(only: only) } }
         }
         e.onQuickHelp = { [weak self] url, p, rect in self?.showQuickHelp(url: url, at: p, anchor: rect) }
+        wireDataTips(e)   // P-124 (Debug/DataTipPopover.swift)
         e.onJumpToDefinition = { [weak self] url, p in self?.jumpToDefinition(url: url, at: p) }
         e.onContentMovedUnderBars = { [weak self] in self?.debugArea.bottomBarBackdrop?.needsDisplay = true }
         wireEditorExtras(e)
@@ -383,6 +397,7 @@ public final class WorkspaceWindowController: NSWindowController, NSToolbarDeleg
         editorArea.configure = { [weak self] e in self?.wire(e) }
         editorArea.onFocusChange = { [weak self] e in self?.editorFocused(e) }
         installB6Tabs()   // +B6Tabs.swift: tab tooltips, jump-bar menus, Related Items
+        installB7Project()   // +B7Project.swift: project document inspector edits (P-090)
         navigator.onAddBreakpoint = { [weak self] kind in
             switch kind {
             case .exception: self?.addExceptionBreakpoint(swift: false)
@@ -462,6 +477,7 @@ public final class WorkspaceWindowController: NSWindowController, NSToolbarDeleg
                 // A file shown in another editor (plist, catalog, project):
                 // its file name with extension, not the jump bar's title.
                 if let u = e.auxiliaryFile { return u.lastPathComponent }
+                if let t = e.auxiliaryTitle { return t }
                 if let shown = e.pathComponents.last?.0, !shown.isEmpty { return shown }
             }
         }
@@ -794,7 +810,12 @@ public final class WorkspaceWindowController: NSWindowController, NSToolbarDeleg
         case "Insights": TestReportView(report: r, page: .summary)
         default: BuildLogView(report: r)
         }
-        editor.showAuxiliary(v, path: [(r.schemeName, "square.stack.3d.up"), (r.kind == .test ? page : r.title, "doc.plaintext")])
+        if v is BuildLogView, r.kind != .test {
+            // "Build <scheme> - Log"; the jump bar "<project>" › "Build" › "No Selection" (P-122).
+            editor.showAuxiliary(v, path: BuildLogView.jumpPath(r), title: BuildLogChrome.editorTitle(r))
+        } else {
+            editor.showAuxiliary(v, path: [(r.schemeName, "square.stack.3d.up"), (r.kind == .test ? page : r.title, "doc.plaintext")])
+        }
     }
 
     /// The last resolution failure (also an issue in the issue navigator).
@@ -928,8 +949,11 @@ public final class WorkspaceWindowController: NSWindowController, NSToolbarDeleg
         c.onChange = { [weak self] edited in self?.projectChanged(path: path, edited) }
         c.onAddPackage = { [weak self] in self?.addPackageDependencies(nil) }
         projectEditor = c
+        wireB7ProjectEditor(c)   // +B7Project.swift (P-103)
         editor.showAuxiliary(c.view, path: [(url.deletingPathExtension().lastPathComponent, "folder.badge.gearshape")], file: url)
-        inspector.show(file: nil)
+        if !ProjectEditorChrome.statusBarShowsPosition { debugArea.setPosition(line: 0, column: 0) }   // P-102: the branch alone
+        // P-090: the inspector shows the project document, not "Not Applicable".
+        inspector.show(file: url)
         return c
     }
 
@@ -1360,7 +1384,7 @@ public final class WorkspaceWindowController: NSWindowController, NSToolbarDeleg
     /// reference-ui-2.md §8), in a new unpinned tab (⌥-click by default),
     /// or in the next editor pane, created when there is none (⌥⇧-click).
     public func openFromNavigator(path: String, line: Int?, modifiers: NSEvent.ModifierFlags, clickCount: Int = 1) {
-        sourceControl.hideEditor()
+        sourceControl.hideEditor(clickCount: clickCount)
         switch Preferences.shared.navigationTarget(modifiers: modifiers, clickCount: clickCount) {
         case .newUnpinnedTab:
             editorArea.newTab()
@@ -1449,11 +1473,9 @@ public final class WorkspaceWindowController: NSWindowController, NSToolbarDeleg
 
     /// The disassembly in the editor (read-only text), the PC line marked.
     func showDisassembly() {
-        let lines = session.disassembly.map { i in
-            "\(i.address)  \(i.instruction)" + (i.symbol.map { "    ; \($0)" } ?? "")
-        }
+        // The text and title both IDEs show (DisassemblyPresentation, P-130).
         let frame = session.frames.first { $0.id == session.selectedFrameID } ?? session.frames.first
-        editor.showText(lines.joined(separator: "\n") + "\n", title: "\(frame?.name ?? "Disassembly") (disassembly)")
+        editor.showText(DisassemblyPresentation.text(session.disassembly), title: DisassemblyPresentation.title(frameName: frame?.name))
         if let pc = session.disassemblyPCIndex { editor.setCurrentLine(pc + 1); editor.reveal(line: pc + 1) }
     }
 
@@ -1740,6 +1762,7 @@ public final class WorkspaceWindowController: NSWindowController, NSToolbarDeleg
         }
         editor.setBreakpoints(lines, active: session.breakpoints.isActive, customized: customized)
         editor.setIssues(session.displayedIssues)
+        editor.setTestFailureMessages(session.testFailureMessages)
         var testMarks: [Int: GutterView.TestStatusMark] = [:]
         func mark(_ s: TestOutcome.Status?) -> GutterView.TestStatusMark {
             switch s { case .passed?: .passed; case .failed?: .failed; default: .notRun }
@@ -2179,7 +2202,7 @@ public final class WorkspaceWindowController: NSWindowController, NSToolbarDeleg
         // This computer: a laptop on a laptop (row 199).
         case (.mac, _): SchemeCapsuleIcons.currentHostForm.symbol
         case (.generic, "macOS"): "desktopcomputer"
-        case _ where d.isYcodeRemoteSimulator: "candybarphone"
+        case _ where d.isYcodeRemoteSimulator && d.platform != "tvOS": "candybarphone"   // b7-tvos: an Apple TV row has the TV glyph
         // Neutral glyphs only: no product-shaped symbols (CLAUDE.md rule 5).
         case (_, "watchOS"): "clock"
         case (_, "tvOS"): "tv"
@@ -2290,10 +2313,21 @@ public final class WorkspaceWindowController: NSWindowController, NSToolbarDeleg
 
     // MARK: Product commands
 
-    @objc public func buildProduct(_ sender: Any?) { Task { await session.build(.build) } }
+    /// P-209: Build shows in the toolbar in the command's own event,
+    /// before the main actor runs the start (BuildStartTiming).
+    @objc public func buildProduct(_ sender: Any?) {
+        session.noteToolActivity(.building(BuildStartTiming.acceptedText(.build)))
+        Task { await session.build(.build) }
+    }
     /// Clean Build Folder… (⇧⌘K) asks first; see `confirmCleanBuildFolder`.
     @objc public func cleanProduct(_ sender: Any?) { confirmCleanBuildFolder() }
-    @objc public func testProduct(_ sender: Any?) { Task { await session.runTests() } }
+    /// P-209: Test shows when its task starts (`runTests` sets the run's
+    /// progress first).
+    @objc public func testProduct(_ sender: Any?) {
+        showTestNavigatorForRun()   // P-118 (+TestRepetition.swift)
+        if !session.isBusy { session.noteTestStarting() }   // P-209
+        Task { await session.runTests() }
+    }
     @objc public func analyzeProduct(_ sender: Any?) { Task { await session.build(.analyze) } }
     @objc public func stopProduct(_ sender: Any?) {
         if session.simulatorRun != nil {
@@ -2351,6 +2385,9 @@ public final class WorkspaceWindowController: NSWindowController, NSToolbarDeleg
             }
             return
         }
+        // P-209: "Build" shows before the executable lookup (xcodebuild's
+        // settings can take seconds).
+        session.noteToolActivity(.building(BuildStartTiming.acceptedText(.build)))
         Task {
             let program = await Task.detached { engine.executablePath(for: request) }.value
             await session.run(program: program)
@@ -2501,15 +2538,7 @@ public final class WorkspaceWindowController: NSWindowController, NSToolbarDeleg
 
     /// The Manage Schemes list for this workspace.
     public func manageSchemesController() -> ManageSchemesController {
-        let c = ManageSchemesController(schemes: session.model.schemesForManaging())
-        c.onClose = { [weak self] in self?.reloadSchemesFromDisk() }
-        return c
-    }
-
-    private func reloadSchemesFromDisk() {
-        let names = session.model.loadSchemes().map(\.name)
-        if !names.isEmpty { session.model.schemeNames = names }
-        reloadSchemes()
+        configuredManageSchemes()   // Schemes/WorkspaceWindowController+ManageSchemes.swift (P-116)
     }
 
     /// The Open Quickly panel's corner radius: concentric with its rows
@@ -2539,20 +2568,15 @@ public final class WorkspaceWindowController: NSWindowController, NSToolbarDeleg
 
     // MARK: Breakpoint editing
 
-    /// The breakpoint editor for a line; shown in a popover beside the
-    /// gutter when the window is on screen.
+    /// The breakpoint editor for a line; shown in a popover below the
+    /// line, at the gutter's breakpoint arrow, when the window is on screen
+    /// (P-126, Debug/BreakpointPopover.swift).
     @discardableResult
     public func editBreakpoint(file: String, line: Int) -> BreakpointEditorController? {
         guard let bp = session.breakpoints.breakpoint(file: file, line: line) else { return nil }
         let c = BreakpointEditorController(breakpoint: bp)
         c.onChange = { [weak self] edited in self?.session.breakpoints.edit(file: file, line: line) { $0 = edited } }
-        if window?.isVisible == true, let row = editor.gutter.visibleLines().first(where: { $0.line == line }) {
-            let popover = NSPopover()
-            popover.behavior = .transient
-            popover.contentViewController = c
-            popover.show(relativeTo: NSRect(x: 0, y: row.rect.minY, width: editor.gutter.ruleThickness, height: max(row.rect.height, 14)),
-                         of: editor.gutter, preferredEdge: .maxX)
-        }
+        presentBreakpointEditor(c, line: line)
         return c
     }
 
@@ -2623,11 +2647,11 @@ public final class WorkspaceWindowController: NSWindowController, NSToolbarDeleg
         sourceControl.scheduleRefresh()
     }
 
-    /// Integrate ▸ Commit… (Option-Command-C): the commit sheet for the
-    /// changed files of this workspace's repository, once their status has
-    /// been read in the background.
+    /// Integrate ▸ Commit… (Option-Command-C): commit mode, the Changes
+    /// navigator and the commit view with the message focused (P-133;
+    /// `SourceControlCoordinator+CommitMode.swift`).
     @objc public func showCommitSheet(_ sender: Any?) {
-        Task { await presentCommitSheet() }
+        sourceControl.enterCommitMode()
     }
 
     /// The commit sheet (presented when the window is on screen).

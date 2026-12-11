@@ -142,7 +142,8 @@ public enum DebugPresentation {
 
     /// "Debug session ended with code <n>: <reason>" (reference-ui-6.md §7,
     /// D1); Stop ends a session with code 9, "killed".
-    public static func sessionEndedLine(code: Int, reason: String) -> String { "Debug session ended with code \(code): \(reason)" }
+    public static func sessionEndedLine(code: Int, reason: String) -> String { "\(sessionEndedPrefix)\(code): \(reason)" }
+    public static let sessionEndedPrefix = "Debug session ended with code "
     public static let killedLine = sessionEndedLine(code: 9, reason: "killed")
 }
 
@@ -285,9 +286,10 @@ public enum GitBranchLookup {
         guard let out = try? SpawnPipe(childReads: false) else { return nil }
         p.standardOutput = out.childEnd
         p.standardError = FileHandle.nullDevice
+        let exited = ProcessExit(of: p)
         do { try p.runWithSignalsUnblocked(closingChildEndsOf: out) } catch { return nil }
         let data = out.fileHandleForReading.readDataToEndOfFile()
-        p.waitUntilExit()
+        exited.wait()
         guard p.terminationStatus == 0 else { return nil }
         let s = String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
         return s.isEmpty || s == "HEAD" ? nil : s

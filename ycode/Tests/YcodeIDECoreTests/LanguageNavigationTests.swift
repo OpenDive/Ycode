@@ -127,7 +127,10 @@ final class ScriptedLanguageServer: DAPTransport, @unchecked Sendable {
         ], errorCount: 0, warningCount: 1)
         r.context.scheme = "Greeter"
         r.context.containerKind = "Package"
-        let s = BuildLogModel.sections(r)
+        let all = BuildLogModel.sections(r)
+        // P-122: SwiftPM's planning lines are the Prepare build section.
+        #expect(all.first?.isPrepare == true && all.first?.steps.map(\.title) == ["Plan build"])
+        let s = Array(all.dropFirst())
         #expect(s.map(\.target) == ["Greeter-product", "Greeter", "GreeterCore"])
         #expect(s[0].steps.map(\.title) == ["Linking Greeter"] && s[0].steps[0].children[0].title == "Link Greeter")
         #expect(s[0].steps[0].children[0].transcript.count == 3)

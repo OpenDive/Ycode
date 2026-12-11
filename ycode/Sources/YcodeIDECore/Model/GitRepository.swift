@@ -166,7 +166,8 @@ public struct GitRepository: Sendable {
     /// Working-tree status by absolute path (porcelain v1).
     public func status() throws -> [String: FileStatus] {
         var out: [String: FileStatus] = [:]
-        let entries = try git(["status", "--porcelain=v1", "-z", "--untracked-files=all"]).split(separator: "\0", omittingEmptySubsequences: true)
+        let entries = try git(["status", "--porcelain=v1", "-z", "--untracked-files=all", "--"] + OwnUserStateFiles.excludingPathspecs)
+            .split(separator: "\0", omittingEmptySubsequences: true)
         var i = 0
         while i < entries.count {
             let e = String(entries[i])

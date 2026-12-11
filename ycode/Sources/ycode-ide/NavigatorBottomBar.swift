@@ -30,14 +30,18 @@ struct NavigatorFilterBar: View {
                         .background { PaneCapsule(height: h) }
                 }
                 .menuStyle(.borderlessButton)
+                // §8: the Breakpoint navigator's "+" opens upward, 24-pt items (DebugMenuLook).
+                .menuPlacement(DebugMenuLook.addMenuOpensUpward(navigator: navigator) ? .above : .below)
+                .menuRowHeight(DebugMenuLook.addMenuRowHeight(navigator: navigator).map { CGFloat($0) })
                 .fixedSize()
                 .disabled(isPlaceholder)
                 .help(leftToolTip)
+                .accessibilityLabel(leftToolTip)   // §8: "Create breakpoint"
                 .shellTarget("navigator add")
             }
             HStack(spacing: 3.5) {
                 optionsMenu(c)
-                TextField(NavigatorBars.filterPlaceholder, text: Binding(get: { model.filterText(navigator) },
+                TextField(navigator == ShellNavigator.issues.selectorIndex ? model.issueFilterPlaceholder : NavigatorBars.placeholder(navigator), text: Binding(get: { model.filterText(navigator) },
                                                                         set: { model.setFilterText($0, navigator: navigator) }))
                     .textFieldStyle(.plain)
                     .font(ShellFonts.row)
@@ -46,6 +50,7 @@ struct NavigatorFilterBar: View {
                     .onSubmit { model.noteFilterRecent(navigator) }
                     .accessibilityLabel(NavigatorBars.filterPlaceholder)
                     .accessibilityValue(model.filterText(navigator))
+                    .help(spec.filterHelp ?? "")   // §8: the filter's help
                     .shellTarget("navigator filter")
                 ForEach(Array(spec.toggles.enumerated()), id: \.offset) { pair in
                     let on = model.isFilterToggleOn(pair.offset, navigator: navigator)
@@ -82,6 +87,9 @@ struct NavigatorFilterBar: View {
     func optionsMenu(_ c: ShellColors) -> some View {
         let active = model.isFilterActive(navigator)
         return Menu {
+            if navigator == ShellNavigator.issues.selectorIndex {
+                IssueFilterMenuItems(model: model)   // IssueNavigatorRows.swift (P-046)
+            } else {
             ForEach(Array(model.filterMenu(navigator).enumerated()), id: \.offset) { pair in
                 switch pair.element {
                 case .recent(let t): Button(t) { model.chooseRecentFilter(t, navigator: navigator) }
@@ -89,6 +97,7 @@ struct NavigatorFilterBar: View {
                 case .clearRecents(let enabled):
                     Button(NavigatorFilterModel.clearRecents) { model.clearFilterRecents(navigator) }.disabled(!enabled)
                 }
+            }
             }
         } label: {
             HStack(spacing: 1.5) {
@@ -101,6 +110,9 @@ struct NavigatorFilterBar: View {
             .foregroundStyle(active ? c.accent : IssueSymbol.color(WorkspaceChrome.filterGlyph(dark: scheme == .dark)))
         }
         .menuStyle(.borderlessButton)
+        // §9: the Issue navigator's filter menu opens upward, 22-pt items (DebugMenuLook).
+        .menuPlacement(DebugMenuLook.filterMenuOpensUpward(navigator: navigator) ? .above : .below)
+        .menuRowHeight(DebugMenuLook.filterMenuRowHeight(navigator: navigator).map { CGFloat($0) })
         .fixedSize()
         .disabled(isPlaceholder)
         .help("Filter options")

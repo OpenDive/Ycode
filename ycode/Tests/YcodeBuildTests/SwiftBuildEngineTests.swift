@@ -44,6 +44,7 @@ import Testing
         table["ASSETCATALOG_EXEC"] = nil
         // Off macOS the String Catalog hook (StringsCompilerHookTests) sets the input encoding of compiled tables.
         table["STRINGS_FILE_INPUT_ENCODING"] = nil
+        table["CODE_SIGNING_ALLOWED"] = nil; table["CODESIGN"] = nil   // B7-SIGNBUILD: signing routes off macOS (SignBuildStepTests).
         #expect(table == ["SDK_STAT_CACHE_ENABLE": "NO", "CODE_SIGN_IDENTITY": "-", "ENTITLEMENTS_DESTINATION": "", "ENTITLEMENTS_REQUIRED": "NO", "FOO": "1"])
         // No destination means My Mac: the host architecture only.
         #expect((params["activeRunDestination"] as? [String: Any])?["targetArchitecture"] as? String == SwiftBuildEngine.hostArchitecture)

@@ -93,8 +93,13 @@ extension ProjectEditorModel {
 
     // MARK: Build rules
 
-    /// Adds a custom script rule to a target (`PBXBuildRule`, file
-    /// pattern input). Returns its ID.
+    /// A new rule's script (`workflows-observed.md` §3).
+    public static let newBuildRuleScript = "# Type a script or drag a script file from your workspace to insert its path.\n"
+
+    /// Adds a custom script rule to a target: the `PBXBuildRule` the
+    /// reference saves for a new rule (`workflows-observed.md` §3, level 2:
+    /// script compiler spec, `pattern.proxy`, empty input and output files,
+    /// editable, the initial script). Returns its ID.
     @discardableResult
     public mutating func addBuildRule(target name: String) -> String? {
         // Build rules belong to native targets (aggregate and legacy
@@ -102,9 +107,9 @@ extension ProjectEditorModel {
         guard var t = target(named: name), t.isa == "PBXNativeTarget" else { return nil }
         let id = proj.makeObjectID()
         proj[id] = PBXObject(id: id, attributes: PlistDictionary([
-            ("isa", "PBXBuildRule"), ("compilerSpec", "com.apple.compilers.proxy.script"), ("filePatterns", ""),
+            ("isa", "PBXBuildRule"), ("compilerSpec", "com.apple.compilers.proxy.script"),
             ("fileType", "pattern.proxy"), ("inputFiles", .array([])), ("isEditable", "1"), ("outputFiles", .array([])),
-            ("script", ""),
+            ("script", .string(Self.newBuildRuleScript)),
         ]))
         t["buildRules"] = .array((t.references("buildRules") + [id]).map(PlistValue.string))
         proj[t.id] = t
@@ -135,9 +140,12 @@ extension ProjectEditorModel {
     public func ruleSectionIDs(target name: String) -> [(id: String, section: RuleSection)] {
         guard let t = target(named: name) else { return [] }
         return t.references("buildRules").compactMap { id in proj[id].map { (id, $0) } }.map { id, r in
-            let input = r.string("fileType") == "pattern.proxy" ? (r.string("filePatterns") ?? "*") : (r.string("fileType") ?? r.string("filePatterns") ?? "?")
+            let isPattern = r.string("fileType") == "pattern.proxy"
+            let input = isPattern ? (r.string("filePatterns") ?? "") : (r.string("fileType") ?? r.string("filePatterns") ?? "?")
             let tool = r.string("compilerSpec") ?? "com.apple.compilers.proxy.script"
-            let title = r.string("name") ?? "Files \(input.isEmpty ? "*" : input) using \(tool == "com.apple.compilers.proxy.script" ? "Script" : tool)"
+            // A new rule is "Files '' using Script" (workflows-observed.md §3).
+            let shown = isPattern ? "'\(input)'" : input
+            let title = r.string("name") ?? "Files \(shown) using \(tool == "com.apple.compilers.proxy.script" ? "Script" : tool)"
             return (id, RuleSection(title: title, process: "Process: \(input)", using: "Using: \(tool)"))
         }.sorted { $0.1.title.localizedStandardCompare($1.1.title) == .orderedAscending }
     }

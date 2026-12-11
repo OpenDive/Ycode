@@ -40,6 +40,9 @@ public enum ReportNavigatorModel {
         public var failed: Bool
         /// The error badge at the right end.
         public var badge: String?
+        /// A failed build's red error image at the row's end, in place of
+        /// a count (`workflows-observed.md` §7).
+        public var errorImage = false
         /// Index into the report list the rows were made from.
         public var index: Int
         /// The page a child row opens; nil opens the report's default page.
@@ -85,14 +88,18 @@ public enum ReportNavigatorModel {
                 }
                 if page == "Coverage" { c.detail = CoverageModel.total(r.context.coverage).map(CoverageModel.percent) ?? "—" }
                 return c
-            }
-            return Row(title: "\(r.schemeName)/\(r.context.plan ?? r.schemeName)", detail: dayAndTime(r.date), symbol: "checkmark.diamond",
+            }.filter { $0.page != "Coverage" || CoverageModel.total(r.context.coverage) != nil }   // P-119: no row without coverage
+            return Row(title: TestReportModel.title(r), detail: dayAndTime(r.date), symbol: "checkmark.diamond",
                        failed: failed, badge: badge, index: i, page: nil, children: children)
         case .package:
             return Row(title: r.context.action, detail: dayAndTime(r.date), symbol: "shippingbox", failed: failed, badge: badge, index: i, page: nil)
         default:
-            return Row(title: r.context.action, detail: dayAndTime(r.date), symbol: r.kind == .clean ? "trash" : "hammer",
-                       failed: failed, badge: badge, index: i, page: nil)
+            // A build: hammer, "Build", "Today, <time>"; a failed one ends
+            // in the red error image (§7).
+            var row = Row(title: r.context.action, detail: dayAndTime(r.date), symbol: r.kind == .clean ? "trash" : "hammer",
+                          failed: failed, badge: nil, index: i, page: nil)
+            row.errorImage = failed
+            return row
         }
     }
 
@@ -104,6 +111,9 @@ public enum ReportNavigatorModel {
         default: "doc.plaintext"
         }
     }
+
+    /// The error image's symbol (a red octagon with a white ×).
+    public static let errorImageSymbol = "xmark.octagon.fill"
 
     /// The page a row opens: test runs open on Insights, others on the log.
     public static func defaultPage(_ r: BuildReport) -> String { r.kind == .test ? "Insights" : "Log" }
@@ -118,6 +128,11 @@ public struct BuildLogStep: Equatable, Sendable {
     public var children: [BuildLogStep] = []
     /// The raw lines (the transcript button).
     public var transcript: [String] = []
+    /// The build reported the task as failed ("The following build
+    /// commands failed:"), with or without an issue of its own (P-122).
+    public var failed = false
+    /// The step was running when the build was cancelled (P-122).
+    public var cancelled = false
 
     public var errorCount: Int { issues.filter { $0.severity == .error }.count + children.reduce(0) { $0 + $1.errorCount } }
     public var warningCount: Int { issues.filter { $0.severity == .warning }.count + children.reduce(0) { $0 + $1.warningCount } }
@@ -130,7 +145,14 @@ public struct BuildLogStep: Equatable, Sendable {
 public struct BuildLogSection: Equatable, Sendable {
     public var target: String
     public var steps: [BuildLogStep]
-    public var title: String { "Build target \(target)" }
+    /// The "Prepare build" section before the targets (P-122).
+    public var isPrepare = false
+    public var title: String { isPrepare ? BuildLogTitles.prepareSectionTitle : "Build target \(target)" }
+    public init(target: String, steps: [BuildLogStep], isPrepare: Bool = false) {
+        self.target = target
+        self.steps = steps
+        self.isPrepare = isPrepare
+    }
 }
 
 /// The build log page: sections per target, nested steps, the message
@@ -146,94 +168,16 @@ public enum BuildLogModel {
         return parts.joined(separator: " | ")
     }
 
-    /// Footer line 1 and 2: "Build failed 10/17/26, 3:46 AM  2.0 seconds" / "1 error, 0 warnings".
+    /// The summary's lines (`workflows-observed.md` §7): "Build failed   10/17/26,
+    /// 3:46 AM   2.0 seconds" (three spaces between the fields) over "1 error,
+    /// 1 warning", or "No issues" for a build without either.
     public static func footer(_ r: BuildReport) -> (String, String) {
         let verb = r.kind == .clean ? "Clean" : "Build"
-        let first = "\(verb) \(r.succeeded ? "succeeded" : "failed") \(ReportFormat.footerDate(r.date))  \(ReportFormat.seconds(r.context.duration)) seconds"
+        let gap = BuildLogChrome.summarySeparator
+        let first = "\(verb) \(r.succeeded ? "succeeded" : "failed")\(gap)\(ReportFormat.footerDate(r.date))\(gap)\(ReportFormat.seconds(r.context.duration)) seconds"
         let e = r.errorCount, w = r.warningCount
+        guard e + w > 0 else { return (first, BuildLogChrome.noIssues) }
         return (first, "\(e) error\(e == 1 ? "" : "s"), \(w) warning\(w == 1 ? "" : "s")")
-    }
-
-    /// Splits a log into target sections of group steps, each holding its
-    /// task, which holds the task's issues. Reads SwiftPM (`[3/7] Compiling
-    /// Mod a.swift`, `Linking Tool`) and xcodebuild (`CompileSwift … (in
-    /// target 'T' from project 'P')`) forms; other lines join the current
-    /// task's transcript. Issues without a task go to an "Issues" step.
-    public static func sections(_ r: BuildReport) -> [BuildLogSection] {
-        let fallback = r.context.scheme ?? r.context.containerName
-        var sections: [BuildLogSection] = []
-        var current: (section: Int, step: Int)?
-        func section(_ target: String) -> Int {
-            if let i = sections.firstIndex(where: { $0.target == target }) { return i }
-            sections.append(BuildLogSection(target: target, steps: []))
-            return sections.count - 1
-        }
-        // Durations: a step runs from its task line to the next task line
-        // (or the end of the operation), from the lines' arrival times.
-        // Neither SwiftPM nor xcodebuild prints per-task times, so this is
-        // the time the log shows the step as current.
-        let times = r.context.logTimes.count == r.log.count ? r.context.logTimes : nil
-        var open: (section: Int, step: Int, start: TimeInterval)?
-        func close(at end: TimeInterval) {
-            guard let o = open else { return }
-            let d = max(0, end - o.start)
-            sections[o.section].steps[o.step].duration = d
-            sections[o.section].steps[o.step].children[0].duration = d
-            open = nil
-        }
-        for (index, line) in r.log.enumerated() {
-            if let d = DiagnosticParser.parseLine(line), d.severity != .note {
-                let file = d.location.map { URL(fileURLWithPath: $0.file).lastPathComponent }
-                // The task that compiled the file, else the current one.
-                var at: (Int, Int)?
-                if let file {
-                    outer: for (si, s) in sections.enumerated() {
-                        for (ti, t) in s.steps.enumerated() where t.children.first?.title.split(separator: " ").contains(Substring(file)) == true { at = (si, ti); break outer }
-                    }
-                }
-                if let (si, ti) = at ?? current.map({ ($0.section, $0.step) }) {
-                    sections[si].steps[ti].children[0].issues.append(d)
-                    sections[si].steps[ti].children[0].transcript.append(line)
-                } else {
-                    let si = section(fallback)
-                    if let ii = sections[si].steps.firstIndex(where: { $0.title == "Issues" }) { sections[si].steps[ii].issues.append(d) }
-                    else { sections[si].steps.append(BuildLogStep(title: "Issues", issues: [d])) }
-                }
-                continue
-            }
-            if let (target, group, task, duration) = task(line, isPackage: r.context.containerKind == "Package") {
-                let si = section(target)
-                // swift-build's progress lines ("[19 / 23] Greeter-product")
-                // repeat one task: one step, with every line in its
-                // transcript; issues after them are not that task's.
-                if Self.isProgressLine(line) {
-                    if let ti = sections[si].steps.firstIndex(where: { $0.title == group }) {
-                        sections[si].steps[ti].children[0].transcript.append(line)
-                    } else {
-                        var t = BuildLogStep(title: task, duration: nil)
-                        t.transcript = [line]
-                        sections[si].steps.append(BuildLogStep(title: group, duration: nil, children: [t]))
-                    }
-                    current = nil
-                    continue
-                }
-                var t = BuildLogStep(title: task, duration: duration)
-                t.transcript = [line]
-                sections[si].steps.append(BuildLogStep(title: group, duration: duration, children: [t]))
-                current = (si, sections[si].steps.count - 1)
-                if let times, duration == nil {
-                    close(at: times[index])
-                    open = (si, sections[si].steps.count - 1, times[index])
-                }
-                continue
-            }
-            if let (si, ti) = current.map({ ($0.section, $0.step) }), !line.trimmingCharacters(in: .whitespaces).isEmpty {
-                sections[si].steps[ti].children[0].transcript.append(line)
-            }
-        }
-        if times != nil { close(at: max(r.context.duration, open?.start ?? 0)) }
-        if sections.isEmpty { sections = [BuildLogSection(target: fallback, steps: [])] }
-        return sections
     }
 
     /// The "All" scope: this build's sections, then the carried-over steps
@@ -242,7 +186,8 @@ public enum BuildLogModel {
     public static func merge(_ recent: [BuildLogSection], _ carried: [BuildLogSection]) -> [BuildLogSection] {
         var out = recent
         for c in carried {
-            let i = out.firstIndex { $0.target == c.target } ?? {
+            if c.isPrepare { continue }
+            let i = out.firstIndex { $0.target == c.target && !$0.isPrepare } ?? {
                 out.append(BuildLogSection(target: c.target, steps: []))
                 return out.count - 1
             }()
@@ -258,7 +203,8 @@ public enum BuildLogModel {
         let all = merge(sections(previous), previous.context.carriedOver)
         let now = sections(current)
         return all.compactMap { s in
-            let ran = Set(now.first { $0.target == s.target }?.steps.map(\.title) ?? [])
+            if s.isPrepare { return nil }
+            let ran = Set(now.first { $0.target == s.target && !$0.isPrepare }?.steps.map(\.title) ?? [])
             let steps = s.steps.filter { !ran.contains($0.title) && $0.title != "Issues" }
             return steps.isEmpty ? nil : BuildLogSection(target: s.target, steps: steps)
         }
@@ -343,14 +289,15 @@ public enum BuildLogModel {
             let textOK = text.isEmpty || s.title.localizedCaseInsensitiveContains(text) || !s.issues.isEmpty || !s.children.isEmpty
             let kindOK: Bool = switch messages {
             case .all: true
-            case .issues: s.errorCount + s.warningCount > 0
-            case .errors: s.errorCount > 0
+            // A task the build reported failed counts as an error (P-122).
+            case .issues: s.errorCount + s.warningCount > 0 || s.failed
+            case .errors: s.errorCount > 0 || s.failed
             }
             return textOK && kindOK ? s : nil
         }
         return sections.compactMap { sec in
             let steps = sec.steps.compactMap(keep)
-            return steps.isEmpty && messages != .all ? nil : BuildLogSection(target: sec.target, steps: steps)
+            return steps.isEmpty && (messages != .all || sec.isPrepare) ? nil : BuildLogSection(target: sec.target, steps: steps, isPrepare: sec.isPrepare)
         }
     }
 
@@ -496,8 +443,37 @@ public enum TestReportModel {
         (c.tests.filter { $0.status == .passed }.count, c.tests.filter { $0.status == .failed }.count)
     }
 
-    /// "<scheme>/<test plan>", using the scheme name when there is no plan.
-    public static func title(_ r: BuildReport) -> String { "\(r.schemeName)/\(r.context.plan ?? r.schemeName)" }
+    /// "<scheme>/<test plan>", using the scheme name when there is no plan;
+    /// an autocreated plan shows without " (Autocreated)" (P-119).
+    public static func title(_ r: BuildReport) -> String { "\(r.schemeName)/\(planName(r))" }
+
+    /// The plan's name in a report: the scheme's for an autocreated plan.
+    public static func planName(_ r: BuildReport) -> String {
+        let p = r.context.plan ?? r.schemeName
+        return p.hasSuffix(autocreatedSuffix) ? String(p.dropLast(autocreatedSuffix.count)) : p
+    }
+
+    static let autocreatedSuffix = " (Autocreated)"
+
+    /// The run destination as a report names it: the host Mac as
+    /// "MacBook Pro macOS 27.2" (P-119), other destinations by name.
+    public static func deviceName(_ c: ReportContext) -> String {
+        if c.destination.isEmpty || c.destination == localName { return hostName ?? localName }
+        return c.destination
+    }
+
+    /// The local run destination's name: "My Mac" on macOS, "My Computer"
+    /// on Linux (the destination chooser's names).
+    public static var localName: String {
+        #if os(macOS)
+        "My Mac"
+        #else
+        "My Computer"
+        #endif
+    }
+
+    /// The host's report name; tests may set it.
+    nonisolated(unsafe) public static var hostName: String? = HostMacName.reportName
 
     /// The summary page's header, counts, configuration rows and failures.
     public static func summary(_ r: BuildReport) -> Summary {
@@ -505,7 +481,7 @@ public enum TestReportModel {
         let (p, f) = counts(c)
         let day = DateFormatter.localizedString(from: r.date, dateStyle: .medium, timeStyle: .none)
         let time = DateFormatter.localizedString(from: r.date, dateStyle: .none, timeStyle: .short)
-        let device = c.destination.isEmpty ? "My Mac" : c.destination
+        let device = deviceName(c)
         let platform = c.sdk.isEmpty ? device : c.sdk
         let failing = c.tests.filter { $0.status == .failed }
         let n = failing.count
@@ -518,6 +494,11 @@ public enum TestReportModel {
                        failures: failing.map { "\($0.name)()  \(splitExpansion($0.failures.first?.message ?? "").0)" })
     }
 
+    /// The Tests page header's title: the scheme's name, large and bold
+    /// (workflows-observed.md §6). The size is *best evidence*.
+    public static func testsTitle(_ r: BuildReport) -> String { r.schemeName }
+    public static let testsTitleSize = 17.0
+
     /// "1 failed and 1 passed · Test plan with 1 test target".
     public static func testsHeader(_ r: BuildReport) -> String {
         let (p, f) = counts(r.context)
@@ -528,7 +509,7 @@ public enum TestReportModel {
     /// The filter pop-up titles.
     public static func filterTitles(_ r: BuildReport) -> [String] {
         let (_, f) = counts(r.context)
-        return ["Failed Tests (\(f))", "Failed Runs (\(f))", r.context.destination.isEmpty ? "My Mac" : r.context.destination,
+        return ["Failed Tests (\(f))", "Failed Runs (\(f))", deviceName(r.context),
                 "Test Scheme Action", "Untagged Tests"]
     }
 

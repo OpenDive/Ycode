@@ -31,11 +31,12 @@ private let ycodeDir = URL(fileURLWithPath: #filePath).deletingLastPathComponent
         pe.setSetting("DEVELOPMENT_TEAM", "ABCDE12345")
         #expect(pe.model.teams == ["ABCDE12345"])
 
-        // "+ Capability" → Outgoing Connections also adds the sandbox.
+        // "+ Capability" → App Sandbox, then its Outgoing Connections option (P-099).
         let library = pe.capabilityLibrary()
         _ = library.view
-        library.select(.outgoingNetwork)
+        library.select(named: "App Sandbox")
         #expect(library.addSelectedCapability())
+        try pe.setSandboxOption(.outgoingNetwork, on: true)
         let ent = dir.appendingPathComponent("Hello/Hello.entitlements")
         let doc = try PropertyListDocument(data: Data(contentsOf: ent))
         #expect(doc.root == .dictionary([PropertyListEntry(key: "com.apple.security.app-sandbox", value: .bool(true)),

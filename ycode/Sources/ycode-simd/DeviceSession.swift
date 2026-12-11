@@ -403,6 +403,7 @@ final class DeviceSession: @unchecked Sendable {
         for a in layout.appArguments { arguments += ["--arg", a] }
         if let url = layout.appURL { arguments += ["--url", url] }
         for e in layout.appEnvironment { arguments += ["--env", e] }
+        UIAgentHost.current?.beforeAppLaunch()   // agent tools: application accessibility (UIAgentHost.swift)
         do {
             let began = monotonicNanoseconds()
             let r = try ylaunch(c, step: "open", arguments)
@@ -431,6 +432,15 @@ final class DeviceSession: @unchecked Sendable {
         } catch {
             return "ylaunch kill failed: \(error)"
         }
+    }
+
+    /// `ylaunch <arguments>` at run time (UIAgentHost.swift: `agent launch`).
+    func runYlaunch(_ step: String, _ arguments: [String], tool: String) throws -> (status: Int32, output: String) {
+        guard let c = lock.withLock({ control }), c.isBound else { throw LaunchSimControlError(operation: "ylaunch: the device session is not bound", code: 2) }
+        let out = layout.data + "/tmp/ycode-ylaunch-\(step).out", err = layout.data + "/tmp/ycode-ylaunch-\(step).err"
+        let r = try runGuestProgram(c, name: "ylaunch \(step)", path: layout.ylaunchPath ?? tool, argv: ["ylaunch"] + arguments,
+                                    environment: ["YLAUNCH_RETRY_SECONDS=600"], out: out, err: err)
+        return (r.status, FileManager.default.contents(atPath: out).map { String(decoding: $0, as: UTF8.self) } ?? "")
     }
 
     private func describe(waitStatus s: Int32) -> String {

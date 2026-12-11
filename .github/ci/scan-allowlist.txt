@@ -17,11 +17,21 @@ THIRD_PARTY_NOTICES.md
 
 # A placeholder key header that a test looks for; there is no key.
 frameworks/weatherkit/Tests/WeatherKitTests/JWTTests.swift BEGIN PRIVATE KEY
+# Settings ▸ Accounts checks that a chosen .p8 file starts with a PEM
+# private-key header; its tests and the Linux walk write a stand-in file
+# with only that header and no key.
+ycode/Sources/YcodeIDECore/Model/AccountsPage.swift BEGIN PRIVATE KEY
+ycode/Sources/ycode-ide/AccountsDriver.swift BEGIN PRIVATE KEY
+ycode/Tests/YcodeIDECoreTests/AccountsPageTests.swift BEGIN PRIVATE KEY
+ycode/Tests/YcodeUITests/AccountsPaneShotTests.swift BEGIN PRIVATE KEY
+ycode/Sources/ycode-ide/ShellDriver+B7Autoprov.swift BEGIN PRIVATE KEY
+ycode/Tests/YcodeUITests/B7AutoprovUITests.swift BEGIN PRIVATE KEY
 
 # Example router and interface addresses in test fixtures.
 ycode/Tests/YcodeCompletionTests/CompletionEngineTests.swift ^10\.0\.0\.2$
 ycode/Tests/YcodeDarwinKernelTests/NetworkingTests.swift ^10\.0\.0\.5$
 ycode/Tests/YcodeHostServicesTests/SCDynamicStoreHostServiceTests.swift ^10\.0\.0\.[15]$
+ycode/Tests/YcodeIDEShellTests/ShellSimTestTests.swift ^10\.0\.0\.9$
 
 # Reserved-looking example domain in a network probe note.
 research/notes/obs-net-2026-10-27.md ^example\.edu$

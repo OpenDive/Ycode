@@ -97,9 +97,10 @@ public struct PackageBuildEngine: BuildEngine {
         p.standardOutput = out.childEnd
         p.standardError = FileHandle.nullDevice
         p.standardInput = FileHandle.nullDevice
+        let exited = ProcessExit(of: p)
         do { try p.runWithSignalsUnblocked(closingChildEndsOf: out) } catch { return nil }
         let data = out.fileHandleForReading.readDataToEndOfFile()
-        p.waitUntilExit()
+        exited.wait()
         return p.terminationStatus == 0 ? String(decoding: data, as: UTF8.self) : nil
     }
 
@@ -166,6 +167,7 @@ enum SwiftPMRun {
                 report(parser.feed(line))
             }
             let pipe: SpawnPipe
+            let processExited = ProcessExit(of: process)
             do {
                 pipe = try SpawnPipe(childReads: false)
                 process.standardOutput = pipe.childEnd
@@ -185,7 +187,7 @@ enum SwiftPMRun {
             }
             if let last = lines.flush() { handle(last) }
             report(parser.finish())
-            process.waitUntilExit()
+            processExited.wait()
             if !issues.contains(where: { $0.severity == .error }) {
                 for d in summaries {
                     issues.append(d)
@@ -320,10 +322,10 @@ public enum ShellBuildSetup {
         let ycodebuild: BuildEngine = TestRunnerSelection.locateYcodebuild(environment: environment).map { LinuxProjectEngine(inner: XcodebuildEngine(command: [$0])) }
             ?? MissingToolEngine(message: ShellToolchain.noBuildTool)
         if environment["YCODE_IDE_ENGINE"] == "ycodebuild" { return ycodebuild }
-        return FallbackEngine(primary: PackageBuildEngine(), fallback: ycodebuild) { r in
+        return ShellIOSSimulatorEngine(fallback: FallbackEngine(primary: PackageBuildEngine(), fallback: ycodebuild) { r in
             if case .package = r.container { return true }
             return false
-        }
+        })   // ShellRunIOS.swift: iOS Simulator builds with the user's SDK
         #else
         _ = environment
         return BuildSystemPreference.current().makeEngine()

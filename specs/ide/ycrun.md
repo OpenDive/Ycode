@@ -115,6 +115,10 @@ and rsync are the package's host-tool wrappers (`HostTool.path`).
   `Shutdown`. One command on the host asks for every device.
 - **Device selection**: `booted` (the first booted device), a UDID (any
   case), a name, or a device directory's name.
+- **Apple TVs** (b7-tvos): a tvOS runtime root (`SystemVersion.plist`
+  `ProductName` "Apple TVOS", or `tvOS`/`appletv` in the runtime's own
+  name) has the two TV types' devices (`tvTargets`); `devicetypes` lists
+  them with productFamily "Apple TV" and platform tvOS.
 - **Device types**: ycode-simd's (`YcodeSimulatorDeviceType`). Identifier:
   the ycode-simd id (`iphone-duo`). A type argument may also be its name or
   a simctl-style identifier (`com.apple.CoreSimulator.SimDeviceType.iPhone-Duo`);
@@ -147,6 +151,7 @@ and rsync are the package's host-tool wrappers (`HostTool.path`).
 | `ui <device> …` | `<launcher> --device D --ui …` | `appearance`, `content_size`, `increase_contrast`; a query prints its value |
 | `pair <watch> <phone>`, `unpair <pair>`, `pair_activate <pair>` | `<launcher> pair\|unpair\|pair-activate` with `YCODE_SIM_DEVICE_SET` | prints the pair UUID |
 | `view <device> [viewer options]` (Ycode only) | `ycode-sim-viewer --connect unix:<display socket>`; on a host through `ssh -N -L` | the forward ends with the window |
+| `remote <device> <button> [<hold ms>] \| <button>… \| press <button>… \| swipe <dir> [<n>] \| list` (Ycode only, b7-tvos) | `<launcher> --device D --control remote …` (the TV's control socket, `docs/beta7/b7-tvos.md` §2.2) | a booted Apple TV only; several buttons are `remote press`; `list` prints the buttons; aliases `back`, `home`, `play`, `enter` |
 
 ### 7.2 Output
 

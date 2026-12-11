@@ -577,7 +577,7 @@ struct DeviceLayout {
             }
             try dir((ylaunchPath as NSString).deletingLastPathComponent, 0o755)
             if fm.fileExists(atPath: ylaunchPath) { try fm.removeItem(atPath: ylaunchPath) }
-            try fm.copyItem(atPath: tools + "/ylaunch", toPath: ylaunchPath)
+            try fm.copyItem(atPath: platformBuild(of: tools + "/ylaunch") ?? tools + "/ylaunch", toPath: ylaunchPath)  // tvos/ylaunch on a TV
             for path in [appStdoutHostPath, appStderrHostPath] where fm.fileExists(atPath: path) { try fm.removeItem(atPath: path) }
         }
     }
