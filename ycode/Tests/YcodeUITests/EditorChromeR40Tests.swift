@@ -98,9 +98,14 @@ import YcodeBuild
         wc.editor.setTests([2: .passed])
         #expect(g.numberColumnContent(line: 1) == "1")
         #expect(g.numberColumnContent(line: 2) == "diamond:passed")
-        // The diamond sits where the digits are; a click there runs the test.
+        // The diamond sits where the digits are; a click anywhere in the
+        // test line's number column runs the test and never sets a
+        // breakpoint (P-118, workflows-observed.md §6), so its left edge
+        // hits too; the change column to its left and the ribbon past
+        // the mark do not.
         let c = g.testDiamondCenterX(numberWidth: g.ruleThickness - GutterView.ribbonWidth)
-        #expect(c > 20 && g.isOnTestDiamond(x: c) && !g.isOnTestDiamond(x: 2))
+        #expect(c > 20 && g.isOnTestDiamond(x: c) && g.isOnTestDiamond(x: g.leftInset + 2) && !g.isOnTestDiamond(x: c + 13))
+        #expect(g.leftInset == 0 || !g.isOnTestDiamond(x: g.leftInset - 2))
         wc.editor.setTests([:])
 
         // Issues draw nothing in the gutter.

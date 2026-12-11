@@ -35,6 +35,11 @@
     <control>pointing</control>
   </supports>
   <releases>
+    <release version="1.0.0-beta.7" date="2026-12-11" type="development">
+      <description>
+        <p>Seventh beta: an app the whole way. On an arm64 Linux machine the Linux IDE creates an iOS app, builds it, signs it with Ycode's own signer and runs it on a Ycode simulator on the same machine; Archive and Distribute App export it on both IDEs. The project editor, schemes, the build log, the debugger and source control gain their depth, and the Linux IDE gets project and scheme editors. Simulators add the 27.2 runtimes and tvOS, tools for agents, an Accessibility Inspector, a network inspector, device pools, sharing by link and test runs.</p>
+      </description>
+    </release>
     <release version="1.0.0-beta.6" date="2026-12-01" type="development">
       <description>
         <p>Sixth beta: the editor in depth and its overlays. Folding, the minimap, several insertion points, editor tabs and the Start Page, jump-bar menus and Related Items, the find bar, completion, Quick Help, rename and Open Quickly now follow Xcode on both IDEs. The Linux IDE gains the Bookmark and Find navigators, a working File inspector and many more working menu items.</p>

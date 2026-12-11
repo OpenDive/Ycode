@@ -12,7 +12,8 @@ extension WorkspaceWindowController {
         let shown = session.displayedIssues
         activityView.errors = shown.filter { $0.severity == .error }.count
         activityView.warnings = shown.filter { $0.severity == .warning }.count
-        let counts = navigator.issueModel.capsuleCounts(fresh: shown)
+        // P-118: test failures count once, as Failed Tests.
+        let counts = navigator.issueModel.capsuleCounts(fresh: session.issuesWithoutTestFailures)
         issueCapsule.errors = counts.errors
         issueCapsule.warnings = counts.warnings
         issueCapsule.failedTests = session.failedTestCount

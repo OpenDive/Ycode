@@ -2,6 +2,7 @@ import AppKit
 import Foundation
 import Testing
 import YcodeBuild
+import YcodeSubprocess
 @testable import YcodeIDECore
 @testable import YcodeUI
 
@@ -51,8 +52,9 @@ struct PerfProbeTests {
         p.arguments = ["-C", dir.path, "-c", "user.name=Perf", "-c", "user.email=perf@ycode.invalid"] + args
         p.standardOutput = FileHandle.nullDevice
         p.standardError = FileHandle.nullDevice
-        try? p.run()
-        p.waitUntilExit()
+        let pExit = ProcessExit(of: p)
+        let pRan = (try? p.run()) != nil
+        if pRan { pExit.wait() }
     }
 
     /// A package with `count` sources in a git repository; 20 modified and

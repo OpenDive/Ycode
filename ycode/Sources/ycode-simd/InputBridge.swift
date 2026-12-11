@@ -126,7 +126,8 @@ final class HIDInputBridge: GuestInputSink, @unchecked Sendable {
             // Action) is dropped (watchos.md §5.2).
             guard let pair = DeviceButtonTable.usage(of: button, for: family) else { return false }
             lock.withLock { if down { buttonsDown.insert(pair) } else { buttonsDown.remove(pair) } }
-            enqueue(.button(usagePage: pair.page, usage: pair.usage, down: down), moveOnly: false)
+            // A TV remote's keyboard-page pairs go out from the keyboard service (TVRemote.swift).
+            enqueue(TVRemote.isKeyboard(pair) ? .key(usagePage: pair.page, usage: pair.usage, down: down) : .button(usagePage: pair.page, usage: pair.usage, down: down), moveOnly: false)
             return hid.isRegistered
         case .pose(_, let pose):
             return vision?.send(pose: pose) ?? false
@@ -159,7 +160,7 @@ final class HIDInputBridge: GuestInputSink, @unchecked Sendable {
         }
         if !contacts.isEmpty { enqueue(.touch(display: panel().display, contacts: contacts), moveOnly: false) }
         for k in keys { enqueue(.key(usagePage: k >> 16, usage: k & 0xFFFF, down: false), moveOnly: false) }
-        for b in buttons { enqueue(.button(usagePage: b.page, usage: b.usage, down: false), moveOnly: false) }
+        for b in buttons { enqueue(TVRemote.isKeyboard(b) ? .key(usagePage: b.page, usage: b.usage, down: false) : .button(usagePage: b.page, usage: b.usage, down: false), moveOnly: false) }
     }
 
     private func touch(_ contacts: [TouchContact]) -> Bool {

@@ -292,6 +292,7 @@ public final class DeviceLiveSession: NSObject, ViewerConnectionDelegate, Device
     }
 
     public func sendKey(usage: UInt16, down: Bool, label: String?) {
+        if sendsKeyAsRemote(usage: usage, down: down) { return }
         let seq = connection.sendInput { .key(sequence: $0, down: down, usagePage: KeyMap.keyboardPage, usage: usage) }
         probe(seq, down ? label : nil)
     }

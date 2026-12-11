@@ -43,6 +43,9 @@ final class SourceTextView: NSTextView {
     }
 
     var issues: [Int: [Diagnostic]] = [:] { didSet { needsDisplay = true } }
+    /// The last test run's failure messages: their lines draw as failed
+    /// tests (P-118).
+    var testFailureMessages: Set<String> = [] { didSet { if oldValue != testFailureMessages { needsDisplay = true } } }
     /// The text changed since the issues were set: annotations draw grey.
     var issuesStale = false { didSet { if oldValue != issuesStale { needsDisplay = true } } }
     /// Editor ▸ Hide All Issues turns the inline annotations off.
@@ -294,6 +297,7 @@ final class SourceTextView: NSTextView {
     /// chain: NSTextView itself has no `cancelOperation:`, and calling
     /// super raised "unrecognized selector" (Escape with nothing to cancel).
     override func cancelOperation(_ sender: Any?) {
+        if owner?.closeDataTipOnEscape() == true { return }   // P-124 (+DataTips.swift)
         if !multipleRanges.isEmpty { multipleRanges = []; return }
         _ = nextResponder?.tryToPerform(#selector(cancelOperation(_:)), with: sender)
     }
@@ -382,7 +386,10 @@ final class SourceTextView: NSTextView {
               let frag = tlm.textLayoutFragment(for: loc) else { return nil }
         var f = frag.layoutFragmentFrame
         f.size.height = Self.height(of: frag)
-        f.origin.y += textContainerOrigin.y
+        // Code Review's removed lines sit in the room above the first row (P-135).
+        let room = frag.textLineFragments.first?.typographicBounds.minY ?? 0
+        f.origin.y += textContainerOrigin.y + room
+        f.size.height -= room + (owner?.reviewGapAfterSnapshot[r.location] ?? 0)   // …and the room after the last line
         f.origin.x = 0
         f.size.width = bounds.width
         return f
@@ -441,9 +448,8 @@ final class SourceTextView: NSTextView {
             p.fill()
         }
         if let l = highlightedLine, let r = lineRect(l) {
-            Theme.currentLineColor.setFill()
-            r.fill()
-            if let a = stopAnnotation { drawStopAnnotation(a, in: r) }
+            // P-127 (§8): the band to the annotation, left of the minimap (+StopAnnotation.swift).
+            drawProgramCounterLine(r, annotation: stopAnnotation, rightEdge: owner?.textContainerEnd)
         }
         // Find matches and symbol instances over the current-line band, so
         // the one on the caret's line shows too (row 227).
@@ -1138,8 +1144,9 @@ public final class SourceEditorController: NSViewController, NSTextViewDelegate,
     /// title names it, reference-ui-6.md §1.1).
     public private(set) var auxiliaryFile: URL?
 
-    public func showAuxiliary(_ v: NSView, path: [(String, String)], file: URL? = nil) {
+    public func showAuxiliary(_ v: NSView, path: [(String, String)], file: URL? = nil, title: String? = nil) {
         _ = view
+        auxiliaryTitle = title
         try? save()
         hideComparison()
         hideEmptyState()
@@ -1159,9 +1166,14 @@ public final class SourceEditorController: NSViewController, NSTextViewDelegate,
         stickyHeader.isHidden = true
     }
 
+    /// The shown view's title where it is not the jump bar's last item
+    /// (the build log: "Build <scheme> - Log", P-122).
+    public private(set) var auxiliaryTitle: String?
+
     public func hideAuxiliary() {
         auxiliary?.removeFromSuperview()
         auxiliary = nil
+        auxiliaryTitle = nil
         auxiliaryFile = nil
         scrollView.isHidden = false
         minimap.isHidden = showsNoDocument
@@ -1845,6 +1857,10 @@ public final class SourceEditorController: NSViewController, NSTextViewDelegate,
     /// What the paragraph delegate reads for wrapped-line indentation
     /// (SourceEditorController+Layout.swift).
     nonisolated(unsafe) var wrapSnapshot = WrapSnapshot()
+    /// Inline Code Review's room above lines, by paragraph start (P-135, CodeReviewViews.swift).
+    nonisolated(unsafe) var reviewGapSnapshot: [Int: CGFloat] = [:]
+    /// The room after the last line for a removal at the end (P-135).
+    nonisolated(unsafe) var reviewGapAfterSnapshot: [Int: CGFloat] = [:]
     /// Where wrapped rows break (+LineBreaks.swift).
     nonisolated let lineBreaks = EditorLineBreaks()
     /// Whether this pane has focus (always, with one pane): a split's
@@ -1976,8 +1992,17 @@ public final class SourceEditorController: NSViewController, NSTextViewDelegate,
         placeIssues(mine)
     }
 
+    /// The last test run's failure messages (P-118): their lines get the
+    /// failed-test band and annotation.
+    public func setTestFailureMessages(_ messages: Set<String>) {
+        textView.testFailureMessages = messages
+        syncIssueMarks()
+    }
+
     func syncIssueMarks() {
         gutter.marks.issues = textView.issues.mapValues { list in list.contains { $0.severity == .error } ? .error : .warning }
+        let failures = textView.testFailureMessages
+        gutter.marks.testFailureLines = Set(textView.issues.filter { $0.value.contains { $0.severity == .error && failures.contains($0.message) } }.keys)
         gutter.marks.fixable = Set(textView.issues.filter { $0.value.contains { !$0.fixIts.isEmpty } }.keys)
     }
 

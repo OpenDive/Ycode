@@ -5,7 +5,8 @@
 // grey otherwise) and the iPhone Duo's pose buttons (§4.4: Closed is a
 // closed phone, Open a flat tablet). The watch glyph is a generic wrist
 // watch: a rounded square face with a short strap above and below and a
-// small knob on its right side.
+// small knob on its right side. The TV glyph is a generic television: a
+// wide screen outline on a short stand (b7-tvos).
 
 #if os(macOS)
 import AppKit
@@ -22,6 +23,8 @@ public enum DeviceGlyph: String, Sendable, CaseIterable {
     case openFlat
     /// A wrist watch: a rounded face, straps, a knob.
     case watch
+    /// A television: a wide screen on a short stand.
+    case tv
 
     public static func of(_ family: DeviceFamily) -> DeviceGlyph {
         switch family {
@@ -29,6 +32,7 @@ public enum DeviceGlyph: String, Sendable, CaseIterable {
         case .pad: .tablet
         case .vision: .headset
         case .watch: .watch
+        case .tv: .tv
         }
     }
 
@@ -41,12 +45,25 @@ public enum DeviceGlyph: String, Sendable, CaseIterable {
         case .headset: (1.7, 0.42)
         case .openFlat: (1.42, 0.10)
         case .watch: (0.72, 0.30)
+        case .tv: (1.45, 0.10)
         }
         let w = (height * aspect).rounded(), h = height
         let img = NSImage(size: NSSize(width: w, height: h), flipped: true) { rect in
             let line: CGFloat = 1.3
             if self == .watch { Self.drawWatch(in: rect, line: line, lit: lit); return true }
-            let body = rect.insetBy(dx: line / 2, dy: line / 2)
+            // A TV: the screen above a short stand (its bottom 18 %).
+            var body = rect.insetBy(dx: line / 2, dy: line / 2)
+            if self == .tv {
+                let stand = (rect.height * 0.18).rounded()
+                body.size.height -= stand
+                let foot = NSBezierPath()
+                foot.move(to: NSPoint(x: body.midX - body.width * 0.22, y: rect.maxY - line / 2))
+                foot.line(to: NSPoint(x: body.midX + body.width * 0.22, y: rect.maxY - line / 2))
+                foot.lineWidth = line
+                foot.lineCapStyle = .round
+                NSColor.black.setStroke()
+                foot.stroke()
+            }
             let r = min(body.width, body.height) * radius
             let outline = NSBezierPath(roundedRect: body, xRadius: r, yRadius: r)
             outline.lineWidth = line

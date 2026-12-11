@@ -170,11 +170,11 @@ private let ycodeDir = URL(fileURLWithPath: #filePath).deletingLastPathComponent
             wc.openFromNavigator(path: dir.appendingPathComponent("A.swift").path, line: nil, modifiers: [])
             wc.openFromNavigator(path: dir.appendingPathComponent("B.swift").path, line: nil, modifiers: .option)
             #expect(wc.editorArea.tabs.count >= 2 && wc.editor.fileURL?.lastPathComponent == "B.swift" && !wc.editorArea.tab.isPinned)
-            // Accounts: + explains; nothing is stored.
-            let acc = AccountsSettingsPane(prefs: p)
+            // Accounts: + explains and asks for a key; nothing is stored.
+            let acc = AccountsSettingsPane(prefs: p, keyStore: NoAppStoreConnectKeys())
             _ = acc.view
             acc.addClicked()
-            #expect(acc.shownMessage?.contains("never asks for or stores passwords") == true)
+            #expect(acc.shownMessage?.contains("never stores passwords") == true)
             // Source control: from git config (read-only), injected here.
             let sc = SourceControlSettingsPane(prefs: p) { $0 == "user.name" ? "Test Author" : nil }
             #expect(sc.authorName == "Test Author" && sc.authorEmail == "Not set")

@@ -139,6 +139,7 @@ UDID=$(ycrun simctl create "My Phone" iphone-duo)   # prints the UDID
 ycrun simctl boot "$UDID"                            # returns when it is starting; --wait waits
 ycrun simctl bootstatus "$UDID"                      # waits until it is booted
 ycrun simctl view booted                             # the live screen (Ycode only)
+ycrun simctl remote booted select                    # an Apple TV's remote (Ycode only)
 ycrun simctl io booted screenshot shot.png
 ycrun simctl ui booted appearance dark
 ycrun simctl location booted set 41.15,-81.36
@@ -153,6 +154,23 @@ A device is `booted`, its UDID or its name. Device types are Ycode's ids
 (`ycrun simctl list devicetypes`); a name (`"iPad (A16)"`) or a simctl-style
 identifier (`com.apple.CoreSimulator.SimDeviceType.iPhone-Duo`) works too.
 Runtimes are `iOS-27-1`, `iOS 27.1` or `27.1`.
+
+Apple TVs: a tvOS runtime (`tvOS-27-2`) has an "Apple TV 4K (3rd generation)
+(at 1080p) (Ycode)" and an "Apple TV 4K (3rd generation) (Ycode)", and
+`create` makes more (`apple-tv-4k-3rd-gen-1080p`, `apple-tv-4k-3rd-gen`).
+`ycrun simctl remote <device> …` presses a booted TV's remote:
+
+```sh
+ycrun simctl remote booted select                   # one press
+ycrun simctl remote booted playPause 800            # held for 800 ms
+ycrun simctl remote booted down down right select   # presses in order
+ycrun simctl remote booted swipe left 3             # the touch surface: three left presses
+ycrun simctl remote booted list                     # the buttons and their HID usages
+```
+
+Buttons: `menu` (also `back`), `tv` (`home`), `playPause` (`play`), `select`
+(`enter`), `up`, `down`, `left`, `right`, `volumeUp`, `volumeDown`. (`ycrun
+remote` is the host setup command; the remote is a `simctl` verb.)
 
 Things that work differently from Apple's simulator:
 

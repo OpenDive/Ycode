@@ -17,6 +17,8 @@ import YcodeIDEShell
 import YcodeIDECore
 import YcodeCompletion
 import YcodeSimLink
+import YcodeCodeSigner
+import YcodeProvisioning
 
 /// Command-line front end. The GUI will share these libraries.
 func usage() -> Never {
@@ -31,8 +33,11 @@ func usage() -> Never {
            ycode build <path.xcodeproj|.xcworkspace|dir> [-scheme S] [-configuration C]
                        [-destination D] [-derivedDataPath P] [--clean|--test|--build-for-testing|--test-without-building] [--quiet]
                        [--engine xcodebuild|swift-build|swiftpm] [NAME=value]...
+           ycode test [--device D] [--junit P] [--no-build] [ycodebuild test options]   an app's unit and UI tests on a Ycode simulator (as ycrun test)
            ycode pif <path.xcodeproj>
            ycode results <bundle.xcresult> [--json]     the tests a result bundle records (ycodebuild's bundles)
+           ycode codesign sign|verify|display ...   sign a bundle without codesign (ycode codesign for details)
+           ycode provision --bundle-id ID --team T [--dry-run] ...   automatic signing assets (ycode provision --help)
            ycode roundtrip [--print] <path.xcodeproj|.xcscheme|contents.xcworkspacedata>...
            ycode profile record|summary|tree|flame|annotate|symbolicate ...   (ycode profile for details)
            ycode preview --list <file.swift>
@@ -488,6 +493,7 @@ case "_strip-settings":
     }
 case "build":
     exit(buildCommand(args))
+case "test": exit(testCommand(args))   // an app's tests on a Ycode simulator (TestCommand.swift)
 case "results":
     // Reads a result bundle ycodebuild wrote (specs/xcodebuild/result-bundle.md, "Ycode implementation").
     exit(resultsCommand(args))
@@ -542,6 +548,11 @@ case "runtime":
 case "new":
     // New Project from a template (specs/ide/templates.md, "Ycode implementation").
     exit(NewProjectCLI.run(args))
+case "codesign":
+    // Signing without Apple's codesign (specs/ide/signing.md §8).
+    exit(CodesignCLI.run(args))
+case "provision":
+    exit(ProvisionCLI.run(args)) // Automatic provisioning (docs/beta7/b7-autoprov.md); --dry-run sends nothing.
 case "roundtrip":
     let printOutput = args.contains("--print")
     let paths = args.filter { $0 != "--print" }

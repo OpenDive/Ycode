@@ -26,6 +26,36 @@ public final class TestShellModel {
     public private(set) var reportSelection: String?
     /// The report shown over the editor area, and its page.
     public private(set) var shownReport: (index: Int, page: String)?
+    /// The Run Repeatedly sheet while it shows (P-117).
+    public var repetitionRequest: RepetitionRequest?
+
+    /// What the Run Repeatedly sheet runs: its row, the mode and the most
+    /// iterations (`TestRepetition`), with or without building.
+    public struct RepetitionRequest: Equatable, Sendable {
+        public var row: String
+        public var title: String
+        public var withoutBuilding: Bool
+        /// The sheet's choices (`RepeatTestsSheet.Choice`).
+        public var choice = RepeatTestsSheet.Choice()
+        public var mode: TestRepetition.Mode {
+            get { choice.stopAfter.mode }
+            set { choice.stopAfter = .init(newValue) }
+        }
+        public var maximum: Int {
+            get { choice.maximum }
+            set { choice.maximum = newValue }
+        }
+
+        public init(row: String, title: String, withoutBuilding: Bool) {
+            self.row = row
+            self.title = title
+            self.withoutBuilding = withoutBuilding
+        }
+
+        public var repetition: TestRepetition { choice.repetition }
+        /// "Run ‘x’ Repeatedly", as the macOS sheet.
+        public var sheetTitle: String { RepeatTestsSheet.title(title) }
+    }
 
     public init(session: WorkspaceSession) {
         self.session = session
@@ -55,8 +85,8 @@ public final class TestShellModel {
 
     // MARK: Navigator
 
-    /// "1 Test", "2 Tests".
-    public static func countText(_ n: Int) -> String { "\(n) Test\(n == 1 ? "" : "s")" }
+    /// "1 Test", "2 Tests"; "2 Tests, 1 Failing" (P-118).
+    public static func countText(_ n: Int, failing: Int = 0) -> String { TestCountText.text(n, failing: failing) }
 
     /// A parent's result: failed when any failed, else passed when any
     /// passed, else skipped when any was; nil while none has a result.
@@ -101,7 +131,7 @@ public final class TestShellModel {
         func parent(_ id: String, _ level: Int, _ title: String, _ symbol: String, _ list: [DiscoveredTest], bold: Bool = false) -> Bool {
             let open = !collapsed.contains(id)
             let d = Self.diamond(status(list))
-            out.append(OutlineRow(id: id, level: level, title: title, detail: Self.countText(list.count), symbol: symbol, tint: .secondary,
+            out.append(OutlineRow(id: id, level: level, title: title, detail: Self.countText(list.count, failing: list.filter { results[$0] == .failed }.count), symbol: symbol, tint: .secondary,
                                   isBold: bold, isExpandable: true, isExpanded: open, detailIsSecondary: true, trailingSymbol: d.symbol,
                                   trailingTint: d.tint))
             return open
@@ -210,9 +240,12 @@ public final class TestShellModel {
             for r in g.rows {
                 let rid = "report:\(r.index)"
                 let ropen = !reportCollapsed.contains(rid)
-                out.append(OutlineRow(id: rid, level: 1, title: r.title, detail: r.detail, symbol: Self.reportSymbol(r.symbol),
-                                      tint: r.failed ? .error : .secondary, isExpandable: !r.children.isEmpty, isExpanded: ropen,
-                                      opens: true, trailing: r.badge, detailIsSecondary: true))
+                var row = OutlineRow(id: rid, level: 1, title: r.title, detail: r.detail, symbol: Self.reportSymbol(r.symbol),
+                                     tint: r.failed && !r.errorImage ? .error : .secondary, isExpandable: !r.children.isEmpty, isExpanded: ropen,
+                                     opens: true, trailing: r.badge, detailIsSecondary: true)
+                // A failed build's red error image (P-122, workflows-observed.md §7).
+                if r.errorImage { row.trailingSymbol = ReportNavigatorModel.errorImageSymbol; row.trailingTint = .error }
+                out.append(row)
                 guard ropen else { continue }
                 for c in r.children where Self.shownPages.contains(c.page ?? "") {
                     out.append(OutlineRow(id: "\(rid)/\(c.page ?? "")", level: 2, title: c.title, detail: c.detail,

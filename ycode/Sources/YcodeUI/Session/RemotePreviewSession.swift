@@ -194,8 +194,9 @@ public final class RemotePreviewSession {
             p.standardOutput = FileHandle.nullDevice
             p.standardError = FileHandle.nullDevice
             if let payload, let h = try? FileHandle(forReadingFrom: payload) { p.standardInput = h } else { p.standardInput = FileHandle.nullDevice }
+            let exited = ProcessExit(of: p)
             guard (try? p.runWithSignalsUnblocked()) != nil else { return 127 }
-            p.waitUntilExit()
+            exited.wait()
             return p.terminationStatus
         }.value
         let t1 = Date()

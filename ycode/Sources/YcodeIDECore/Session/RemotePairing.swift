@@ -198,6 +198,7 @@ extension RemoteSimulatorSettings {
         let version = runtimeVersion(forRoot: root)
         if platform == "watchOS" { return YcodeSimulatorDeviceType.watches(onRuntimeVersion: version) }
         if platform == "visionOS" { return YcodeSimulatorDeviceType.visions(onRuntimeVersion: version) }
+        if platform == "tvOS" { return YcodeSimulatorDeviceType.tvs(onRuntimeVersion: version) }   // b7-tvos: Add Device ▸ Apple TV…
         return YcodeSimulatorDeviceType.supported(onRuntimeVersion: version).filter { YcodeSimulatorDeviceType.phones.contains($0) }
     }
 

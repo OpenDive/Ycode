@@ -53,8 +53,10 @@ Application`, …) match only themselves.
 Identities come from `security find-identity -v -p codesigning` (hash and
 name) and the certificates from `security find-certificate -a -Z -p`
 (public parts only). The certificate's subject organizational unit (OID
-2.5.4.11) is the team, its validity end the expiry. Ycode never creates,
-imports or exports an identity, and prints only names and hashes. With a
+2.5.4.11) is the team, its validity end the expiry. Ycode never creates
+or exports an identity and never adds one to the keychain, and prints
+only names and hashes; §8's signer reads one from a PKCS #12 or PEM file
+the user chooses. With a
 team, only that team's identities are candidates; expired ones never are;
 the latest-expiring candidate is used unless a profile narrows the choice.
 
@@ -210,48 +212,194 @@ know; the reference's exact texts are an open question):
 | Situation | Message |
 |---|---|
 | identity, no team (devices; manual Mac with a profile) | `Signing for "<target>" requires a development team. Select a development team in the Signing & Capabilities editor.` |
-| no matching identity | `No signing certificate "<identity>" found: No "<identity>" signing certificate matching team ID "<team>" with a private key was found in the keychain. Ycode does not create certificates; add one to the keychain, or sign to run locally.` |
+| no matching identity | `No signing certificate "<identity>" found: No "<identity>" signing certificate matching team ID "<team>" with a private key was found in the keychain. Ycode does not create certificates; import one in Settings › Accounts › Manage Certificates, or sign to run locally.` (Linux says "in Ycode's identity store" in place of "in the keychain") |
 | manual profile not installed | `No profile for team '<team>' matching '<specifier>' found: Ycode found no installed provisioning profile matching '<specifier>'. Install the profile, or choose another one in the Signing & Capabilities editor.` |
 | manual style, profile needed, none named | `"<target>" requires a provisioning profile. Select a provisioning profile in the Signing & Capabilities editor.` |
-| automatic, no usable profile | `No profiles for '<bundle id>' were found: Ycode found no installed provisioning profile for team '<team>' matching '<bundle id>'[ with the entitlements the target needs]. Ycode does not create or download profiles (automatic provisioning through Apple's developer services is not supported); install a matching profile, or sign to run locally.` |
+| automatic, no usable profile | `No profiles for '<bundle id>' were found: Ycode found no installed provisioning profile for team '<team>' matching '<bundle id>'[ with the entitlements the target needs]. Ycode does not create or download profiles (automatic provisioning through Apple's developer services is not supported); install a matching profile (Settings › Accounts › Import Profiles…), or sign to run locally.` |
 | profile expired / other team / other platform / app ID / certificate / kind | `Provisioning profile "<name>" expired on <ISO 8601 date>.` · `… belongs to team <ids>, not to the development team <team>.` · `… is for <platforms>, not for <platform>.` · `… has app ID "<id>", which does not match the bundle ID "<bundle id>".` · `… doesn't include a signing certificate "<identity>" from the keychain.` · `… is a <kind> profile; debugging needs a development profile.` |
 | entitlement not allowed | `Provisioning profile "<name>" doesn't include the <key> entitlement.` · `Provisioning profile "<name>" doesn't match the entitlements file's value for the <key> entitlement.` |
 | ad hoc Mac build with restricted entitlements (warning) | `"<target>" is signed to run locally, but "<key>"[, …] needs a provisioning profile; macOS may refuse to launch it. Select a development team to sign with a profile.` |
 
-## 8. Linux (design)
+## 8. Signing without codesign (macOS and Linux)
 
-`codesign` and the keychain do not exist on Linux. The plan:
+`codesign` and the keychain do not exist on Linux. Since 1.0.0-beta.7
+Ycode signs with its own code (`docs/beta7/b7-signing.md`), on both
+platforms:
 
-- **rcodesign** (apple-codesign, MPL-2.0) as an external program found on
-  PATH, never linked or vendored. `rcodesign sign <path>` without key
-  material signs ad hoc; `--entitlements-xml-file <plist>` signs
-  entitlements in. `CodesignCommand.rcodesignAdHoc` builds that command
-  line (tested); nothing runs it yet, because swift-build on Linux does not
-  build Apple-platform products in Ycode today (simulator apps are built on
-  the Mac, then installed on the Linux host's simulator, which reads the
-  `__TEXT,__entitlements` section and needs no real signature).
-- Identity signing on Linux needs the certificate and private key as
-  files (`--p12-file` with a password from a file, or `--pem-file`). Ycode
-  will take them from a user-chosen location, never copy them, and pass
-  them only to rcodesign. Profiles are the same files (§3), opened with
-  rcodesign's or Ycode's own CMS reader (the content is a signed property
-  list; reading it needs no verification).
-- Notarization: the public Notary REST API (or `rcodesign
-  notary-submit`) with an App Store Connect API key.
+- **Format** (`YcodeSigning`, Foundation only): the embedded signature of
+  thin 64-bit and universal Mach-O files (a SuperBlob with a version
+  0x20400 SHA-256 code directory of 4 KiB pages, the requirements set, the
+  XML and DER entitlements and the CMS blob wrapper; `LC_CODE_SIGNATURE`
+  added or replaced, `__LINKEDIT` resized), the resource seal
+  `_CodeSignature/CodeResources` (codesign's default rules, version 1 and
+  2 seals, nested code by code directory hash and designated
+  requirement), and a bundle signer that signs nested code first
+  (§5's order) and embeds profiles. Ad hoc signatures have the `adhoc`
+  flag, an empty requirements set and an empty CMS wrapper.
+- **Identity** (`YcodeCodeSigner`, swift-crypto): a certificate and key
+  from a PKCS #12 file (PBES2/PBKDF2 with AES or 3DES; the PKCS #12 PBE
+  schemes with 3DES or RC2) or from PEM files, chosen by the user; Ycode
+  never copies them or stores the password. The CMS signature is a
+  detached SignedData over the first code directory (SHA-256; RSA
+  PKCS #1 v1.5 or ECDSA P-256) with the signed attributes content type,
+  signing time, message digest and Apple's code-directory-hash attributes;
+  the designated requirement is `identifier "<id>" and certificate leaf =
+  H"<SHA-1 of the leaf>"`. The team identifier comes from the leaf's
+  organizational unit.
+- **Profiles** open with Ycode's own CMS reader (no `security cms -D`),
+  so §3 works on Linux; a file identity is a `SigningIdentity` for §2's
+  selection. Re-signing a finished app with a profile merges entitlements
+  as `ProfileEntitlements.merge` describes (derived identifiers replaced,
+  what the profile does not allow dropped).
+- `ycode codesign sign|verify|display` runs the signer from the command
+  line. rcodesign is no longer needed (`CodesignCommand.rcodesignAdHoc`
+  stays for reference).
 
-Remaining: running rcodesign from swift-build's signing tasks on Linux,
-identity signing with key files, notarization.
+Signing inside builds on Linux: §10.
 
 ## 9. Remaining
 
-Automatic provisioning (device registration, App ID and profile creation,
-certificate requests) through Apple's developer services; an Accounts pane
-(SIGN-2); notarization and stapling; distribution methods other than
-`mac-application` (`development`, `ad-hoc`, `app-store-connect`,
-`developer-id`, `enterprise`) and `.pkg` export; Linux signing (§8);
-installing on physical devices.
+Notarization and stapling (automatic provisioning is
+`automatic-provisioning.md`, since 1.0.0-beta.7); distribution methods other than `mac-application`
+(`development`, `ad-hoc`, `app-store-connect`, `developer-id`,
+`enterprise`) and `.pkg` export; installing on physical devices; device
+builds on Linux (no device SDK there; a finished product is signed with
+§10.1).
+
+## 10. Signing as a build step (1.0.0-beta.7)
+
+### 10.1 One step for a built product
+
+Input: the product (bundle or Mach-O file), the target's expanded build
+settings and, optionally, its entitlements. Output: the signed product, the
+build log's Sign row and issues. The rules are swift-build's (§1–§6):
+
+| Setting | Effect |
+|---|---|
+| `CODE_SIGNING_ALLOWED=NO` | nothing is signed |
+| `CODE_SIGN_IDENTITY` empty | nothing is signed; on a device SDK with `CODE_SIGNING_REQUIRED=YES` the error "Code signing is required for product type '<type>' in SDK '<sdk>'. Choose a signing certificate in the Signing & Capabilities editor." |
+| simulator SDK | always ad hoc ("Sign to Run Locally"); the simulated entitlements belong in `__TEXT,__entitlements` (§4.1) |
+| device SDK | the identity and profile §2–§3 choose; `embedded.mobileprovision` (`embedded.provisionprofile` on macOS) is embedded |
+| `CODE_SIGN_STYLE`, `DEVELOPMENT_TEAM`, `PROVISIONING_PROFILE_SPECIFIER`, `PROVISIONING_PROFILE` | as §2–§3 |
+| `CODE_SIGN_ENTITLEMENTS` | the file, relative to `PROJECT_DIR`, with build settings expanded in its strings; `$(AppIdentifierPrefix)` and `$(TeamIdentifierPrefix)` from the chosen team |
+| `OTHER_CODE_SIGN_FLAGS` | `-o`/`--options` flags (`runtime`, `library`, `kill`, `hard`, `restrict`); `--timestamp…` accepted; other flags give the warning `OTHER_CODE_SIGN_FLAGS: Ycode's signer ignores "<flag>".` |
+| `ENABLE_HARDENED_RUNTIME=YES` | the `runtime` flag |
+
+Nested code (frameworks, app extensions, XPC services, helpers) is signed
+inside out before its container. Nested code keeps the entitlements it
+was signed with.
+
+### 10.2 Where builds sign
+
+- **xcodebuild (macOS)** signs itself. Ycode passes the settings through.
+- **swift-build with `/usr/bin/derq`** (macOS) plans the signing tasks
+  itself. Setting `YCODE_CODE_SIGNER=ycode` points `CODESIGN` at a wrapper
+  that runs `ycode codesign "$@"`. `ycode codesign` accepts codesign's
+  arguments.
+- **swift-build without `/usr/bin/derq`** (Linux): swift-build turns
+  entitlements into DER with a fixed `/usr/bin/derq` path, so any build
+  that allows signing fails there with "Unable to spawn process
+  '/usr/bin/derq'". Ycode therefore runs the build with
+  `CODE_SIGNING_ALLOWED=NO` and signs each built product afterwards with
+  §10.1. Before a simulator build, the simulated entitlements of each
+  executable target go into a file, which is linked through
+  `LD_ENTITLEMENTS_SECTION`. That is the setting swift-build's own
+  simulator signing uses; it gives `-sectcreate __TEXT __entitlements`.
+  `YCODE_SIGN_AFTER_BUILD=YES|NO` forces this route on or off. When a
+  signing step fails, the build fails. A target that names no
+  `CODE_SIGN_IDENTITY` (swift-build's core default is empty; the SDKs
+  supply the value) signs with `-` on a simulator. On a device it signs
+  with "Apple Development" when signing is automatic.
+
+### 10.3 The build log
+
+Each signed product gives xcodebuild's form, which both IDEs show as a
+"Sign <product>" row under "Signing":
+
+```
+CodeSign <path> (in target '<T>' from project '<P>')
+    cd <project dir>
+    
+    Signing Identity:     "<name>"
+    Provisioning Profile: "<name>"
+                          (<UUID>)
+    
+    <command>
+```
+
+Signing errors and warnings are issues, with §7's texts.
+
+### 10.4 Identities and profiles in Settings › Accounts
+
+Certificates and profiles have one place: the teams card under the
+account list (`automatic-provisioning.md`, Settings ▸ Accounts). Its
+buttons are Refresh and "Manage Certificates…" on one line, then
+"Download Manual Profiles" and "Import Profiles…" side by side. Refresh
+and Download Manual Profiles need a selected account. Manage
+Certificates and Import Profiles work without one. The macOS and Linux
+IDEs draw the same card.
+
+**"Manage Certificates…"** opens a sheet titled "Signing Certificates":
+- A table with the columns Name, Team, Expires and Location. It says "No
+  Signing Certificates" when there are none. It lists this computer's
+  identities (§10.4 "Where identities go") and the identities created
+  through accounts, which Ycode's store holds (Location "Ycode").
+- + is a menu:
+  - "Import from File…" imports a `.p12`/`.pfx` file. A prompt asks for
+    the file's password in a secure field. The password is used once and
+    is not saved or logged. A wrong password keeps the prompt open and
+    shows "The password for "<file>" is not correct."
+  - When the selected account has a team (after Refresh), "Apple
+    Development" and "Apple Distribution" create that certificate through
+    the account (`automatic-provisioning.md`). The account's status line
+    shows next to + and −.
+- − removes the selected identity from Ycode's store.
+- A note says where imports go.
+- Done closes the sheet.
+
+**"Import Profiles…"** copies the chosen profiles into the first profile
+folder (§3) as `<UUID>.mobileprovision` (`.provisionprofile` on macOS).
+The result ("Installed "<name>".", and any problems) shows in the card's
+status line.
+
+Where identities go:
+- **macOS**: the login keychain (`SecPKCS12Import`). Remove them in
+  Keychain Access.
+- **Linux**: Ycode's identity store (`~/.local/share/Ycode/Signing`, or
+  `YCODE_SIGNING_STORE`). The store has three parts:
+  - a public index (`identities.json`: hash, name, team, expiry and the
+    certificate);
+  - one AES-256-GCM sealed file per identity (the private key and chain);
+  - a store key, kept in the Secret Service (`secret-tool`, attributes
+    `application=ycode`, `purpose=signing-identity-store`) when a session bus and
+    `secret-tool` exist, else in a 0600 file next to the index.
+    `YCODE_SIGNING_STORE_KEY=file|secret-service` chooses.
+
+### 10.5 Signing & Capabilities status
+
+The platform boxes (Provisioning Profile, Signing Certificate, Status) come
+from §2–§3's resolver over the computer's identities and profiles:
+- **Automatic signing**: the chosen certificate's name and "Ycode Managed
+  Profile".
+- **An error** shows as the first Status line, with a red error symbol;
+  the profile then shows "None".
+- **Warnings** show with the yellow symbol.
+
+A box without a team keeps the no-team warning. A Mac box that signs to
+run locally is unchanged. Settings › Accounts reloads the boxes after an
+import.
 
 ## Evidence
+
+- §10: swift-build's fixed `/usr/bin/derq` task (`GeneratedFilesTaskProducer.swift`),
+  `LD_ENTITLEMENTS_SECTION` in `Embedded-Simulator.xcspec` and
+  `LinkerTools.swift`, the CodeSign task's command line (`CodeSign.xcspec`,
+  `CodesignToolSpec`): open-source swift-build, Apache-2.0 (level 1). The
+  failure without `derq` was observed on Linux (level 3). `SecPKCS12Import`
+  writing into the default keychain on macOS: the macOS SDK's public
+  `SecImportExport.h` (level 1). Secret Service attributes, the store
+  layout, the sheet and its texts are Ycode's own design (HIG, no
+  reference element).
 
 - Provisioning question and answer, the planning of signing tasks,
   `.xcent` files, the entitlements section, settings expansion,
@@ -280,6 +428,13 @@ installing on physical devices.
   `find-identity`, `find-certificate`, `cms` (level 1).
 - rcodesign command line: apple-codesign documentation and its CLI source
   (MPL-2.0, read only) (level 1).
+- §8's formats: Apple open source xnu `cs_blobs.h`, Security
+  `requirement.h`, cctools `<mach-o/loader.h>`/`<mach-o/fat.h>`; TN2206,
+  TN3125, TN3126, TN3127; RFC 5652, 5754, 7292, 8018; FIPS 180-4, 46-3,
+  RFC 2268; lld's ad hoc signer (Apache-2.0 WITH LLVM-exception); xtool
+  (MIT) for the signer interface, profile reading and entitlement rules
+  (level 1). `codesign --verify --strict` accepting Ycode's signatures of
+  Ycode's own test apps (level 3, Ycode only; `docs/beta7/b7-signing.md`).
 - Simulator entitlements in `__TEXT,__entitlements`, signature
   entitlements refused by the Mac simulator host:
   `specs/simulator/app-install-launch.md` §4.5 (level 3, from the spec).

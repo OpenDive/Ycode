@@ -48,8 +48,8 @@ private let ycodeDir = URL(fileURLWithPath: #filePath).deletingLastPathComponent
         _ = manage.view
         let table = try #require(all(manage.view).compactMap { $0 as? NSTableView }.first)
         #expect(table.numberOfRows >= 1)
-        let container = manage.tableView(table, viewFor: table.tableColumns.first { $0.identifier.rawValue == "container" }, row: 0) as? NSTextField
-        #expect(container?.stringValue == "Hello.xcodeproj")
+        let container = manage.tableView(table, viewFor: table.tableColumns.first { $0.identifier.rawValue == "container" }, row: 0) as? NSPopUpButton
+        #expect(container?.titleOfSelectedItem == "Hello project")
 
         // Closing unchanged writes nothing: the scheme stays autocreated.
         editor.closeSheet()

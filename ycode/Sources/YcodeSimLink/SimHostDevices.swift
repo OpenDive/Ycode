@@ -194,9 +194,10 @@ public final class SimHostDevices: @unchecked Sendable {
         guard let out = try? SpawnPipe(childReads: false) else { return [] }
         p.standardOutput = out.childEnd
         p.standardError = FileHandle.nullDevice
+        let exited = ProcessExit(of: p)
         guard (try? p.runWithSignalsUnblocked(closingChildEndsOf: out)) != nil else { return [] }
         let d = out.fileHandleForReading.readDataToEndOfFile()
-        p.waitUntilExit()
+        exited.wait()
         return String(decoding: d, as: UTF8.self).split(separator: "\n").map(String.init)
     }
 
@@ -239,8 +240,9 @@ public final class SimHostDevices: @unchecked Sendable {
         let cp = Process()
         cp.executableURL = URL(fileURLWithPath: "/bin/cp")
         cp.arguments = ["-a", pristine, dir + ".partial"]
+        let cpExited = ProcessExit(of: cp)
         try cp.runWithSignalsUnblocked()
-        cp.waitUntilExit()
+        cpExited.wait()
         guard cp.terminationStatus == 0, rename(dir + ".partial", dir) == 0 else { throw LinkError.refused("copying the pristine device failed") }
         try JSONEncoder().encode(Sidecar(deviceType: type, runtime: config.runtime(for: type))).write(to: sidecarURL(name))
         log("simhost: created \(name) (\(type)) from \(pristine)")

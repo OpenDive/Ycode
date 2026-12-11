@@ -537,12 +537,13 @@ private let worktree = URL(fileURLWithPath: #filePath).deletingLastPathComponent
         #expect(InlineIssueLayout.tint(.warning, stale: false, dark: true) == NSColor(editorHex: 0x3A3523))
         #expect(InlineIssueLayout.tint(.error, stale: false, dark: true) == NSColor(editorHex: 0x4E2825))
         #expect(EditorAnnotationLook.underline(error: false) == .straight && EditorAnnotationLook.underline(error: true) == .dotted)
-        // A change bar: an outline over a fill, at x 3–7.
+        // A change bar: an outline over a fill, 5 points from x 3
+        // (`workflows-observed.md` §11).
         e.gutter.showsChangeColumn = true
         e.gutter.changeRegions = [SourceChangeRegion(kind: .modified, firstLine: 5, lineCount: 3, staged: false)]
         let rows = e.gutter.visibleLines()
         let rect = try #require(e.gutter.changeBarRects(rows).first?.1)
-        #expect(rect.minX == 3 && rect.width == 4)
+        #expect(rect.minX == CGFloat(EditorAnnotationLook.changeBarX) && rect.width == CGFloat(EditorAnnotationLook.changeBarWidth) && rect.width == 5)
         // The symbol's instances: boxes, no fill.
         let name = (e.text as NSString).range(of: "text\n")
         e.textView.setSelectedRange(NSRange(location: name.location + 1, length: 0))

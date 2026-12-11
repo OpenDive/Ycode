@@ -87,8 +87,8 @@ public final class InterprocessLock: @unchecked Sendable {
             let k = Process()
             k.executableURL = URL(fileURLWithPath: "/usr/bin/pkill")
             k.arguments = ["-9", "-f", executable]
-            try? k.runWithSignalsUnblocked()
-            k.waitUntilExit()
+            let kExited = ProcessExit(of: k)
+            if (try? k.runWithSignalsUnblocked()) != nil { kExited.wait() }
             probeCache[executable] = false
             lastProblem = "launch probe timed out after \(Int(timeout)) s; Developer Mode " + (developerModeDisabled() ? "disabled" : "enabled")
             return false
@@ -110,8 +110,9 @@ public final class InterprocessLock: @unchecked Sendable {
         guard let out = try? SpawnPipe(childReads: false) else { return false }
         p.standardOutput = out.childEnd
         p.standardError = out.childEnd
+        let exited = ProcessExit(of: p)
         guard (try? p.runWithSignalsUnblocked(closingChildEndsOf: out)) != nil else { return false }
-        p.waitUntilExit()
+        exited.wait()
         return String(decoding: out.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self).contains("disabled")
         #else
         return false

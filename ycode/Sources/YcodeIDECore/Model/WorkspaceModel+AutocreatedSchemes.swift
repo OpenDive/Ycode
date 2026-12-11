@@ -19,8 +19,8 @@ extension WorkspaceModel {
 
     /// The schemes Manage Schemes lists: the files, then the autocreated
     /// schemes of containers that have none, by name.
-    public func schemesForManaging() -> [Scheme] {
-        (loadSchemes() + autocreatedSchemes()).sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+    public func schemesForManaging(user: String = NSUserName()) -> [Scheme] {
+        (schemeContainers.flatMap { Scheme.discover(in: $0, user: user) } + autocreatedSchemes(user: user)).sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
     }
 
     /// One scheme per target of each project that has no scheme files
@@ -28,6 +28,8 @@ extension WorkspaceModel {
     /// the current user's scheme file it would be saved to.
     public func autocreatedSchemes(user: String = NSUserName()) -> [Scheme] {
         var out: [Scheme] = []
+        // Manage Schemes ▸ Autocreate schemes off: none (P-116).
+        guard WorkspaceSchemeSettings.autocreates(self) else { return out }
         for container in schemeContainers where Scheme.discover(in: container, user: user).isEmpty {
             guard let proj = projects[container.path] else { continue }
             for t in proj.targets {

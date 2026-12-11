@@ -90,7 +90,7 @@ public struct YcodeSimulatorDeviceType: Equatable, Sendable {
         [visionPro].filter { $0.runs(onRuntimeVersion: version) }
     }
 
-    public static func named(_ id: String) -> YcodeSimulatorDeviceType? { (all + watches + [visionPro]).first { $0.id == id } }
+    public static func named(_ id: String) -> YcodeSimulatorDeviceType? { (all + watches + [visionPro] + tvs).first { $0.id == id } }
 
     /// The type folds (two integrated displays; `specs/simulator/foldable.md`
     /// §8.3 E1): the iPhone Duo. Its rows get the fold controls.
@@ -102,14 +102,29 @@ public struct YcodeSimulatorDeviceType: Equatable, Sendable {
         return DestinationCatalog.compareVersions(version, minRuntimeVersion) != .orderedAscending
     }
 
+    /// Runtime releases restricted to some iPhone types (iphone-types.md §7:
+    /// the iOS 27.1 runtime accepts the iPhone Duo only). A release not
+    /// listed offers every iPhone that runs on it.
+    public static let restrictedPhoneRuntimes: [String: [String]] = ["27.1": [iPhoneDuo.id]]
+
+    /// The iPhone types a runtime of this version offers, newest first:
+    /// those that run on it, narrowed by `restrictedPhoneRuntimes`
+    /// (iPhone 18 Pro on 27.0, iPhone Duo on 27.1, both on 27.2 and later;
+    /// B7-RT272).
+    public static func phones(onRuntimeVersion version: String) -> [YcodeSimulatorDeviceType] {
+        let release = version.split(separator: ".").prefix(2).joined(separator: ".")
+        let allowed = restrictedPhoneRuntimes[release]
+        return phones.filter { $0.runs(onRuntimeVersion: version) && (allowed?.contains($0.id) ?? true) }
+    }
+
     /// The types a runtime of this version runs, in menu order. The first
-    /// is the runtime's default type. Of the iPhones only the newest that
-    /// runs on the version is offered (iphone-types.md §5 I3: iPhone Duo on
-    /// 27.1, iPhone 18 Pro on 27.0); an unknown version offers every type.
+    /// is the runtime's default type. The iPhones are those of
+    /// `phones(onRuntimeVersion:)` (iphone-types.md §5 I3); an unknown
+    /// version offers every type.
     public static func supported(onRuntimeVersion version: String?) -> [YcodeSimulatorDeviceType] {
         guard let version, !version.isEmpty else { return all }
-        let phone = phones.first { $0.runs(onRuntimeVersion: version) }
-        return all.filter { $0.runs(onRuntimeVersion: version) && (!phones.contains($0) || $0 == phone) }
+        let offered = phones(onRuntimeVersion: version)
+        return all.filter { $0.runs(onRuntimeVersion: version) && (!phones.contains($0) || offered.contains($0)) }
     }
 }
 
@@ -175,6 +190,9 @@ public struct RemoteSimulatorTarget: Equatable, Sendable {
         } else if isVision {
             d.platform = "visionOS"
             d.specifier = "generic/platform=visionOS Simulator"
+        } else if isTV {
+            d.platform = "tvOS"
+            d.specifier = Self.tvSpecifier
         }
         return d
     }
@@ -221,13 +239,15 @@ extension RemoteSimulatorSettings {
     }
 
     /// A runtime root's platform: the one read from the host
-    /// (`SystemVersion.plist` `ProductName`), else "watchOS" or "visionOS"
-    /// when the runtime's own name says so (`xrOS` or `visionOS`), else "iOS".
+    /// (`SystemVersion.plist` `ProductName`), else "watchOS", "visionOS" or
+    /// "tvOS" when the runtime's own name says so (`xrOS` or `visionOS`;
+    /// `tvOS` or `appletv`), else "iOS".
     public func runtimePlatform(forRoot root: String) -> String {
         if let p = runtimePlatforms[root] { return p }
         let name = Self.runtimeName(inPath: root)
         if name.range(of: "watchOS", options: .caseInsensitive) != nil { return "watchOS" }
         if name.range(of: "xrOS", options: .caseInsensitive) != nil || name.range(of: "visionOS", options: .caseInsensitive) != nil { return "visionOS" }
+        if Self.runtimeNameIsTV(name) { return "tvOS" }
         return "iOS"
     }
 
@@ -248,7 +268,7 @@ extension RemoteSimulatorSettings {
     /// `deviceName`; the others get `<deviceName>-<type id>-<runtime
     /// version>`. Watches are `watchTargets` (since W6, `device-pairing.md`
     /// §13: run destinations of watchOS schemes).
-    public var targets: [RemoteSimulatorTarget] { iOSTargets + createdTargets.filter { !$0.isWatch && !$0.isVision } }
+    public var targets: [RemoteSimulatorTarget] { iOSTargets + createdTargets.filter { $0.deviceType.platform == "iOS" } }
 
     /// The created devices whose runtime root is still set up and whose
     /// type runs on it.
@@ -278,9 +298,9 @@ extension RemoteSimulatorSettings {
         return out
     }
 
-    /// Device Hub's Ycode simulators: the iOS targets, the watches, then
-    /// the Vision Pros.
-    public var hubTargets: [RemoteSimulatorTarget] { targets + watchTargets + visionTargets }
+    /// Device Hub's Ycode simulators: the iOS targets, the watches, the
+    /// Vision Pros, then the Apple TVs.
+    public var hubTargets: [RemoteSimulatorTarget] { targets + watchTargets + visionTargets + tvTargets }
 
     /// The Vision Pros: one per visionOS runtime root (directory
     /// `<deviceName>-vision-pro-<runtime version>`), then the ones the user

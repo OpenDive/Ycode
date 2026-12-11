@@ -8,6 +8,8 @@
 //                     (Closed and Open are Ycode's own glyphs, DeviceGlyphs.swift)
 //   Apple Watch       [Side Button · Digital Crown · Screenshot · Record]
 //   visionOS          [Home · Screenshot · Record] [Reset Camera]
+//   Apple TV          [TV · Screenshot · Record] [Back · Play/Pause │ Left · Up · Down · Right · Select]
+//                     (the remote's buttons in Ycode's drawings, TVRemoteGeometry.swift; b7-tvos)
 //
 // Rotate: click = Rotate Left, Option-click = Rotate Right. The current
 // pose's glyph is drawn in the accent colour; Option-dragging on a pose
@@ -109,6 +111,8 @@ public final class DeviceControlsRow: NSView {
         /// A watch: one capsule, [Side Button · Digital Crown · Screenshot ·
         /// Record] (council round 9 row 234).
         public var watch = false
+        /// An Apple TV: the remote's buttons (DeviceControlsLayout.tvGroups).
+        public var tv = false
         /// Why the shown device's controls cannot act (a device Ycode does
         /// not run): the glyphs stay at full contrast, as for a running device
         /// (§15.6, row 175), each tooltip gives the reason and a press shows
@@ -120,8 +124,9 @@ public final class DeviceControlsRow: NSView {
         public var availableCommands: Set<DeviceCommand> = []
         public init(foldable: Bool = false, canRotate: Bool = false, recording: Bool = false, posture: DevicePosture? = nil,
                     enabled: Bool = false, showsRotate: Bool = true, showsHome: Bool = true, spatial: Bool = false,
-                    watch: Bool = false, unavailableReason: String? = nil, availableCommands: Set<DeviceCommand> = []) {
+                    watch: Bool = false, unavailableReason: String? = nil, availableCommands: Set<DeviceCommand> = [], tv: Bool = false) {
             self.availableCommands = availableCommands
+            self.tv = tv
             self.foldable = foldable
             self.canRotate = canRotate
             self.recording = recording
@@ -135,7 +140,7 @@ public final class DeviceControlsRow: NSView {
         }
 
         var device: DeviceControlsLayout.Device {
-            .init(showsHome: showsHome, rotates: showsRotate, foldable: foldable, spatial: spatial, watch: watch)
+            .init(showsHome: showsHome, rotates: showsRotate, foldable: foldable, spatial: spatial, watch: watch, tv: tv)
         }
     }
 
@@ -165,6 +170,7 @@ public final class DeviceControlsRow: NSView {
         case .poseOpen: ("", "Open")
         case .sideButton: ("", "Side Button")
         case .digitalCrown: ("", "Digital Crown")
+        case .remoteTV, .remoteBack, .remotePlayPause, .remoteLeft, .remoteUp, .remoteDown, .remoteRight, .remoteSelect: ("", c.title)
         default: ("questionmark", c.title)
         }
     }
@@ -243,6 +249,8 @@ public final class DeviceControlsRow: NSView {
             case .poseOpen: b.image = DeviceControlGlyphImage.posture(.flat, current: current)
             case .sideButton: b.image = DeviceControlGlyphImage.sideButton()
             case .digitalCrown: b.image = DeviceControlGlyphImage.digitalCrown()
+            // An Apple TV's remote buttons: Ycode's drawings, shared with Linux.
+            case _ where c.remoteControl != nil: b.image = DeviceControlGlyphImage.template(DeviceControlGlyphs.remote(command: c)!, description: look.help)
             default:
                 b.image = NSImage(systemSymbolName: look.symbol, accessibilityDescription: look.help)?
                     .withSymbolConfiguration(.init(pointSize: 14, weight: .regular))

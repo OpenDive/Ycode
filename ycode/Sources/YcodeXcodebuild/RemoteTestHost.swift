@@ -19,7 +19,7 @@ public struct RemoteTestHost {
     ///
     /// | Variable | Meaning |
     /// |---|---|
-    /// | `YCODE_SIM_HOST` | ssh destination `user@host` (keys only) |
+    /// | `YCODE_SIM_HOST` | ssh destination `user@host` (keys only); empty or `local`: this machine (no ssh) |
     /// | `YCODE_SIM_DATA` | remote data directory (apps, devices) |
     /// | `YCODE_SIM_RUNTIME` | remote runtime root |
     /// | `YCODE_SIM_SIMD` | remote `ycode-simd` or launcher (`ycode-sim`) |
@@ -48,8 +48,12 @@ public struct RemoteTestHost {
             self.simd = simd
         }
 
+        /// The simulator runs on this machine (an arm64 Linux host with KVM):
+        /// commands run in a local shell and the app is copied locally.
+        public var isLocal: Bool { destination.isEmpty || destination == "local" }
+
         public static func from(environment env: [String: String]) -> Settings? {
-            guard let host = env["YCODE_SIM_HOST"], !host.isEmpty, let data = env["YCODE_SIM_DATA"], !data.isEmpty,
+            guard let host = env["YCODE_SIM_HOST"], let data = env["YCODE_SIM_DATA"], !data.isEmpty,
                   let rt = env["YCODE_SIM_RUNTIME"], !rt.isEmpty, let simd = env["YCODE_SIM_SIMD"], !simd.isEmpty else { return nil }
             var s = Settings(destination: host, dataDirectory: data, runtimeRoot: rt, simd: simd)
             if let d = env["YCODE_SIM_DEVICE"], !d.isEmpty { s.device = d }
@@ -134,16 +138,31 @@ public struct RemoteTestHost {
     var sshOptions: [String] { ["-o", "BatchMode=yes"] }
 
     func ssh(_ command: String) -> (Int32, String) {
-        let r = TestActions.run(settings.ssh, sshOptions + [settings.destination, command], environment: ProcessInfo.processInfo.environment) { _ in }
+        let r = settings.isLocal
+            ? TestActions.run("/bin/sh", ["-c", command], environment: ProcessInfo.processInfo.environment) { _ in }
+            : TestActions.run(settings.ssh, sshOptions + [settings.destination, command], environment: ProcessInfo.processInfo.environment) { _ in }
         return (r.status, r.output)
+    }
+
+    /// The program and arguments that run a command where the simulator is.
+    /// Here, an outer shell runs it in an inner one, as sshd does on a
+    /// host: the inner shell becomes the simulator, and the outer one reaps
+    /// it, so the follower of its output (`tail --pid`) ends with it.
+    func shell(_ command: String) -> (String, [String]) {
+        settings.isLocal ? ("/bin/sh", ["-c", "/bin/sh -c \"$1\"", "sh", command]) : (settings.ssh, sshOptions + [settings.destination, command])
     }
 
     /// Runs every target, one simulator run per host app.
     func run(_ targets: [TestTarget], quiet: Bool, outcome: inout TestActions.Outcome) {
         var groups: [(app: String, executable: String, targets: [TestTarget])] = []
-        for t in targets {
+        // Hosted bundles first, then UI test bundles (they run in the app they test).
+        for t in targets.filter({ !$0.isUITest }) + targets.filter(\.isUITest) {
             if t.isUITest {
-                outcome.errors.append("\(t.blueprintName) is a UI test bundle: UI tests on the Ycode simulator need an automation service Ycode does not have yet (specs/ide/testing.md, \"Ycode implementation\").")
+                guard let app = SimTestStaging.uiTargetApp(t, others: targets) else {
+                    outcome.errors.append("\(t.blueprintName): its target application \(t.uiTargetName ?? "") was not built; build it with build-for-testing first.")
+                    continue
+                }
+                if let i = groups.firstIndex(where: { $0.app == app }) { groups[i].targets.append(t) } else { groups.append((app, "", [t])) }
                 continue
             }
             guard let (app, exe) = TestActions.hostApp(t) else {
@@ -174,8 +193,10 @@ public struct RemoteTestHost {
         }
         // swift-build embedded the testing libraries in the host when it
         // built it for testing (TestActions.testFrameworkCopying); the
-        // simulator runtime has none of them.
-        guard fm.fileExists(atPath: app + "/Frameworks/XCTest.framework") else {
+        // simulator runtime has none of them. An app that only UI tests
+        // drive gets them from the UI test runner or the platform.
+        let frameworkSource = SimTestStaging.frameworkSource(app: app, targets: targets, developerDirectory: context.developerDirectory)
+        guard fm.fileExists(atPath: app + "/Frameworks/XCTest.framework") || frameworkSource != nil else {
             outcome.errors.append("\(hostName) has no testing frameworks in its Frameworks folder: build it with build-for-testing for this destination first.")
             return
         }
@@ -189,7 +210,21 @@ public struct RemoteTestHost {
             try fm.copyItem(atPath: app, toPath: staged)
             try fm.createDirectory(atPath: staged + "/Frameworks", withIntermediateDirectories: true)
             try fm.copyItem(atPath: agent, toPath: staged + "/Frameworks/libYcodeTestAgent.dylib")
+            if let frameworkSource { try SimTestStaging.copyTestingFrameworks(from: frameworkSource, into: staged + "/Frameworks") }
             for t in targets {
+                if t.isUITest {
+                    guard fm.fileExists(atPath: t.bundlePath) else {
+                        outcome.errors.append("The test bundle \(t.bundlePath) does not exist; build it with build-for-testing first.")
+                        return
+                    }
+                    try fm.createDirectory(atPath: staged + "/PlugIns", withIntermediateDirectories: true)
+                    let name = URL(fileURLWithPath: t.bundlePath).lastPathComponent
+                    let dest = staged + "/PlugIns/" + name
+                    if fm.fileExists(atPath: dest) { try fm.removeItem(atPath: dest) }
+                    try fm.copyItem(atPath: t.bundlePath, toPath: dest)
+                    bundles.append(.init(path: name, module: t.moduleName, only: t.only, skip: t.skip, ui: true))
+                    continue
+                }
                 let rel = TestActions.agentBundlePath(t, app: app)
                 if rel.hasPrefix("/") {
                     try fm.createDirectory(atPath: staged + "/PlugIns", withIntermediateDirectories: true)
@@ -212,12 +247,14 @@ public struct RemoteTestHost {
         let remoteApp = settings.remoteApp(name)
         let (mk, mkOut) = ssh("mkdir -p \(Self.quote(settings.dataDirectory + "/test-apps"))")
         guard mk == 0 else {
-            outcome.errors.append("Could not reach the simulator host \(settings.destination) (ssh \(mk)): \(mkOut.trimmingCharacters(in: .whitespacesAndNewlines))")
+            outcome.errors.append("Could not reach the simulator host \(settings.isLocal ? "on this machine" : settings.destination) (\(settings.isLocal ? "sh" : "ssh") \(mk)): \(mkOut.trimmingCharacters(in: .whitespacesAndNewlines))")
             return
         }
-        let sync = TestActions.run(settings.rsync, ["-az", "--delete", "-e", ([settings.ssh] + sshOptions).joined(separator: " "),
-                                                    staged + "/", "\(settings.destination):\(remoteApp)/"],
-                                   environment: ProcessInfo.processInfo.environment) { _ in }
+        let sync = settings.isLocal
+            ? TestActions.run(settings.rsync, ["-a", "--delete", staged + "/", remoteApp + "/"], environment: ProcessInfo.processInfo.environment) { _ in }
+            : TestActions.run(settings.rsync, ["-az", "--delete", "-e", ([settings.ssh] + sshOptions).joined(separator: " "),
+                                               staged + "/", "\(settings.destination):\(remoteApp)/"],
+                              environment: ProcessInfo.processInfo.environment) { _ in }
         guard sync.status == 0 else {
             outcome.errors.append("Could not copy \(name) to \(settings.destination) (rsync \(sync.status)): \(sync.output)")
             return
@@ -254,10 +291,12 @@ public struct RemoteTestHost {
     /// the end of the run (or a launch fails, or a timeout passes).
     func runRemote(_ command: String, collector: HostRunCollector, simulator: SimulatorLines) -> TestActions.HostStatus {
         let p = Process()
-        p.executableURL = URL(fileURLWithPath: settings.ssh)
-        p.arguments = sshOptions + [settings.destination, command]
+        let (tool, arguments) = shell(command)
+        p.executableURL = URL(fileURLWithPath: tool)
+        p.arguments = arguments
         p.environment = ProcessInfo.processInfo.environment
         let pipe: SpawnPipe
+        let exited = ProcessExit(of: p)
         do {
             pipe = try SpawnPipe(childReads: false)
             p.standardOutput = pipe.childEnd
@@ -309,7 +348,7 @@ public struct RemoteTestHost {
                 simulator.add(line)
             }
         }
-        p.waitUntilExit()
+        exited.wait()
         return verdict.value ?? .exited(p.terminationStatus)
     }
 

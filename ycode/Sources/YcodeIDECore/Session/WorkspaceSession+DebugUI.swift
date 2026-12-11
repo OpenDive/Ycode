@@ -20,6 +20,8 @@ extension WorkspaceSession {
             exitLinePrinted = true
             appendConsole("Program ended with exit code: 9\n", kind: .debugger)
         }
+        // §8: the history ends with the session's end line.
+        if killReported { appendConsole(DebugPresentation.killedLine + "\n", kind: .debugger) }
         gaugeTimer?.invalidate()
         gaugeTimer = nil
         gaugeSampler = nil
@@ -30,7 +32,7 @@ extension WorkspaceSession {
     /// The process row: product, PID and the latest gauges.
     public var debugProcessInfo: DebugProcessInfo? {
         guard debugClient != nil, let product = runningProduct else { return nil }
-        return DebugProcessInfo(product: product, pid: debuggedPID, gauges: processGauges)
+        return DebugProcessInfo(product: product, pid: debuggedPID, gauges: processGauges, history: gaugeHistory)
     }
 
     /// Samples the debugged process once a second while the session lasts.
@@ -38,7 +40,11 @@ extension WorkspaceSession {
         guard let pid = debuggedPID, gaugeSampler?.pid != Int32(pid) else { return }
         let sampler = ProcessGaugeSampler(pid: Int32(pid))
         gaugeSampler = sampler
-        if let g = sampler.sample() { processGauges = g }
+        gaugeHistory = GaugeHistory()
+        if let g = sampler.sample() {
+            processGauges = g
+            gaugeHistory.append(g)
+        }
         gaugeTimer?.invalidate()
         gaugeTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.sampleGauges() }
@@ -49,6 +55,7 @@ extension WorkspaceSession {
     func sampleGauges() {
         guard let g = gaugeSampler?.sample() else { return }
         processGauges = g
+        gaugeHistory.append(g)
         notify(.process)
     }
 
@@ -68,11 +75,18 @@ extension WorkspaceSession {
             let key = String(d.dropFirst("breakpoint ".count).prefix { $0.isNumber || $0 == "." })
             if !key.isEmpty { breakpointHits[key, default: 0] += 1; hitID = key }
         }
+        lastStopHit = (hitID, reason)
+        annotateStop(threadID: threadID)
+    }
+
+    /// The annotation for the top frame's line; again when the thread list
+    /// read after the variables names the thread differently.
+    func annotateStop(threadID: Int?) {
         let thread = threads.first { $0.id == threadID }
         let index = thread.map(DebugPresentation.threadIndex) ?? threadID ?? 1
-        if let f = frames.first, let file = f.file {
-            let text = DebugPresentation.stopAnnotation(thread: index, breakpointID: hitID, hits: hitID.flatMap { breakpointHits[$0] },
-                                                        reason: hitID == nil ? reason : nil)
+        if let f = frames.first, let file = f.file, let hit = lastStopHit {
+            let text = DebugPresentation.stopAnnotation(thread: index, breakpointID: hit.id, hits: hit.id.flatMap { breakpointHits[$0] },
+                                                        reason: hit.id == nil ? hit.reason : nil)
             stopAnnotation = (file, f.line, text)
         } else {
             stopAnnotation = nil
@@ -90,10 +104,6 @@ extension WorkspaceSession {
 
     /// The path in the debug bar: "<process> › Thread <n> › <index> <function>".
     public var debugBarPath: String {
-        guard let product = runningProduct, let t = stoppedThread else { return "" }
-        let index = threads.first { $0.id == t }.map(DebugPresentation.threadIndex) ?? t
-        let i = frames.firstIndex { $0.id == selectedFrameID } ?? 0
-        let f = frames.indices.contains(i) ? " › \(i) \(frames[i].name)" : ""
-        return "\(product) › Thread \(index)" + f
+        debugBarPathMenus?.text ?? ""
     }
 }

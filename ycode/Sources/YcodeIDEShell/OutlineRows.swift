@@ -190,26 +190,37 @@ public enum OutlineRows {
 
     /// The Issue navigator: the project and targets ("Greeter  1 issue"),
     /// their files, then the issues.
-    public static func issues(_ groups: [IssueGroupRow], collapsed: Set<String>) -> [OutlineRow] {
+    /// P-046 (`reference-ui-6.md` §5.1): a group's own issues before its
+    /// files, as on macOS; the project row with the Ycode mark, a target row
+    /// with the target glyph, file rows (not bold) with their file icon; an
+    /// issue wraps to Settings' Issue navigator detail (`lineLimit`, which the view passes).
+    public static func issues(_ groups: [IssueGroupRow], collapsed: Set<String>,
+                              lineLimit: Int = 2) -> [OutlineRow] {
         var out: [OutlineRow] = []
         func issue(_ r: IssueRow, _ level: Int) -> OutlineRow {
             OutlineRow(id: r.id, level: level, title: r.message, detail: nil, symbol: r.symbolName,
                        tint: r.severity == .error ? .error : (r.severity == .warning ? .warning : .secondary),
                        // An issue with no file is the whole message: nothing to open and read it in.
-                       lineLimit: r.file == nil ? 8 : 2, isDimmed: r.isStale, opens: true)
+                       lineLimit: r.file == nil ? 8 : max(1, lineLimit), isDimmed: r.isStale, opens: true)
         }
         for g in groups {
             let open = !collapsed.contains(g.id)
-            out.append(OutlineRow(id: g.id, level: 0, title: g.title, detail: g.countText, symbol: "app.dashed", tint: .accent,
-                                  isBold: true, isExpandable: true, isExpanded: open))
+            var row = OutlineRow(id: g.id, level: 0, title: g.title, detail: g.countText, symbol: IssueNavigatorRowIcons.targetSymbol, tint: .accent,
+                                 isBold: true, isExpandable: true, isExpanded: open)
+            if g.isProjectRow { row.icon = IssueNavigatorRowIcons.project() }
+            out.append(row)
             guard open else { continue }
+            out += g.issues.map { issue($0, 1) }
             for f in g.files {
                 let fo = !collapsed.contains(f.id)
-                out.append(OutlineRow(id: f.id, level: 1, title: f.title, symbol: WorkspaceChrome.fileSymbol(String(f.id.split(separator: "|").last ?? "")), tint: .accent,
-                                      isBold: true, isExpandable: true, isExpanded: fo))
+                let path = String(f.id.split(separator: "|").last ?? "")
+                let name = (path as NSString).lastPathComponent
+                var fr = OutlineRow(id: f.id, level: 1, title: f.title, symbol: WorkspaceChrome.fileSymbol(path),
+                                    tint: .icon(WorkspaceChrome.iconTint(kind: .file, name: name)), isExpandable: true, isExpanded: fo)
+                fr.icon = IssueNavigatorRowIcons.file(path)
+                out.append(fr)
                 if fo { out += f.issues.map { issue($0, 2) } }
             }
-            out += g.issues.map { issue($0, 1) }
         }
         return out
     }

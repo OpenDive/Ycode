@@ -38,6 +38,12 @@ public enum SourceControlRowMenu {
         case viewOnHost(branch: String)
         /// A stash's changes as a patch file.
         case exportStash(String)
+        /// The current branch's disabled "Current location" header (P-136).
+        case currentLocation
+        /// The current branch: merge a chosen branch into it (P-136).
+        case mergeFromBranch
+        /// The current branch: merge it into a chosen branch (P-136).
+        case mergeIntoBranch
     }
 
     /// One item; nil `action` is a separator.
@@ -65,8 +71,11 @@ public enum SourceControlRowMenu {
         public var stashes: [String] = []
         /// The remotes' URLs (View on Host).
         public var remoteURLs: [String] = []
+        /// The local branches (the current branch's two merges need another).
+        public var branches: [String] = []
         public init(currentBranch: String? = nil, remotes: [String] = [], integration: GitRepository.IntegrationState = .none,
-                    conflicted: Set<String> = [], repositoryName: String = "", stashes: [String] = [], remoteURLs: [String] = []) {
+                    conflicted: Set<String> = [], repositoryName: String = "", stashes: [String] = [], remoteURLs: [String] = [],
+                    branches: [String] = []) {
             self.currentBranch = currentBranch
             self.remotes = remotes
             self.integration = integration
@@ -74,13 +83,15 @@ public enum SourceControlRowMenu {
             self.repositoryName = repositoryName
             self.stashes = stashes
             self.remoteURLs = remoteURLs
+            self.branches = branches
         }
 
         public init(_ s: SourceControlSnapshot) {
             self.init(currentBranch: s.currentBranch, remotes: s.remotes.map(\.name), integration: s.integration,
                       conflicted: Set(s.changes.filter { $0.status == .conflicted }.map(\.path)),
                       repositoryName: s.repository?.root.lastPathComponent ?? "",
-                      stashes: s.stashes.map { String($0.prefix { $0 != ":" }) }, remoteURLs: s.remotes.map(\.url))
+                      stashes: s.stashes.map { String($0.prefix { $0 != ":" }) }, remoteURLs: s.remotes.map(\.url),
+                      branches: s.branches.map(\.name))
         }
     }
 
@@ -134,19 +145,26 @@ public enum SourceControlRowMenu {
 
     /// A local branch (`merge-sheet.md` §1.1): Switch, New Branch, Rename,
     /// Tag — the two merges — the two remote items — View on Host — the
-    /// two stash items — Delete. On the current branch (Ycode's choice,
-    /// open question 7) Switch and Delete are disabled, the merge group is
-    /// left out, and Pull and Push join the remote group.
+    /// two stash items — Delete. The current branch (P-136, parity
+    /// 2026-11-15 D-040) starts with a disabled "Current location" header
+    /// in Switch's place, and its merge group is Merge from Branch… and
+    /// Merge into Branch… (each asks for the other branch); Pull and Push
+    /// join the remote group when there is a remote; Delete is disabled.
     static func branchItems(_ b: String, _ ctx: Context) -> [Item] {
         let current = ctx.currentBranch ?? "HEAD"
         let idle = !ctx.integration.isInProgress
         let isCurrent = b == ctx.currentBranch
         let stash = ctx.stashes.first
-        var out = [Item(title: "Switch to \(q(b))…", action: .checkout(b), isEnabled: idle && !isCurrent),
+        var out = [isCurrent ? Item(title: CurrentBranchMenuText.header, action: .currentLocation, isEnabled: false)
+                       : Item(title: "Switch to \(q(b))…", action: .checkout(b), isEnabled: idle),
                    Item(title: "New Branch from \(q(b))…", action: .newBranch(from: b)),
                    Item(title: "Rename \(q(b))…", action: .renameBranch(b)),
                    Item(title: "Tag \(q(b))…", action: .newTag(at: b)), .separator]
-        if !isCurrent {
+        if isCurrent {
+            let others = ctx.branches.contains { $0 != b }
+            out += [Item(title: CurrentBranchMenuText.mergeFrom, action: .mergeFromBranch, isEnabled: idle && others),
+                    Item(title: CurrentBranchMenuText.mergeInto, action: .mergeIntoBranch, isEnabled: idle && others), .separator]
+        } else {
             out += [Item(title: "Merge \(q(b)) into \(q(current))…", action: .merge(b), isEnabled: idle && ctx.currentBranch != nil),
                     Item(title: "Merge \(q(current)) into \(q(b))…", action: .mergeInto(b), isEnabled: false), .separator]
         }

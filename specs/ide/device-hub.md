@@ -1383,7 +1383,7 @@ Apple simulator, Xcode or Device Hub was run or observed.
 - **Not yet** (**Ycode decision**): Vision Pro rows are not run
   destinations; visionOS apps run from the command line
   (`ycode-sim --install-app`, `visionos.md`). Apple TV… stays disabled
-  (no tvOS simulator).
+  (no tvOS simulator). *Superseded for Apple TV by §I.20.*
 
 Code: `YcodeIDECore` `RemoteSimulatorTargets.swift`
 (`YcodeSimulatorDeviceType.visionPro`, `visionTargets`,
@@ -2027,6 +2027,26 @@ command runners.
 - **Stand-in host.** `DeviceHubStandInBackend` serves a drawn display over
   the real display-stream protocol in-process, for tests and the Linux walk
   (`YCODE_IDE_HUB_STANDIN=1`) on machines without a simulator host.
+
+### I.20 Add Device ▸ Apple TV…; Apple TV rows (b7-tvos, 2026-12-11)
+
+Clean-room work from §2.3, §I.11 and `docs/beta7/b7-tvos.md` §2.1. A tvOS
+runtime root (`ProductName` "Apple TVOS" read from the host, else `tvOS` or
+`appletv` in the runtime's own name) gives two fixed rows, "Apple TV 4K (3rd
+generation) (at 1080p) (Ycode)" and "Apple TV 4K (3rd generation) (Ycode)"
+(directories `<device name>-<type id>-<runtime version>`,
+`RemoteSimulatorSettings.tvTargets`), platform tvOS, subtitle "Simulator",
+the TV glyph (a screen on a stand, Ycode's drawing; 13 points tall in the
+row's disc, macOS and Linux). **Apple TV…** is enabled when a tvOS runtime
+is set up: "New Apple TV Simulator", Name (placeholder the model), OS
+Version ("tvOS 27.2"), Model (the two TV types), Create / Cancel; Start
+boots it with `--device-type <id>` on the tvOS runtime root. The TVs are
+also run destinations of tvOS schemes (`destinations.md`). The Linux hub
+lists a host's TVs from ycrun's hosts (`DeviceHubSimHostBackend`); it has
+no Add Device menu yet (`ycrun simctl create` makes one).
+Code: `RemoteSimulatorTargets+TV.swift`, `DevicesController+TV.swift`,
+`ShellRemoteRun+TV.swift`, `HubRowGlyph.swift`. Tests: `TVIDEUITests`,
+`TVDestinationShellTests`.
 
 ### I.19 A live picture of the Mac's simulators (B6-LIVESIM, planned 2026-11-30)
 

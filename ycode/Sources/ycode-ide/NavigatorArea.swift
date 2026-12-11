@@ -67,6 +67,14 @@ struct NavigatorColumn: View {
         } message: {
             Text(verbatim: model.menuCoverage.deleteDerivedData?.message ?? "")
         }
+        // Product ▸ Clean Build Folder…'s question (P-130, L-157).
+        .alert(model.menuCoverage.cleanBuildFolder ?? "",
+               isPresented: Binding(get: { model.menuCoverage.cleanBuildFolder != nil }, set: { if !$0 { model.answerCleanBuildFolder(clean: false) } })) {
+            Button(CleanBuildFolderPrompt.confirm, role: .destructive) { model.answerCleanBuildFolder(clean: true) }
+            Button(CleanBuildFolderPrompt.cancel, role: .cancel) { model.answerCleanBuildFolder(clean: false) }
+        } message: {
+            Text(verbatim: CleanBuildFolderPrompt.message)
+        }
         }
     }
 }
@@ -841,7 +849,7 @@ struct IssueNavigator: View {
             EmptyNavigator(lines: NavigatorBars.specs[4].emptyState)
                 .shellTarget("issues empty")
         } else {
-            NavigatorOutline(rows: model.filtered(OutlineRows.issues(model.issueGroups, collapsed: filtering ? [] : collapsed), navigator: 4),
+            NavigatorOutline(rows: model.filtered(OutlineRows.issues(model.issueGroups, collapsed: filtering ? [] : collapsed, lineLimit: Preferences.shared.issueNavigatorDetail), navigator: 4),
                              selection: model.issueSelection,
                              select: { id in
                                  if model.allIssues.contains(where: { $0.id == id }) { model.issueSelection = id }

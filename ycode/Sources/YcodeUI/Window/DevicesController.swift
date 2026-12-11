@@ -506,6 +506,8 @@ public final class DevicesController: NSSplitViewController, NSTableViewDataSour
         open.representedObject = r.identifier
         open.isEnabled = r.state == "Booted" && makeDisplayLink != nil
         menu.addItem(open)
+        for i in fleetMenuItems(for: r) { menu.addItem(i) }  // B7-POOL: Pause/Resume, Save State…, Restore State, Resource Limits…
+        for i in shareMenuItems(for: r, separated: false) { menu.addItem(i) }   // B7-SHARE: Share… (DeviceSharePopover.swift)
         menu.addItem(.separator())
         for i in headsetMenuItems(for: r) { menu.addItem(i) }
         for i in pairingMenuItems(for: r) { menu.addItem(i) }
@@ -781,6 +783,7 @@ public final class DevicesController: NSSplitViewController, NSTableViewDataSour
             noResults.centerXAnchor.constraint(equalTo: root.centerXAnchor), noResults.centerYAnchor.constraint(equalTo: root.centerYAnchor),
             noResults.widthAnchor.constraint(lessThanOrEqualTo: root.widthAnchor, constant: -24),
         ])
+        installPoolsSection(in: root, scroll: scroll)  // B7-POOL: the Pools section
         return root
     }
 
@@ -1285,7 +1288,7 @@ final class DeviceHubRowView: NSView {
             disc.layer?.borderColor = NSColor.separatorColor.cgColor
         }
         // Ycode's own glyph (no product symbols, AGENTS.md rule 5): lit while running.
-        let glyph = NSImageView(image: DeviceGlyph.of(d.family).image(height: d.family == .vision ? 11 : d.family == .watch ? 17 : 18,
+        let glyph = NSImageView(image: DeviceGlyph.of(d.family).image(height: d.family == .vision ? 11 : d.family == .tv ? 13 : d.family == .watch ? 17 : 18,
                                                                       lit: d.isRunning))
         glyph.contentTintColor = d.isRunning ? .controlAccentColor : .secondaryLabelColor
         let name = NSTextField(labelWithString: d.name)

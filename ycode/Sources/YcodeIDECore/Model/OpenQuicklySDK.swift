@@ -1,4 +1,5 @@
 import Foundation
+import YcodeSubprocess
 
 /// Open Quickly beyond the project (P-087, `specs/ide/parity-inventory.md`):
 /// the SDK's symbols and headers too, each with its module as the
@@ -13,10 +14,10 @@ public enum OpenQuicklySDK {
     /// Whether Open Quickly searches the SDK. Off in test processes (their
     /// results must not depend on the machine's SDK); tests that cover the
     /// SDK turn it on with a fixed `Index`.
-    nonisolated(unsafe) public static var isEnabled: Bool = {
-        let name = ProcessInfo.processInfo.processName
-        return !(name == "xctest" || name.contains("swiftpm-testing-helper") || name.hasSuffix("PackageTests") || name.hasSuffix(".xctest"))
-    }()
+    nonisolated(unsafe) public static var isEnabled: Bool = isEnabledByDefault
+    /// Off in every test process, SwiftPM's Linux `…-test-runner` included
+    /// (`IDEProcess.isTestProcess`, the one rule; beta 7).
+    public static let isEnabledByDefault = !IDEProcess.isTestProcess
 
     /// The SDK's candidates now (nil while they load; the first call starts
     /// reading them). `ready` runs on the main queue once they are read.
@@ -36,9 +37,10 @@ public enum OpenQuicklySDK {
         let out = Pipe()
         p.standardOutput = out
         p.standardError = FileHandle.nullDevice
+        let exited = ProcessExit(of: p)
         guard (try? p.run()) != nil else { return nil }
         let data = out.fileHandleForReading.readDataToEndOfFile()
-        p.waitUntilExit()
+        exited.wait()
         let s = String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
         return p.terminationStatus == 0 && !s.isEmpty ? s : nil
         #else

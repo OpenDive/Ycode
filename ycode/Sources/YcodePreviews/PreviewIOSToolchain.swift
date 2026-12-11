@@ -1,4 +1,5 @@
 import Foundation
+import YcodeBuild
 
 /// Compiling iOS-simulator payloads and the preview host on Linux (UIKit
 /// previews in the Linux IDE, issue #84; `specs/ide/previews.md` §Linux,
@@ -17,14 +18,22 @@ public struct PreviewIOSToolchain: Equatable, Sendable {
     public var linker: URL
     /// The SDK's version ("27.1"): the deployment target payloads use.
     public var sdkVersion: String
+    /// Ycode's plug-in for the SDK macros whose plug-ins exist for macOS
+    /// only (`Tools/ycode-sdk-macros`: `@State`, `@Entry`, `#Preview`,
+    /// `@Model`…), or nil: sources that use those macros then don't compile.
+    public var macroPlugin: URL?
 
-    public init(developer: URL, sdk: URL, resourceDirectory: URL, clangRuntime: URL, linker: URL, sdkVersion: String) {
+    /// The plug-in modules `macroPlugin` answers for.
+    public static var macroPluginModules: [String] { UserSDKRecipe.macroPluginModules }
+
+    public init(developer: URL, sdk: URL, resourceDirectory: URL, clangRuntime: URL, linker: URL, sdkVersion: String, macroPlugin: URL? = nil) {
         self.developer = developer
         self.sdk = sdk
         self.resourceDirectory = resourceDirectory
         self.clangRuntime = clangRuntime
         self.linker = linker
         self.sdkVersion = sdkVersion
+        self.macroPlugin = macroPlugin
     }
 
     /// The pieces from `YCODE_USER_SDK` (and `YCODE_LD64`, else the newest
@@ -62,8 +71,18 @@ public struct PreviewIOSToolchain: Equatable, Sendable {
             return .failure(.unsupported("UIKit previews link with an upstream ld64.lld: install LLVM's lld or set YCODE_LD64."))
         }
         return .success(PreviewIOSToolchain(developer: developer, sdk: sdk, resourceDirectory: resources, clangRuntime: runtime, linker: linker,
-                                            sdkVersion: sdkVersion(sdk: sdk)))
+                                            sdkVersion: sdkVersion(sdk: sdk), macroPlugin: macroPlugin(environment: environment)))
     }
+
+    /// Ycode's SDK macro plug-in (`UserSDKRecipe.macroPlugin`, the search
+    /// every iOS build on Linux makes).
+    public static func macroPlugin(environment: [String: String], executable: URL? = Bundle.main.executableURL) -> URL? {
+        UserSDKRecipe.macroPlugin(environment: environment, executable: executable)
+    }
+
+    /// The flags that load `macroPlugin` and, next to it, the relay for
+    /// Foundation's `#Predicate` (`ycode-foundation-macros`), or none.
+    public var macroPluginArguments: [String] { UserSDKRecipe.macroPluginArguments(plugin: macroPlugin?.path) }
 
     /// The SDK's version: `SDKSettings.json`'s `Version`, else the folder's name.
     public static func sdkVersion(sdk: URL) -> String {
@@ -86,7 +105,10 @@ public struct PreviewIOSToolchain: Equatable, Sendable {
             a += ["-emit-library", "-parse-as-library", "-wmo", "-D", "DEBUG", "-D", "YCODE_PREVIEW",
                   "-Xlinker", "-install_name", "-Xlinker", "@rpath/\(output.lastPathComponent)"]
         }
-        return a + extra + ["-o", output.path] + sources.map(\.path)
+        // Cross-import overlays (SwiftData + SwiftUI, MapKit + SwiftUI…) are
+        // on by default only when the compiler runs on macOS.
+        a += ["-Xfrontend", "-enable-cross-import-overlays"]
+        return a + macroPluginArguments + extra + ["-o", output.path] + sources.map(\.path)
     }
 }
 

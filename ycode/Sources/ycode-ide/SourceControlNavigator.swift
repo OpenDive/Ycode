@@ -37,13 +37,10 @@ struct SourceControlNavigator: View {
                         .shellTarget("scm new repository")
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else if scm.mode == .changes, scm.snapshot.changes.isEmpty, !scm.collapsed.contains("repository"),
-                      !scm.collapsed.contains("group:Uncommitted Changes") {
-                VStack(spacing: 0) {
-                    SourceControlOutline(scm: scm, model: model)
-                        .frame(height: 56)
-                    EmptyNavigator(lines: ["No Changes", "The working copy matches the last commit."])
-                }
+            } else if scm.mode == .changes, ChangesNavigatorLook.showsNoChanges(changes: scm.snapshot.changes, integration: scm.snapshot.integration) {
+                // P-049: nothing to commit, the centred grey "No Changes"
+                // (`workflows-observed.md` §10), as the macOS navigator.
+                EmptyNavigator(lines: [ChangesNavigatorLook.noChanges])
             } else {
                 SourceControlOutline(scm: scm, model: model)
             }
@@ -239,7 +236,12 @@ struct OutlineRowAccessories: View {
                 StatusLetter(letter: b, boxed: row.id.hasPrefix("change:"), colors: c)
             }
             if let s = row.trailingSymbol {
-                Image(systemName: s).font(.system(size: 12)).foregroundStyle(c.tint(row.trailingTint))
+                if s == ReportNavigatorModel.errorImageSymbol {
+                    // A failed build's error image (P-122; BuildLogView.swift), white on the accent band.
+                    BuildLogOctagon(fill: c.tint(row.trailingTint), cross: c.onAccent ? c.accent : .white).frame(width: 13, height: 13)
+                } else {
+                    Image(systemName: s).font(.system(size: 12)).foregroundStyle(c.tint(row.trailingTint))
+                }
             }
         }
         // A status letter's ink ends 23 from the navigator's edge, as on

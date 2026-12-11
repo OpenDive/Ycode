@@ -182,8 +182,9 @@ public struct SimctlDeviceControl: Sendable {
         guard let h = try? FileHandle(forWritingTo: file) else { return (127, "no temporary file") }
         p.standardOutput = h
         p.standardError = h
+        let exited = ProcessExit(of: p)
         guard (try? p.runWithSignalsUnblocked()) != nil else { return (127, "open not found") }
-        p.waitUntilExit()
+        exited.wait()
         try? h.close()
         return (p.terminationStatus, (try? String(contentsOf: file, encoding: .utf8)) ?? "")
     }

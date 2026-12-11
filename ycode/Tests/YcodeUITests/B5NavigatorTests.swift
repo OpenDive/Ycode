@@ -222,10 +222,13 @@ import Testing
         nav.select(0)
         nav.rebuildAddMenu()
         #expect(nav.addMenuTitles == ["New Empty File", "New File from Template…", "", "Add Files to \u{201C}Nav\u{201D}…"])
-        for i in [1, 5, 8] {
+        for i in [1, 5] {
             nav.select(i)
             #expect(nav.leftButtonToolTip == .some("More"), "navigator \(i)")
         }
+        // Reports: an untitled "+" since B7 (`workflows-observed.md` §7).
+        nav.select(8)
+        #expect(nav.leftButtonToolTip == .some(nil))
         nav.select(3)
         nav.rebuildScopeMenu()
         #expect(nav.findScope.title == "In Workspace")

@@ -51,10 +51,12 @@ struct LogEngine: BuildEngine {
         await session.build()
         session.engine = LogEngine(fail: false)
         await session.build()
-        // One group per scheme; the failed build carries an error badge.
+        // One group per scheme; the failed build ends in the red error
+        // image, not a count (since B7, `workflows-observed.md` §7).
         let reports = wc.navigator.rows(8).first?.children ?? []
         #expect(reports.count == 2)
-        #expect(reports[0].badge == nil && reports[1].badge != nil && reports[0].title == "Build")
+        #expect(reports[0].trailingSymbol == nil && reports[1].trailingSymbol == ReportNavigatorModel.errorImageSymbol)
+        #expect(reports.allSatisfy { $0.badge == nil } && reports[0].title == "Build")
         wc.navigator.select(8)
         wc.navigator.onOpenReport?(1)
         #expect(wc.editor.text.contains("** BUILD FAILED **"))

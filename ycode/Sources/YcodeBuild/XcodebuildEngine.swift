@@ -84,6 +84,7 @@ public enum ProcessBuild {
                 for d in parser.feed(line) { continuation.yield(.issue(d)) }
             }
             let pipe: SpawnPipe
+            let processExited = ProcessExit(of: process)
             do {
                 pipe = try SpawnPipe(childReads: false)
                 process.standardOutput = pipe.childEnd
@@ -103,7 +104,7 @@ public enum ProcessBuild {
             }
             if let last = lines.flush() { handle(last) }
             for d in parser.finish() { continuation.yield(.issue(d)) }
-            process.waitUntilExit()
+            processExited.wait()
             let code = process.terminationStatus
             let status: BuildStatus = cancelled.value ? .cancelled : (code == 0 ? .succeeded : .failed)
             continuation.yield(.finished(BuildResult(status: status, exitCode: code, issues: parser.finished)))

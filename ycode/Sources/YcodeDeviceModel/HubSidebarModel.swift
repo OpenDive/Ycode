@@ -54,6 +54,7 @@ public struct HubDevice: Equatable, Sendable {
     public static func family(platform: String, name: String, typeID: String? = nil, model: String? = nil) -> DeviceFamily {
         if platform == "visionOS" || platform == "xrOS" { return .vision }
         if platform == "watchOS" { return .watch }
+        if platform == "tvOS" || platform == "Apple TVOS" { return .tv }   // b7-tvos
         for text in [typeID, model, name].compactMap({ $0?.lowercased() }) where !text.isEmpty {
             if text.contains("vision") { return .vision }
             if text.contains("watch") { return .watch }

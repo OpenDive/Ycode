@@ -40,8 +40,14 @@ public final class WorkspaceShellModel {
     @ObservationIgnored let userStateURL: URL?
     /// The selected row's id.
     public var selection: String? {
-        didSet { if selection != oldValue, let id = selection, let item = root.find(id: id), item.isFile, let p = item.path { openFromNavigator(p) } }
+        didSet {
+            // A file, or the project's row (its `.xcodeproj`: the project editor, P-107).
+            if selection != oldValue, let id = selection, let item = root.find(id: id), let p = item.path,
+               item.isFile || Self.opensProjectEditor(p) { openFromNavigator(p) }
+        }
     }
+    /// The project editors (ProjectEditorShellModel+Workspace.swift, P-107).
+    public let projectEditors = ShellProjectEditors()
 
     // MARK: Editor
 
@@ -54,6 +60,8 @@ public final class WorkspaceShellModel {
     /// Every file opened since the workspace opened: their undo histories and
     /// unsaved text stay while another file is shown.
     @ObservationIgnored var openDocuments: [String: EditorDocument] = [:]
+    /// The assistant editor (P-067, ShellAssistantEditor.swift).
+    public let assistantEditor = ShellAssistantEditor()
     /// The files with unsaved changes (navigator marks, prompts).
     public internal(set) var editedPaths: Set<String> = []
     /// The open file's property list, asset catalog or String Catalog
@@ -138,6 +146,9 @@ public final class WorkspaceShellModel {
     // MARK: Issues, activity, logs
 
     public private(set) var issueGroups: [IssueGroupRow] = []
+    /// The Issue navigator's filter options and tokens (P-046, L-117;
+    /// WorkspaceShellModel+IssueNavigator.swift).
+    public internal(set) var issueFilter = IssueNavigatorModel()
     /// The issues by kind: the toolbar's issue capsule and the jump bar's
     /// stepper (`IssueSummary`, shared with the AppKit IDE).
     public private(set) var issueSummary = IssueSummary()
@@ -164,6 +175,8 @@ public final class WorkspaceShellModel {
     public let sourceControl: SourceControlShellModel
     /// The Test and Report navigators (TestShellModel.swift).
     public let testing: TestShellModel
+    /// The scheme editor and Manage Schemes (WorkspaceShellModel+Schemes.swift; L-155).
+    public let schemeSheets = SchemeSheetsShellModel()
     /// The Coding Assistant pane (ShellAssistantModel.swift).
     public let assistant = ShellAssistantModel()
     /// The preview canvas (PreviewCanvasShellModel.swift).
@@ -179,7 +192,7 @@ public final class WorkspaceShellModel {
     // MARK: Toolbar
 
     public private(set) var schemes: [String]
-    public private(set) var destinations: [Destination]
+    public internal(set) var destinations: [Destination]   // b7-tvos: internal(set) for replaceDestinationGroups (ShellRemoteRun+TV.swift)
     public var scheme: String? {
         didSet {
             session.scheme = scheme
@@ -207,10 +220,10 @@ public final class WorkspaceShellModel {
         userStateURL = Self.stateFileURL(for: session.model)
         expanded = Self.initialExpansion(for: session.model, stateURL: userStateURL)
         schemes = session.model.schemeNames
-        let groups = ShellBuildSetup.destinationGroups(for: session.model) + Self.remoteGroups(for: session.model)
+        let groups = ShellBuildSetup.destinationGroups(for: session.model) + ShellLocalSimulator.destinationGroups(for: session.model) + Self.remoteGroups(for: session.model)
         session.model.destinationGroups = groups
         destinations = groups.flatMap(\.destinations)
-        session.destination = ShellRemoteRun.defaultDestination(groups, model: session.model) ?? destinations.first
+        session.destination = ShellLocalSimulator.defaultDestination(groups, model: session.model) ?? ShellRemoteRun.defaultDestination(groups, model: session.model) ?? destinations.first
         scheme = session.scheme
         destination = session.destination
         session.observe { [weak self] change in self?.sessionChanged(change) }
@@ -220,6 +233,7 @@ public final class WorkspaceShellModel {
         assistant.workspace = self
         connectSourceControl()
         connectPreviewCanvas()
+        ShellSimTest.connect(session)   // ⌘U on a Ycode simulator (ShellSimTest.swift)
         bookmarks.attach(containerURL: session.model.url, isPackage: session.model.kind == .package)
     }
 
@@ -261,6 +275,10 @@ public final class WorkspaceShellModel {
     /// "<workspace> — <document>" (`workspace-window.md` §Areas), with
     /// "Edited" while the file has unsaved changes.
     public var windowTitle: String {
+        // The build log: "Build <scheme> - Log" (P-122, BuildLogChrome).
+        if let r = testing.report, r.kind != .test, testing.shownReport?.page == "Log" {
+            return "\(workspaceName) — \(BuildLogChrome.editorTitle(r))"
+        }
         guard let document else { return workspaceName }
         return "\(workspaceName) — \(document.name)\(editedPaths.contains(document.path) ? " — Edited" : "")"
     }
@@ -277,6 +295,7 @@ public final class WorkspaceShellModel {
         c.debugAreaShown = isDebugAreaShown
         c.isDebugging = session.debugClient != nil
         c.isPaused = debug.isPaused
+        c.debuggedProcessName = session.debugProcessInfo?.product   // Detach from <process> (§8)
         c.breakpointsActive = debug.breakpoints.isActive
         c.caretLineBreakpointsEnabled = debug.caretLineBreakpointsEnabled
         c.integrationVerb = sourceControl.snapshot.integration.verb
@@ -309,10 +328,12 @@ public final class WorkspaceShellModel {
         }
     }
 
-    private func syncIssues() {
+    func syncIssues() {
         let shown = session.displayedIssues
-        issueGroups = IssueRows.tree(shown, grouping: session.issueGrouping)
-        issueSummary = IssueNavigatorModel().summary(fresh: shown, failedTests: session.failedTestCount)
+        // +IssueNavigator.swift: the scheme's grouping (P-118) through the
+        // filter options and toggles (P-046).
+        issueGroups = issueNavigatorGroups(shown)
+        issueSummary = IssueNavigatorModel().summary(fresh: session.issuesWithoutTestFailures, failedTests: session.failedTestCount)   // P-118
         syncEditorIssues()
     }
 
@@ -461,11 +482,12 @@ public final class WorkspaceShellModel {
         }
         let target = IssueMerge.canonicalPath(path)
         var out: [Int: EditorLineIssue] = [:]
+        let failures = session.testFailureMessages
         for row in allIssues {
             guard let f = row.file, let line = row.line, IssueMerge.canonicalPath(f) == target else { continue }
             let isError = row.severity == .error
             if let have = out[line], have.isError || !isError { continue }
-            out[line] = EditorLineIssue(isError: isError, message: row.message)
+            out[line] = EditorLineIssue(isError: isError, message: row.message, isTestFailure: isError && failures.contains(row.message))
         }
         // Each issue keeps the line edits moved it to; one a reload dropped
         // stays dropped (bug 5, EditorIssueKey.swift).
@@ -540,7 +562,7 @@ public final class WorkspaceShellModel {
     static func remoteGroups(for model: WorkspaceModel) -> [DestinationGroup] {
         #if os(Linux)
         guard model.kind != .package, ProcessInfo.processInfo.environment["YCODE_IDE_REMOTE_DESTINATIONS"] != "0" else { return [] }
-        return ShellRemoteRun.destinationGroups()
+        return ShellRemoteRun.groups(ShellRemoteRun.destinationGroups(), forProductOf: model)   // b7-tvos: TVs for tvOS apps only
         #else
         return []
         #endif
@@ -584,9 +606,12 @@ public final class WorkspaceShellModel {
     public func run() async {
         guard saveAllBeforeBuilding() else { return }
         if let d = destination, ShellRemoteRun.target(of: d) != nil { await remoteRun(d); return }
+        if let d = destination, ShellLocalSimulator.isLocal(d) { await runOnLocalSimulator(d); return }   // ShellRunIOSLocal.swift
         isDebugAreaShown = true
         let request = session.model.buildRequest(scheme: session.scheme, destination: session.destination, action: .build)
         let engine = session.engine
+        // P-209: "Build" shows before the executable lookup.
+        if !isBusy { session.noteToolActivity(.building(BuildStartTiming.acceptedText(.build))) }
         let program = await Task.detached { engine.executablePath(for: request) }.value
         await session.run(program: program)
         buildLog = session.buildLog
@@ -595,6 +620,7 @@ public final class WorkspaceShellModel {
 
     /// Product ▸ Stop (⌘.).
     public func stop() {
+        if localSimRun != nil { Task { await stopLocalSimulatorRun() } }   // ShellRunIOSLocal.swift
         remoteCancel?.cancel()
         remoteCancel = nil
         if let v = remoteViewer {
@@ -680,11 +706,13 @@ public final class WorkspaceShellModel {
         case .goForward: goForward()
         case .nextIssue: stepIssue(forward: true)
         case .previousIssue: stepIssue(forward: false)
-        case .run: Task { await run() }
-        case .test: Task { await runTests() }
+        // P-209: Build and Run show in this event, before the main actor
+        // runs the start (BuildStartTiming); Test when its task starts.
+        case .run: noteStarting(.build); Task { await run() }
+        case .test: noteStarting(.test); Task { await runTests() }
         case .testAgain: Task { await testAgain() }
-        case .build: Task { await build(.build) }
-        case .clean: Task { await build(.clean) }
+        case .build: noteStarting(.build); Task { await build(.build) }
+        case .clean: askCleanBuildFolder()   // +Clean.swift (P-130): asks first
         case .stop: stop()
         case .save, .saveAll, .closeDocument, .revertToSaved, .find, .findAndReplace, .findNext, .findPrevious, .useSelectionForFind,
              .jumpToLine, .commentSelection, .shiftLeft, .shiftRight, .moveLineUp, .moveLineDown:

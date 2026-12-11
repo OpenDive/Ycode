@@ -8,7 +8,7 @@ import YcodeProfiler
 @MainActor
 public final class GaugeFlameView: NSView {
     public let model: GaugeModel
-    static let row: CGFloat = 18
+    static let row = CGFloat(GaugeLayout.flameRow)
 
     public init(model: GaugeModel) {
         self.model = model
@@ -29,15 +29,9 @@ public final class GaugeFlameView: NSView {
     }
 
     static func color(_ b: FlameGraph.Box) -> NSColor {
-        var h: UInt32 = 2166136261
-        for u in b.name.utf8 { h = (h ^ UInt32(u)) &* 16777619 }
-        let v = CGFloat(h % 100) / 100
-        switch b.kind {
-        case .app: return NSColor(calibratedHue: 0.04 + 0.08 * v, saturation: 0.65, brightness: 0.95, alpha: 1)
-        case .kernel: return NSColor(calibratedWhite: 0.55 + 0.2 * v, alpha: 1)
-        case .unknown where b.image.isEmpty: return NSColor(calibratedHue: 0.55, saturation: 0.25, brightness: 0.85, alpha: 1)
-        default: return NSColor(calibratedHue: 0.55 + 0.08 * v, saturation: 0.45, brightness: 0.9, alpha: 1)
-        }
+        let f = GaugeLayout.flameFill(name: b.name, image: b.image, kind: b.kind)   // shared with the Linux window
+        if let w = f.white { return NSColor(calibratedWhite: CGFloat(w), alpha: 1) }
+        return NSColor(calibratedHue: CGFloat(f.hue), saturation: CGFloat(f.saturation), brightness: CGFloat(f.brightness), alpha: 1)
     }
 
     public override func draw(_ dirtyRect: NSRect) {

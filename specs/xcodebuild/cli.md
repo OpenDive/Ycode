@@ -75,8 +75,11 @@ appear only once.
 | `-resolvePackageDependencies`, `-disableAutomaticPackageResolution`, `-onlyUsePackageVersionsFromResolvedFile`, `-skipPackageUpdates`, `-disablePackageRepositoryCache`, `-skipPackagePluginValidation`, `-skipMacroValidation`, `-skipPackageSignatureValidation` | | package flags, accepted |
 | `-testPlan`, `-xctestrun`, `-testProductsPath`, `-only-testing`, `-skip-testing`, `-only-test-configuration`, `-skip-test-configuration`, `-testLanguage`, `-testRegion`, `-test-iterations`, `-collect-test-diagnostics`, `-test-enumeration-style`, `-test-enumeration-format`, `-test-enumeration-output-path`, `-default-test-execution-time-allowance`, `-maximum-test-execution-time-allowance`, `-maximum-concurrent-test-device-destinations`, `-maximum-concurrent-test-simulator-destinations`, `-parallel-testing-worker-count`, `-maximum-parallel-testing-workers` | V (M for the `-only`/`-skip` ones) | test options; also the attached form `-only-testing:ID` |
 | `-parallel-testing-enabled`, `-test-timeouts-enabled`, `-test-repetition-relaunch-enabled`, `-enableAddressSanitizer`, `-enableThreadSanitizer`, `-enableUndefinedBehaviorSanitizer`, `-enableCodeCoverage`, `-enableCodesizeProfile`, `-enablePerformanceTestsDiagnostics` | V (`YES`/`NO`) | accepted |
-| `-retry-tests-on-failure`, `-run-tests-until-failure`, `-enumerate-tests`, `-skipUnavailableActions`, `-hideShellScriptEnvironment`, `-showBuildTimingSummary`, `-allowProvisioningUpdates`, `-allowProvisioningDeviceRegistration` | | accepted |
-| `-authenticationKeyPath`, `-authenticationKeyID`, `-authenticationKeyIssuerID`, `-codesizeProfileOutputDir` | V | accepted |
+| `-retry-tests-on-failure`, `-run-tests-until-failure`, `-enumerate-tests`, `-skipUnavailableActions`, `-hideShellScriptEnvironment`, `-showBuildTimingSummary` | | accepted |
+| `-allowProvisioningUpdates` | | before the build, register the bundle ID, enable capabilities, create a certificate and a profile as needed (`ide/automatic-provisioning.md`) |
+| `-allowProvisioningDeviceRegistration` | | accepted (no device support yet) |
+| `-authenticationKeyPath`, `-authenticationKeyID`, `-authenticationKeyIssuerID` | V | the App Store Connect API key for `-allowProvisioningUpdates` (all three or none) |
+| `-codesizeProfileOutputDir` | V | accepted |
 | `-exportLocalizations`, `-importLocalizations` | | localization catalogs (`localization.md`) |
 | `-mergeImport`, `-includeScreenshots` | | accepted |
 | `-localizationPath`, `-exportLanguage` (M), `-defaultLanguage` | V | localization |

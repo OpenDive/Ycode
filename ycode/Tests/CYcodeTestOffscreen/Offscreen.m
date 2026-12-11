@@ -2,10 +2,14 @@
 
 #import "CYcodeTestOffscreen.h"
 #import <QuartzCore/QuartzCore.h>
+#import <dlfcn.h>
 #import <objc/objc-exception.h>
 #import <objc/runtime.h>
 #import <stdatomic.h>
 #import <unistd.h>
+#if __has_feature(ptrauth_calls)
+#import <ptrauth.h>
+#endif
 
 #if !__has_feature(objc_arc)
 #error "CYcodeTestOffscreen is built with ARC"
@@ -32,6 +36,10 @@ static NSMutableSet<NSNumber *> *exemptWindows;
 /// Windows being captured (`YcodeOffscreenOpaqueDuringCapture`): opaque for
 /// the length of the capture.
 static NSMutableSet<NSValue *> *capturing;
+/// Windows a test moved on the window server alone
+/// (`YcodeOffscreenMoveOnWindowServerForTesting`): the sentinel moves them
+/// off without noting them, once.
+static NSMutableSet<NSNumber *> *serverMovedWindows;
 
 /// The gap between a moved window and the leftmost display: wider than any
 /// display, so a display attached or rearranged during the run (to the left
@@ -77,25 +85,45 @@ static void suppress(NSString *what) {
 
 // MARK: Displays
 
+/// The displays as AppKit sees them and as the window server does (in
+/// AppKit's coordinates): while a display is removed or added, AppKit's
+/// list lags behind or is empty, so a frame is checked against both.
+static NSArray<NSValue *> *displayFrames(void) {
+    NSMutableArray<NSValue *> *out = [NSMutableArray array];
+    for (NSScreen *s in [NSScreen screens]) [out addObject:[NSValue valueWithRect:s.frame]];
+    CGDirectDisplayID ids[32];
+    uint32_t n = 0;
+    if (CGGetActiveDisplayList(32, ids, &n) == kCGErrorSuccess && n > 0) {
+        CGFloat mainHeight = CGDisplayBounds(CGMainDisplayID()).size.height;
+        for (uint32_t i = 0; i < n; i++) {
+            CGRect b = CGDisplayBounds(ids[i]);
+            [out addObject:[NSValue valueWithRect:NSMakeRect(b.origin.x, mainHeight - CGRectGetMaxY(b), b.size.width, b.size.height)]];
+        }
+    }
+    return out;
+}
+
 static BOOL touchesAScreen(NSRect r) {
-    for (NSScreen *s in [NSScreen screens]) {
-        if (NSIntersectsRect(r, s.frame)) return YES;
+    for (NSValue *d in displayFrames()) {
+        if (NSIntersectsRect(r, d.rectValue)) return YES;
     }
     return NO;
 }
 
 NSRect YcodeOffscreenParkedFrame(NSRect r) {
-    NSArray<NSScreen *> *screens = [NSScreen screens];
-    if (screens.count == 0 || !touchesAScreen(r)) return r;
+    NSArray<NSValue *> *displays = displayFrames();
+    if (displays.count == 0 || !touchesAScreen(r)) return r;
     CGFloat left = 0;
-    for (NSScreen *s in screens) left = MIN(left, NSMinX(s.frame));
+    for (NSValue *d in displays) left = MIN(left, NSMinX(d.rectValue));
     r.origin.x = floor(left - gap - NSWidth(r));
     return r;
 }
 
-/// The window server's view: windows of this process on an active display.
-NSArray<NSString *> *YcodeOffscreenWindowsOnDisplays(void) {
-    NSMutableArray<NSString *> *out = [NSMutableArray array];
+/// The window server's view: windows of this process on an active display,
+/// each as its number, bounds (the window server's coordinates) and a line
+/// naming it.
+static NSArray<NSDictionary *> *windowsOnDisplays(void) {
+    NSMutableArray<NSDictionary *> *out = [NSMutableArray array];
     CGDirectDisplayID ids[32];
     uint32_t n = 0;
     if (CGGetActiveDisplayList(32, ids, &n) != kCGErrorSuccess || n == 0) return out;
@@ -122,16 +150,78 @@ NSArray<NSString *> *YcodeOffscreenWindowsOnDisplays(void) {
             CGRect x = CGRectIntersection(b, CGDisplayBounds(ids[i]));
             if (!CGRectIsNull(x) && x.size.width >= 1 && x.size.height >= 1) {
                 NSString *name = info[(__bridge NSString *)kCGWindowName];
-                [out addObject:[NSString stringWithFormat:@"window %@ layer %@ at %@ alpha %.2f on display %u%@",
-                                info[(__bridge NSString *)kCGWindowNumber], info[(__bridge NSString *)kCGWindowLayer],
-                                NSStringFromRect(NSRectFromCGRect(b)), alpha, ids[i],
-                                name.length ? [NSString stringWithFormat:@" named \"%@\"", name] : @""]];
+                NSString *line = [NSString stringWithFormat:@"window %@ layer %@ at %@ alpha %.2f on display %u%@",
+                                  number, info[(__bridge NSString *)kCGWindowLayer], NSStringFromRect(NSRectFromCGRect(b)), alpha, ids[i],
+                                  name.length ? [NSString stringWithFormat:@" named \"%@\"", name] : @""];
+                [out addObject:@{@"number": number, @"bounds": [NSValue valueWithRect:NSRectFromCGRect(b)], @"line": line}];
                 break;
             }
         }
     }
     CFRelease(list);
     return out;
+}
+
+NSArray<NSString *> *YcodeOffscreenWindowsOnDisplays(void) {
+    return [windowsOnDisplays() valueForKey:@"line"];
+}
+
+// MARK: The window server's own calls
+
+/// The window server's calls that move a window, as open-source window
+/// managers use them; looked up at run time (NULL when missing). They move
+/// a window without the main thread, which a test may keep busy for
+/// seconds, and without AppKit, whose frame for the window is already right.
+typedef int (*ConnectionIMP)(void);
+typedef CGError (*ServerMoveIMP)(int, uint32_t, CGPoint *);
+static ConnectionIMP serverConnection;
+static ServerMoveIMP serverMove;
+
+static BOOL moveOnServer(NSInteger number, CGPoint topLeft) {
+    if (!serverConnection || !serverMove || number <= 0) return NO;
+    return serverMove(serverConnection(), (uint32_t)number, &topLeft) == kCGErrorSuccess;
+}
+
+/// Runs `block` on the main thread at its next run loop pass, in any mode,
+/// even inside a test that runs the run loop from a main-queue job (where
+/// blocks sent to the main queue wait until the test returns).
+/// Set once a display was removed or added, or a window of this process was
+/// found on a display: from then on AppKit may no longer place windows on
+/// the window server (a process alive across a display drop-out puts every
+/// window it orders in at the main display's top left, whatever AppKit's
+/// frame), so the guard checks each window it orders in on the window
+/// server and moves it there itself.
+static atomic_bool placeOnServer;
+
+/// The window server's bounds for one window (null when it has none).
+static CGRect serverBounds(NSInteger number) {
+    CGRect b = CGRectNull;
+    CFArrayRef list = CGWindowListCopyWindowInfo(kCGWindowListOptionIncludingWindow, (CGWindowID)number);
+    if (!list) return b;
+    if (CFArrayGetCount(list) > 0) {
+        NSDictionary *info = ((__bridge NSArray *)list)[0];
+        NSDictionary *bounds = info[(__bridge NSString *)kCGWindowBounds];
+        if (!bounds || !CGRectMakeWithDictionaryRepresentation((__bridge CFDictionaryRef)bounds, &b)) b = CGRectNull;
+    }
+    CFRelease(list);
+    return b;
+}
+
+static BOOL onAnActiveDisplay(CGRect b) {
+    if (CGRectIsNull(b)) return NO;
+    CGDirectDisplayID ids[32];
+    uint32_t n = 0;
+    if (CGGetActiveDisplayList(32, ids, &n) != kCGErrorSuccess) return NO;
+    for (uint32_t i = 0; i < n; i++) {
+        CGRect x = CGRectIntersection(b, CGDisplayBounds(ids[i]));
+        if (!CGRectIsNull(x) && x.size.width >= 1 && x.size.height >= 1) return YES;
+    }
+    return NO;
+}
+
+static void onMain(dispatch_block_t block) {
+    CFRunLoopPerformBlock(CFRunLoopGetMain(), kCFRunLoopCommonModes, block);
+    CFRunLoopWakeUp(CFRunLoopGetMain());
 }
 
 // MARK: Moving windows
@@ -146,6 +236,18 @@ typedef CGFloat (*AlphaIMP)(id, SEL);
 static SetAlphaIMP origSetAlpha;
 static AlphaIMP origAlpha;
 static char requestedAlphaKey;
+
+/// AppKit's image: the alpha getter answers AppKit itself with the real
+/// alpha (0), everyone else with the one asked for.
+static const void *appKitBase;
+
+static BOOL calledFromAppKit(const void *ret) {
+#if __has_feature(ptrauth_calls)
+    ret = ptrauth_strip(ret, ptrauth_key_return_address);
+#endif
+    Dl_info info;
+    return appKitBase && dladdr(ret, &info) && info.dli_fbase == appKitBase;
+}
 
 /// The window is fully transparent on the window server from the moment
 /// it exists or is ordered in, whatever alpha it is given: a window that
@@ -178,11 +280,31 @@ static void park(NSWindow *w, NSString *why) {
     }
 }
 
+/// Gives the window server the window's frame again, moved off every
+/// display. AppKit sends a frame only when it differs from the one AppKit
+/// has, so `park` cannot correct a window the window server holds somewhere
+/// else than AppKit believes (see `resyncAll`): two different frames, the
+/// parked one last, reach the window server either way.
+static void resync(NSWindow *w, NSString *why) {
+    makeTransparent(w);
+    NSRect f = w.frame, p = YcodeOffscreenParkedFrame(f);
+    origSetFrame(w, @selector(setFrame:display:), NSOffsetRect(p, -1, 0), NO);
+    origSetFrame(w, @selector(setFrame:display:), p, NO);
+    @synchronized(shared) { shared[@"parks"] = @([shared[@"parks"] integerValue] + 1); }
+    if (trace) {
+        fprintf(stderr, "OffscreenGuard: gave %s \"%s\" (%s) its frame %s again; %s\n", NSStringFromClass(w.class).UTF8String,
+                w.title.UTF8String, why.UTF8String, NSStringFromRect(p).UTF8String, caller().UTF8String);
+    }
+}
+
 static void startSentinel(void);
 
 /// Ordering-in calls in progress (main thread): AppKit may place the window
 /// while it orders it in, before it counts as visible.
 static NSInteger orderingIn;
+/// The same per window: AppKit creates a deferred window's server window
+/// inside the call, reading `alphaValue` for it.
+static char orderingInKey;
 
 /// A frame given to this window would reach the window server now.
 static BOOL placed(NSWindow *w) { return w.isVisible || orderingIn > 0; }
@@ -200,6 +322,7 @@ static void beforeOrderIn(NSWindow *w, NSString *why) {
     }
     park(w, why);
     orderingIn += 1;
+    objc_setAssociatedObject(w, &orderingInKey, @([objc_getAssociatedObject(w, &orderingInKey) integerValue] + 1), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
 
 /// After anything that may have placed a visible window: off again if it is on.
@@ -208,10 +331,29 @@ static void afterChange(NSWindow *w, NSString *why) {
 }
 
 /// After the window was ordered in.
+/// After a window is ordered in, once `placeOnServer` is set: the order-in
+/// is committed to the window server at once and, if the window server put
+/// the window on a display while AppKit's frame is off every display, it is
+/// moved off there, before the window server draws it.
+static void placeOnTheServer(NSWindow *w, NSString *why) {
+    if (!atomic_load(&placeOnServer) || !serverMove || w.windowNumber <= 0 || !w.isVisible) return;
+    [CATransaction flush];
+    CGRect b = serverBounds(w.windowNumber);
+    if (!onAnActiveDisplay(b) || touchesAScreen(w.frame)) return;
+    moveOnServer(w.windowNumber, CGPointMake(NSMinX(w.frame), CGRectGetMinY(b)));
+    if (trace) {
+        fprintf(stderr, "OffscreenGuard: the window server put %s \"%s\" (%s) at %s; moved it there to x %.0f\n", NSStringFromClass(w.class).UTF8String,
+                w.title.UTF8String, why.UTF8String, NSStringFromRect(NSRectFromCGRect(b)).UTF8String, NSMinX(w.frame));
+    }
+}
+
 static void afterOrderIn(NSWindow *w, NSString *why) {
     orderingIn -= 1;
+    NSInteger mine = [objc_getAssociatedObject(w, &orderingInKey) integerValue] - 1;
+    objc_setAssociatedObject(w, &orderingInKey, mine > 0 ? @(mine) : nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     makeTransparent(w);
     afterChange(w, why);
+    placeOnTheServer(w, why);
 }
 
 /// Runs an ordering call with the window's ordering animation off. AppKit
@@ -226,28 +368,56 @@ static void still(NSWindow *w, void (^call)(void)) {
 
 // MARK: The sentinel
 
+/// Windows the sentinel asked the main thread to move off (one request at
+/// a time per window).
+static NSMutableSet<NSNumber *> *fixing;
+
 static void sentinelTick(void) {
-    NSArray<NSString *> *on = YcodeOffscreenWindowsOnDisplays();
+    NSArray<NSDictionary *> *on = windowsOnDisplays();
     if (on.count == 0) return;
-    for (NSString *line in on) {
-        NSInteger number = [[line componentsSeparatedByString:@" "][1] integerValue];
-        BOOL fresh;
+    CGDirectDisplayID ids[32];
+    uint32_t n = 0;
+    CGFloat left = 0;
+    if (CGGetActiveDisplayList(32, ids, &n) == kCGErrorSuccess) {
+        for (uint32_t i = 0; i < n; i++) left = MIN(left, CGRectGetMinX(CGDisplayBounds(ids[i])));
+    }
+    for (NSDictionary *found in on) {
+        NSInteger number = [found[@"number"] integerValue];
+        NSRect b = [found[@"bounds"] rectValue];
+        BOOL fresh, pending;
         @synchronized(shared) {
-            fresh = ![reportedWindows containsObject:@(number)];
+            fresh = ![reportedWindows containsObject:@(number)] && ![serverMovedWindows containsObject:@(number)];
             if (fresh) [reportedWindows addObject:@(number)];
+            pending = [fixing containsObject:@(number)];
+            if (!pending) [fixing addObject:@(number)];
         }
-        if (!fresh) continue;
-        NSString *who;
-        @synchronized(shared) { who = orderedBy[@(number)]; }
-        NSString *entry = who ? [line stringByAppendingFormat:@"; %@", who] : line;
-        note(violations, entry);
-        fprintf(stderr, "OffscreenGuard: a window of this test process is on a display: %s\n", entry.UTF8String);
-        dispatch_async(dispatch_get_main_queue(), ^{
+        if (fresh) {
+            NSString *who;
+            @synchronized(shared) { who = orderedBy[@(number)]; }
+            NSString *line = found[@"line"];
+            NSString *entry = who ? [line stringByAppendingFormat:@"; %@", who] : line;
+            note(violations, entry);
+            fprintf(stderr, "OffscreenGuard: a window of this test process is on a display: %s\n", entry.UTF8String);
+        }
+        // Every tick it is still there, not only the first. The window
+        // server may hold a window on a display while AppKit's frame for it
+        // is off every display (a display removed and added moves such
+        // windows, and AppKit is not told): moving it by AppKit's frame does
+        // nothing then. It is moved off here on the window server, at once
+        // and whatever the main thread is doing, to the left of every display
+        // as the guard places windows; the main thread then gives AppKit's
+        // frame to the window server again.
+        moveOnServer(number, CGPointMake(floor(left - gap - NSWidth(b)), NSMinY(b)));
+        atomic_store(&placeOnServer, true);
+        if (pending) continue;
+        onMain(^{
+            @synchronized(shared) { [fixing removeObject:@(number)]; }
             if (!NSApp) return;
             NSWindow *w = [NSApp windowWithWindowNumber:number];
             if (!w) return;
-            note(violations, [NSString stringWithFormat:@"window %ld is %@ \"%@\"", (long)number, NSStringFromClass(w.class), w.title]);
-            park(w, @"sentinel");
+            if (fresh) note(violations, [NSString stringWithFormat:@"window %ld is %@ \"%@\"", (long)number, NSStringFromClass(w.class), w.title]);
+            resync(w, @"sentinel");
+            @synchronized(shared) { [serverMovedWindows removeObject:@(number)]; }
         });
     }
 }
@@ -337,6 +507,8 @@ static void logExceptions(void) { previousPreprocessor = objc_setExceptionPrepro
 
 static void guardWindows(void) {
     Class W = [NSWindow class];
+    Dl_info appKit;
+    if (dladdr((const void *)method_getImplementation(class_getInstanceMethod(W, @selector(orderOut:))), &appKit)) appKitBase = appKit.dli_fbase;
     origAlpha = (AlphaIMP)method_getImplementation(class_getInstanceMethod(W, @selector(alphaValue)));
     origSetAlpha = (SetAlphaIMP)replace(W, @selector(setAlphaValue:), ^(NSWindow *w, CGFloat a) {
         objc_setAssociatedObject(w, &requestedAlphaKey, @(a), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
@@ -344,6 +516,13 @@ static void guardWindows(void) {
     });
     replace(W, @selector(alphaValue), ^CGFloat(NSWindow *w) {
         NSNumber *asked = objc_getAssociatedObject(w, &requestedAlphaKey);
+        // AppKit reads the alpha when it creates a deferred window's server
+        // window (inside the ordering-in call) and when it animates a sheet,
+        // popover or panel in or out: it gets the real one (0), or the window
+        // would be opaque on the window server.
+        if (objc_getAssociatedObject(w, &orderingInKey) || calledFromAppKit(__builtin_return_address(0))) {
+            return origAlpha(w, @selector(alphaValue));
+        }
         return asked ? asked.doubleValue : origAlpha(w, @selector(alphaValue));
     });
     typedef id (*InitIMP)(id, SEL, NSRect, NSWindowStyleMask, NSBackingStoreType, BOOL);
@@ -447,6 +626,28 @@ static void guardWindows(void) {
         if (flag) afterOrderIn(w, @"setIsVisible:");
     });
 
+    // Sheets and child windows are ordered in by the parent, past the
+    // ordering methods above.
+    typedef void (*SheetIMP)(id, SEL, NSWindow *, id);
+    static SheetIMP sheetIMP, criticalIMP;
+    sheetIMP = (SheetIMP)replace(W, @selector(beginSheet:completionHandler:), ^(NSWindow *w, NSWindow *sheet, id done) {
+        beforeOrderIn(sheet, @"beginSheet:");
+        sheetIMP(w, @selector(beginSheet:completionHandler:), sheet, done);
+        afterOrderIn(sheet, @"beginSheet:");
+    });
+    criticalIMP = (SheetIMP)replace(W, @selector(beginCriticalSheet:completionHandler:), ^(NSWindow *w, NSWindow *sheet, id done) {
+        beforeOrderIn(sheet, @"beginCriticalSheet:");
+        criticalIMP(w, @selector(beginCriticalSheet:completionHandler:), sheet, done);
+        afterOrderIn(sheet, @"beginCriticalSheet:");
+    });
+    typedef void (*ChildIMP)(id, SEL, NSWindow *, NSWindowOrderingMode);
+    static ChildIMP childIMP;
+    childIMP = (ChildIMP)replace(W, @selector(addChildWindow:ordered:), ^(NSWindow *w, NSWindow *child, NSWindowOrderingMode place) {
+        beforeOrderIn(child, @"addChildWindow:ordered:");
+        childIMP(w, @selector(addChildWindow:ordered:), child, place);
+        afterOrderIn(child, @"addChildWindow:ordered:");
+    });
+
     unconstrain();
 
     // Full screen and the Dock's minimize animation would show the window.
@@ -456,6 +657,27 @@ static void guardWindows(void) {
     replace(W, @selector(miniaturize:), ^(NSWindow *w, id sender) {
         suppress([NSString stringWithFormat:@"miniaturize: of %@", NSStringFromClass(w.class)]);
     });
+}
+
+/// After a display is removed or added (a monitor that drops out for a
+/// second does both), the window server moves windows that are off every
+/// display onto the main one, and AppKit's frames are not updated: every
+/// visible window gets its parked frame again, at once and twice more while
+/// the window server settles.
+static void resyncAll(NSString *why) {
+    if (!NSApp) return;
+    for (NSWindow *w in NSApp.windows) {
+        if (w.isVisible) resync(w, why);
+    }
+}
+
+static void displaysChanged(CGDirectDisplayID display, CGDisplayChangeSummaryFlags flags, void *info) {
+    if (flags & kCGDisplayBeginConfigurationFlag) return;
+    atomic_store(&placeOnServer, true);
+    for (NSNumber *delay in @[@0, @0.5, @2]) {
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(delay.doubleValue * NSEC_PER_SEC)),
+                       dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{ onMain(^{ resyncAll(@"a display change"); }); });
+    }
 }
 
 /// Frames that change without the setters above (AppKit's own paths, the
@@ -475,11 +697,9 @@ static void watchWindows(void) {
         }];
     }
     [center addObserverForName:NSApplicationDidChangeScreenParametersNotification object:nil queue:nil usingBlock:^(NSNotification *n) {
-        if (![NSThread isMainThread] || !NSApp) return;
-        for (NSWindow *w in NSApp.windows) {
-            if (w.isVisible) park(w, @"a display change");
-        }
+        if ([NSThread isMainThread]) resyncAll(@"a display change");
     }];
+    CGDisplayRegisterReconfigurationCallback(displaysChanged, NULL);
 }
 
 static void guardModals(void) {
@@ -599,6 +819,14 @@ void YcodeOffscreenMoveUnguardedForTesting(NSWindow *w, NSRect frame) {
     @synchronized(shared) { [exemptWindows removeObject:number]; }
 }
 
+BOOL YcodeOffscreenMoveOnWindowServerForTesting(NSWindow *w, NSPoint topLeft) {
+    if (!shared || !serverConnection || !serverMove || w.windowNumber <= 0) return NO;
+    @synchronized(shared) { [serverMovedWindows addObject:@(w.windowNumber)]; }
+    if (moveOnServer(w.windowNumber, NSPointToCGPoint(topLeft))) return YES;
+    @synchronized(shared) { [serverMovedWindows removeObject:@(w.windowNumber)]; }
+    return NO;
+}
+
 NSInteger YcodeOffscreenParkCount(void) {
     if (!shared) return 0;
     @synchronized(shared) { return [shared[@"parks"] integerValue]; }
@@ -612,6 +840,8 @@ __attribute__((constructor)) static void install(void) {
         return;
     }
     trace = [env[@"YCODE_OFFSCREEN_TRACE"] isEqualToString:@"1"];
+    serverConnection = (ConnectionIMP)dlsym(RTLD_DEFAULT, "SLSMainConnectionID");
+    serverMove = (ServerMoveIMP)dlsym(RTLD_DEFAULT, "SLSMoveWindow");
     Class W = [NSWindow class];
     SEL key = @selector(ycodeOffscreenGuardState);
     NSMutableDictionary *installed = objc_getAssociatedObject(W, key);
@@ -624,6 +854,7 @@ __attribute__((constructor)) static void install(void) {
         transparentWindows = shared[@"transparent"];
         exemptWindows = shared[@"exempt"];
         capturing = shared[@"capturing"];
+        serverMovedWindows = shared[@"serverMoved"];
         return;
     }
     suppressed = [NSMutableArray array];
@@ -632,9 +863,11 @@ __attribute__((constructor)) static void install(void) {
     transparentWindows = [NSMutableSet set];
     exemptWindows = [NSMutableSet set];
     capturing = [NSMutableSet set];
+    serverMovedWindows = [NSMutableSet set];
     orderedBy = [NSMutableDictionary dictionary];
+    fixing = [NSMutableSet set];
     shared = [@{@"suppressed": suppressed, @"violations": violations, @"reported": reportedWindows, @"parks": @0,
-                @"transparent": transparentWindows, @"exempt": exemptWindows, @"capturing": capturing,
+                @"transparent": transparentWindows, @"exempt": exemptWindows, @"capturing": capturing, @"serverMoved": serverMovedWindows,
                 @"startSentinel": [^{ startSentinel(); } copy]} mutableCopy];
     objc_setAssociatedObject(W, key, shared, OBJC_ASSOCIATION_RETAIN);
     logExceptions();

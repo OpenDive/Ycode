@@ -68,6 +68,11 @@ COMPONENTS = [
     ("devicon (language logos in the project navigator)", "v2.18.0", "https://github.com/devicons/devicon", "MIT",
      "DMG, Flatpak (compiled in as vector outlines converted from its single-colour \"-plain\" and \"-line\" SVGs, in ycode/Resources/language-logos)",
      ["ycode/Resources/language-logos/LICENSE"]),
+    # Parts adapted, with attribution in each file's header (docs/beta7/b7-signing.md).
+    ("xtool (signing interface, profile reading, profile entitlements, certificate fields, App Store Connect key; "
+     "Apple Account sign-in (SRP, two-factor, app tokens), anisette v3 client, developer-services client and provisioning steps)",
+     "main at a6373094 (after 1.24.0)", "https://github.com/xtool-org/xtool", "MIT",
+     "DMG, Flatpak (adapted into YcodeSigning, YcodeCodeSigner and YcodeAppleID; docs/beta7/b7-appleid.md)", [L + "xtool-LICENSE.txt"]),
 ]
 
 # The language logos' owners (devicon's MIT licence covers the collection;
@@ -144,7 +149,7 @@ def main():
     for key, text in texts.items():
         out += ["### " + ", ".join(users[key]), "", "```text", text.rstrip(), "```", ""]
     out += ["## Trademarks", "",
-            "The project navigator, the jump bar, the merge sheet and Open Quickly show each language's logo next to files in that language, from devicon (above): its single-colour "-plain" variant, or its "-line" variant where devicon has no plain one (C, Rust). Ycode converts their outlines to its own vector data and draws each in one colour, tinted per file type (white on a selected row); the outlines of the "-line" variants are drawn with a thicker stroke. The Swift logo is devicon's plain variant inverted: the bird alone, without the rounded square it is knocked out of. The Python logo is drawn as the outline of devicon's plain variant's shapes, not filled. Markdown and JSON files show Ycode's own glyphs (an open book; braces round a quote), not logos; no devicon file is used for them.",
+            'The project navigator, the jump bar, the merge sheet and Open Quickly show each language\'s logo next to files in that language, from devicon (above): its single-colour "-plain" variant, or its "-line" variant where devicon has no plain one (C, Rust). Ycode converts their outlines to its own vector data and draws each in one colour, tinted per file type (white on a selected row); the outlines of the "-line" variants are drawn with a thicker stroke. The Swift logo is devicon\'s plain variant inverted: the bird alone, without the rounded square it is knocked out of. The Python logo is drawn as the outline of devicon\'s plain variant\'s shapes, not filled. Markdown and JSON files show Ycode\'s own glyphs (an open book; braces round a quote), not logos; no devicon file is used for them.',
             "The logos belong to their owners:", ""]
     out += ["- " + t for t in TRADEMARKS]
     out += ["", "Ycode is not affiliated with, sponsored by or endorsed by any of these owners.", ""]

@@ -37,22 +37,34 @@ struct SourceEditorView: View {
         let c = controller
         let bar = model.findBar
         let mine = isFocusedPane
+        // The disassembly (P-130): none of the window document's find
+        // matches, issues, test marks or symbol highlights, no Jump to
+        // Definition (DisassemblyEditor.swift).
+        let synthetic = ShellDisassembly.isDocument(c.document.path)
+        let decorated = mine && !synthetic
         // Read here so a change of the find matches or of the issues draws
         // again (they change rarely; typing does not change them).
-        let matches = mine && bar.isShown ? bar.matches : []
+        let matches = decorated && bar.isShown ? bar.matches : []
         let currentMatch = bar.current
-        let issues = mine ? (B6TextWalkOverrides.issues ?? model.editorIssues) : [:]
+        // Editor ▸ Show All Issues off: none (ShellMenuCoverage+B7Carry.swift).
+        let issues = decorated && model.showsInlineIssues ? (B6TextWalkOverrides.issues ?? model.shownEditorIssues) : [:]
         let debugMarks = model.debug.marks(for: c.document.path)
         let scm = model.sourceControl
         let changes = B6TextWalkOverrides.changes ?? (scm.changeRegionsPath != nil && scm.changeRegionsPath == c.document.path ? scm.changeRegions : [])
-        let diamonds = mine ? model.testDiamonds : [:]
+        // Code Review and Authors read the file's history: the disassembly
+        // has none, so it gets neither (P-130 with P-067, P-073, P-135).
+        let review = synthetic ? nil : CodeReviewPaint.of(model, path: c.document.path)   // P-067, P-135 (SourceEditorPainter+CodeReview.swift)
+        let authors = !synthetic && model.authors.isShown && model.authors.path == c.document.path ? model.authors.entries : nil   // P-073 (+Authors.swift)
+        let authorsSelected = authors == nil ? [] : model.authors.selectedLines
+        let authorsHovered = authors == nil ? nil : model.authors.hoveredLine
+        let diamonds = decorated ? model.testDiamonds : [:]
         // The rename's occurrences (they change rarely, as the matches).
-        let highlights = mine ? model.languageFeatures.highlights : []
+        let highlights = decorated ? model.languageFeatures.highlights : []
         // The instances of the symbol at the insertion point (row 227).
-        let instances = mine ? model.languageFeatures.symbolInstances : []
+        let instances = decorated ? model.languageFeatures.symbolInstances : []
         let coverage = Preferences.shared.showCodeCoverage ? WorkspaceSession.coverageMarks(model.session.coverageLineCounts(file: c.document.path)) : [:]
         let rename = model.languageFeatures.rename
-        let renameEdited = mine && model.languageFeatures.renamePreview == nil && rename?.path == c.document.path ? rename?.range.location : nil
+        let renameEdited = decorated && model.languageFeatures.renamePreview == nil && rename?.path == c.document.path ? rename?.range.location : nil
         let colors = ShellColors(scheme)
         let palette = palette
         let preferences = preferences
@@ -60,6 +72,8 @@ struct SourceEditorView: View {
         let canvas = Canvas { ctx, size in
             c.applyPreferences(revision: preferences)
             c.setDisplayScale(scale)
+            c.wrap.reserved = review?.reservedRows() ?? [:]
+            c.wrap.authorsRoom = CGFloat(AuthorsColumn.room(shown: authors != nil))
             c.viewportChanged(size)
             c.frameProbe?(c.now, c.top)
             var painter = SourceEditorPainter(controller: c, palette: palette, colors: colors, isFocusedPane: mine,
@@ -68,6 +82,10 @@ struct SourceEditorView: View {
             painter.instances = instances
             painter.coverage = coverage
             painter.renameEdited = renameEdited
+            painter.review = review
+            painter.authors = authors
+            painter.authorsSelected = authorsSelected
+            painter.authorsHovered = authorsHovered
             MinimapLandmarkState.of(c).issues = issues   // the minimap's issue marks (P-072)
             painter.draw(&ctx, size: size)
             PaneRestore.frameDrawn(c)   // a restored pane's first line (W7.1)
@@ -76,6 +94,7 @@ struct SourceEditorView: View {
             .contentShape(Rectangle())
             .background { WindowOriginReader(controller: c) }
             .overlay { EditorOverlayLayer(controller: c, model: model, isFocusedPane: mine) }   // CompletionListOverlay.swift (P-206, P-085)
+            .overlay { if mine { ChangeBarMenuLayer(model: model, controller: c) } }   // P-135 (CodeReviewViews.swift)
             #if os(Linux)
             .textSurfacePointer { e in
                 switch e {
@@ -85,7 +104,8 @@ struct SourceEditorView: View {
                     // ⌥-click: Quick Help; ⌘- or Ctrl-click: Jump to Definition
                     // (on a breakpoint: its editor).
                     if let m = c.connection?.pointerModifiers, DebugGutter.commandClick(p, modifiers: m, controller: c, model: model)
-                        || SymbolClick.handle(p, modifiers: m, controller: c, model: model) { return }
+                        || (!synthetic && SymbolClick.handle(p, modifiers: m, controller: c, model: model)) { return }
+                    if !synthetic, EditorColumnsClick.handle(p, controller: c, model: model) { return }   // P-135, P-073 (CodeReviewViews.swift)
                     if c.ribbonPress(p) { return }   // the folding ribbon (+Folding.swift)
                     c.pointerChanged(start: p, location: p, time: t, shift: c.connection?.pointerModifiers.contains(.shift) ?? false)
                 case .moved(let p, _): c.pointerChanged(start: p, location: p, time: 0, shift: false)
@@ -116,9 +136,10 @@ struct SourceEditorView: View {
                     model.runTests(atLine: line)
                     return true
                 }
-                c.onActivity = { [weak model] in model?.caretMoved() }
+                c.onActivity = { [weak model] in model?.caretMoved(); model?.debug.dataTips.editorActivity() }   // P-124
                 model.updateCaretSymbol()
                 c.onEscape = { [weak bar, weak model] in
+                    if model?.debug.closeDataTipOnEscape() == true { return true }   // P-124 (DataTipView.swift)
                     if let model, model.languageFeatures.popover != nil {
                         model.dismissQuickHelp()
                         return true
@@ -141,7 +162,9 @@ struct SourceEditorView: View {
             }
             .onContinuousHover { phase in
                 DebugGutter.hover(phase, controller: c, model: model)
+                DataTipHover.hover(phase, controller: c, model: model)   // P-124 (DataTipView.swift)
                 if case .active(let p) = phase { c.ribbonHover(at: p) } else { c.ribbonHover(at: nil) }
+                if !synthetic { EditorColumnsClick.hover(phase, controller: c, model: model) }   // P-073
             }
             .contextMenu {
                 // A breakpoint under the pointer: its own menu (DebugEditors.swift).
@@ -247,6 +270,13 @@ struct SourceEditorPainter {
     var instances: [NSRange] = []
     /// Editor ▸ Code Coverage's counts by 1-based line (+Guides.swift).
     var coverage: [Int: Int] = [:]
+    /// Code Review's tints and removed lines (+CodeReview.swift).
+    var review: CodeReviewPaint?
+    /// Editor ▸ Authors' blocks (+Authors.swift).
+    var authors: [AuthorsColumn.Entry]?
+    /// The selected commit's blocks and the block under the pointer (first lines).
+    var authorsSelected: Set<Int> = []
+    var authorsHovered: Int?
 
     func font(_ c: SourceEditorController) -> Font { ShellFonts.editor(c.fontSize) }
 
@@ -294,10 +324,12 @@ struct SourceEditorPainter {
             if let i = issues[n + 1] {
                 let x = CGFloat(EditorAnnotationLook.tintStart)
                 ctx.fill(Path(CGRect(x: x, y: top(n), width: size.width - x, height: lh)),
-                         with: .color(hex(EditorAnnotationLook.tint(error: i.isError, dark: colors.dark))))
+                         with: .color(hex(i.isTestFailure ? EditorAnnotationLook.testFailureTint(dark: colors.dark)
+                                                           : EditorAnnotationLook.tint(error: i.isError, dark: colors.dark))))
             }
         }
         drawMarkRules(&ctx, lines: shown, width: size.width)   // P-055 (+Folding)
+        drawCodeReview(&ctx, lines: shown, width: size.width)   // P-067, P-135 (+CodeReview.swift)
         DebugGutter.drawStoppedLine(&ctx, debug, lines: lines, top: top, lineHeight: lh, width: size.width)
 
         // Find matches.
@@ -415,6 +447,7 @@ struct SourceEditorPainter {
             }
         }
         drawGutterTints(&ctx, lines: shown)   // P-072, P-055 in the gutter (+Folding)
+        drawCodeReviewGutter(&ctx, lines: shown)   // P-135 (+CodeReview.swift)
         let numberFont = Font.system(size: CGFloat(EditorMetrics.lineNumberFontSize(sourceSize: Double(c.fontSize)))).monospacedDigit()
         drawRibbon(&ctx, lines: shown)   // P-060 (+Folding)
         for n in shown {
@@ -434,6 +467,7 @@ struct SourceEditorPainter {
         }
         drawChangeBars(&ctx, lines: lines)
         drawCoverage(&ctx, lines: lines)   // +Guides.swift (P-065)
+        drawAuthorsColumn(&ctx, size: size)   // P-073 (+Authors.swift)
         drawStickyLines(&ctx, size: size)   // #58 (+Sticky.swift)
 
         drawCompletionList(&ctx, size: size)   // CompletionListOverlay.swift (P-081)
@@ -452,31 +486,38 @@ struct SourceEditorPainter {
         return Path(roundedRect: CGRect(x: start, y: y, width: max(0, end - start), height: c.lineHeight), cornerRadius: r)
     }
 
-    /// A test's diamond: outlined before a run, green with a check when it
-    /// passed, red with a cross when it failed.
+    /// A test mark (P-118, `TestMarkStyle`, as the AppKit gutter): a
+    /// 17 × 18 diamond, green with a check mark, red with a cross, hollow
+    /// before a run.
     private func drawDiamond(_ ctx: inout GraphicsContext, status: TestOutcome.Status?, center p: CGPoint) {
-        let r: CGFloat = 6.5
+        func pt(_ u: (x: Double, y: Double)) -> CGPoint {
+            let q = TestMarkStyle.point(u, center: (Double(p.x), Double(p.y)))
+            return CGPoint(x: q.x, y: q.y)
+        }
         var shape = Path()
-        shape.move(to: CGPoint(x: p.x, y: p.y - r))
-        shape.addLine(to: CGPoint(x: p.x + r, y: p.y))
-        shape.addLine(to: CGPoint(x: p.x, y: p.y + r))
-        shape.addLine(to: CGPoint(x: p.x - r, y: p.y))
+        let corners = TestMarkStyle.diamond(center: (Double(p.x), Double(p.y))).map { CGPoint(x: $0.x, y: $0.y) }
+        shape.move(to: corners[0])
+        for q in corners.dropFirst() { shape.addLine(to: q) }
         shape.closeSubpath()
         switch status {
         case .passed?, .failed?:
-            ctx.fill(shape, with: .color(status == .passed ? colors.success : colors.error))
+            let rgb = status == .passed ? TestMarkStyle.passedRGB : TestMarkStyle.failedRGB
+            ctx.fill(shape, with: .color(Color(red: rgb.0, green: rgb.1, blue: rgb.2)))
             var mark = Path()
             if status == .passed {
-                mark.move(to: CGPoint(x: p.x - 2.6, y: p.y))
-                mark.addLine(to: CGPoint(x: p.x - 0.6, y: p.y + 2))
-                mark.addLine(to: CGPoint(x: p.x + 2.8, y: p.y - 2))
+                let pts = TestMarkStyle.check.map(pt)
+                mark.move(to: pts[0])
+                for q in pts.dropFirst() { mark.addLine(to: q) }
             } else {
-                mark.move(to: CGPoint(x: p.x - 2.2, y: p.y - 2.2)); mark.addLine(to: CGPoint(x: p.x + 2.2, y: p.y + 2.2))
-                mark.move(to: CGPoint(x: p.x + 2.2, y: p.y - 2.2)); mark.addLine(to: CGPoint(x: p.x - 2.2, y: p.y + 2.2))
+                for (a, b) in TestMarkStyle.cross {
+                    mark.move(to: pt(a))
+                    mark.addLine(to: pt(b))
+                }
             }
-            ctx.stroke(mark, with: .color(.white), lineWidth: 1.5)
+            ctx.stroke(mark, with: .color(.white), style: StrokeStyle(lineWidth: CGFloat(TestMarkStyle.strokeWidth), lineCap: .round, lineJoin: .round))
         default:
-            ctx.stroke(shape, with: .color(palette.lineNumber.color), lineWidth: 1.2)
+            ctx.stroke(shape, with: .color(palette.lineNumber.color),
+                       style: StrokeStyle(lineWidth: CGFloat(TestMarkStyle.outlineWidth), lineJoin: .round))
         }
     }
 
@@ -486,7 +527,7 @@ struct SourceEditorPainter {
         guard let first = lines.first, let last = lines.last, !changes.isEmpty else { return }
         let c = controller
         let lh = c.lineHeight
-        // P-072: at x 3–7 of the editor, an outline over a fill.
+        // P-072, P-135: at x 3–8 of the editor, an edge over a fill.
         let x = CGFloat(EditorAnnotationLook.changeBarX), w = CGFloat(EditorAnnotationLook.changeBarWidth)
         let radius = CGFloat(EditorAnnotationLook.changeBarCorner)
         func top(_ n: Int) -> CGFloat { c.lineTop(n) - c.top }
@@ -499,7 +540,7 @@ struct SourceEditorPainter {
             let a = r.firstLine - 1
             if r.kind == .deleted {
                 guard a >= first, a <= last + 1 else { continue }
-                bar(CGRect(x: x - 1, y: top(a) - 2, width: w + 2, height: 4), staged: r.staged)
+                bar(CGRect(x: x, y: top(a) - w / 2, width: w, height: w), staged: r.staged)   // a circle (§11)
                 continue
             }
             let z = a + max(r.lineCount, 1) - 1

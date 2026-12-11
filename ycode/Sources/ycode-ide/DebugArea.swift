@@ -36,15 +36,22 @@ struct DebugArea: View {
                     .focusable()
                     .focused($consoleFocus, equals: .output)
                     .shellTarget("console output")
-                    if model.debug.isDebugging { prompt(c) }
+                    if model.debug.isDebugging {
+                        // §8: the history's 1-point divider, then the prompt.
+                        Rectangle().fill(DebugGutter.color(DebugAreaLook.historyDivider(dark: c.dark)))
+                            .frame(height: CGFloat(DebugAreaLook.historyDividerWidth))
+                            .shellTarget("console divider")
+                        prompt(c)
+                    }
                     // Quick Look, the output options, the filter, Clear and
                     // the halves' toggles, as the AppKit bar (parity §6).
                     bar(c) {
                         QuickLookButton(text: { model.debug.selectedConsoleRowValue?.text ?? shownLines.last { !$0.isEmpty } }, target: "console quick look")
                         ConsoleOptionsMenu(model: model)   // DebugChrome.swift
                         FilterField(text: $consoleSearch, colors: c)
-                            .frame(maxWidth: .infinity)
+                            .frame(width: CGFloat(DebugAreaLook.barFilterSize.width), height: CGFloat(DebugAreaLook.barFilterHeight))   // §8 width; the height fits the bar
                             .shellTarget("console search")
+                        Spacer(minLength: 0)
                         Button { model.clearConsole() } label: {
                             Image(systemName: "trash").font(.system(size: 15)).foregroundStyle(c.barIcon)
                         }
@@ -84,15 +91,20 @@ struct DebugArea: View {
         }
     }
 
-    /// The `(lldb)` command line (as `ConsolePrompt`, with the focus
-    /// Activate Console moves into it).
+    /// The `(lldb) ` command line (as `ConsolePrompt`, with the focus
+    /// Activate Console moves into it): while paused on a #305833 band with
+    /// #E8F9E8 text (§8).
     func prompt(_ c: ShellColors) -> some View {
         let d = model.debug
+        let paused = d.isPaused
+        let text = paused ? DebugGutter.color(DebugAreaLook.promptText(dark: c.dark)) : c.secondaryLabel
         return HStack(spacing: 6) {
-            Text(verbatim: "(lldb)").font(.system(size: 11, weight: .bold, design: .monospaced)).foregroundStyle(c.secondaryLabel)
-            TextField("", text: Binding(get: { d.consoleInput }, set: { d.consoleInput = $0 }))
+            Text(verbatim: DebugAreaLook.prompt.trimmingCharacters(in: .whitespaces))
+                .font(.system(size: 11, weight: .bold, design: .monospaced)).foregroundStyle(text)
+            TextField(DebugAreaLook.promptPlaceholder, text: Binding(get: { d.consoleInput }, set: { d.consoleInput = $0 }))
                 .textFieldStyle(.plain)
                 .font(.system(size: 11, design: .monospaced))
+                .foregroundStyle(paused ? text : c.label)
                 .onSubmit { d.submitConsoleLine() }
                 .onKeyPress(.upArrow) { d.consoleHistory(older: true); return .handled }
                 .onKeyPress(.downArrow) { d.consoleHistory(older: false); return .handled }
@@ -100,7 +112,11 @@ struct DebugArea: View {
                 .shellTarget("console input")
         }
         .padding(.horizontal, 6)
-        .frame(height: 20)
+        .frame(height: CGFloat(DebugAreaLook.promptBandHeight))
+        .background {
+            if paused { Rectangle().fill(DebugGutter.color(DebugAreaLook.promptBand(dark: c.dark))) }
+        }
+        .shellTarget(paused ? "console prompt paused" : "console prompt")
     }
 
     /// Whether the console shows the run's output (rows that can be

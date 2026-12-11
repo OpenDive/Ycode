@@ -78,6 +78,7 @@ extension WorkspaceShellModel {
         let p = panes
         let path = document?.path
         if p.panes[p.focused].path != path { p.panes[p.focused].path = path }
+        syncAssistantPane()   // the assistant follows (P-067, ShellAssistantEditor.swift)
     }
 
     /// Adds a pane after the focused one (side by side or below; the first

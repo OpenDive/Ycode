@@ -78,8 +78,10 @@ struct MergeOverlayLayer: View {
         .allowsHitTesting(isActive)
         .onAppear {
             scm.openExternally = { [weak app] url in app?.openExternally(url) }
+            scm.reduceMotion = reduceMotion   // commit mode's entrance (P-133)
             sync()
         }
+        .onChange(of: reduceMotion) { _, v in scm.reduceMotion = v }
         .onChange(of: scm.mergeAlert) { _, _ in sync() }
         .onChange(of: scm.isMerging) { _, _ in sync() }
         .onChange(of: scm.conflictEditor.map { ObjectIdentifier($0) }) { _, _ in sync() }

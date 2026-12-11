@@ -45,38 +45,48 @@ public enum DebugNavigatorRows {
         let gauges = !showGauges ? [] : process.gauges.rows.map { title, value -> OutlineItem in
             let symbol = ["CPU": "cpu", "Memory": "memorychip", "Energy Impact": "bolt", "Disk": "internaldrive", "Network": "network"][title] ?? "gauge"
             let g = OutlineItem(title: title, symbol: symbol, tint: .secondaryLabelColor)
+            // P-128: 33-point rows (§8) with a sparkline; Energy Impact as text.
             g.badge = value
-            if title == "Energy Impact" { g.level = process.gauges.energyLevel }
+            g.rowHeight = CGFloat(DebugNavigatorLayout.gaugeRowHeight)
+            g.sparkline = process.history.series(title)
             return g
         }
         let root = OutlineItem(title: process.product + (process.pid.map { "  PID \($0)" } ?? ""), symbol: "app.dashed", children: gauges + body)
-        root.rowButtons = processRowButtons
+        root.rowButtons = processRowButtons(gaugesShown: showGauges)
         return [root]
     }
 
-    /// The process row's two buttons at its right (reference-ui-4.md §5.3,
-    /// D3): (symbol, tooltip, action sent up the responder chain). Their
-    /// reference functions were not observed; Ycode's are Pause/Continue
-    /// and Stop.
-    public static let processRowButtons: [(symbol: String, toolTip: String, action: String)] = [
-        ("pause.circle", "Pause or continue the process", "pauseOrContinue:"),
-        ("stop.circle", "Stop the process", "stopProduct:"),
+    /// The process row's two controls at its right (P-128, §8): the gauge
+    /// toggle "Hide Debug Gauges" and the "View Process by Thread" pop-up
+    /// (help "View process in different ways") (symbol, help, the
+    /// navigator's action; the names are `processRowButtonNames`).
+    public static func processRowButtons(gaugesShown: Bool) -> [(symbol: String, toolTip: String, action: String)] {
+        [("gauge.with.dots.needle.33percent", DebugNavigatorLayout.gaugeToggleToolTip(shown: gaugesShown), "toggleDebugGauges:"),
+         ("list.bullet.indent", DebugNavigatorLayout.processViewHelp, "showDebugProcessViewMenu:")]
+    }
+    public static let processRowButtons = processRowButtons(gaugesShown: true)
+    /// The pop-up's name (accessibility title); the toggle's is its help.
+    public static let processRowButtonNames: [String: String] = [
+        "showDebugProcessViewMenu:": DebugNavigatorLayout.ProcessView.byThread.rawValue,
     ]
 
-    /// Frame rows: user frames (person icon), a dotted separator, the
-    /// first system frame of each collapsed run greyed.
+    /// Frame rows, compressed (P-128, §8): 22-point rows, user frames
+    /// (person icon), a 2-point dotted separator where frames are left out,
+    /// then the outermost frame dimmed (`DebugPresentation.compressedFrames`).
     public static func frameItems(_ frames: [StackFrame]) -> [OutlineItem] {
-        DebugPresentation.groupFrames(frames).map { row in
+        DebugPresentation.compressedFrames(frames).map { row in
             switch row {
             case .separator:
-                let s = OutlineItem(title: "┈┈┈┈┈┈┈┈┈┈┈┈", symbol: "ellipsis", tint: .tertiaryLabelColor)
+                let s = OutlineItem(title: "", symbol: "ellipsis", tint: .tertiaryLabelColor)
                 s.isSeparator = true
                 s.dimmed = true
+                s.rowHeight = CGFloat(DebugNavigatorLayout.separatorRowHeight)
                 return s
             case .frame(let i, let f, let user):
                 let item = OutlineItem(title: "\(i) \(f.name)", symbol: user ? "person.fill" : "cpu",
                                        tint: user ? .controlAccentColor : .secondaryLabelColor, path: f.file, line: f.line, frameID: f.id)
-                item.dimmed = !user
+                item.dimmed = DebugNavigatorLayout.isDimmed(index: i, count: frames.count, user: user)
+                item.rowHeight = CGFloat(DebugNavigatorLayout.frameRowHeight)
                 return item
             }
         }
@@ -88,7 +98,8 @@ public enum DebugNavigatorRows {
             let user = DebugPresentation.isUserFrame(f)
             let item = OutlineItem(title: "\(i) \(f.name)", symbol: user ? "person.fill" : "cpu",
                                    tint: user ? .controlAccentColor : .secondaryLabelColor, path: f.file, line: f.line, frameID: f.id)
-            item.dimmed = !user
+            item.dimmed = DebugNavigatorLayout.isDimmed(index: i, count: frames.count, user: user)
+            item.rowHeight = CGFloat(DebugNavigatorLayout.frameRowHeight)
             return item
         }
     }
@@ -103,10 +114,18 @@ public enum DebugNavigatorRows {
     }
 
     /// The "+" menu's kinds, in order.
-    public static let addKinds: [(String, NavigatorAreaController.NewBreakpointKind)] = [
-        ("Swift Error Breakpoint", .swiftError), ("Exception Breakpoint…", .exception), ("Symbolic Breakpoint…", .symbolic),
-        ("Runtime Issue Breakpoint…", .runtimeIssue), ("Constraint Error Breakpoint", .constraintError), ("Test Failure Breakpoint", .testFailure),
-    ]
+    /// One table for both IDEs: `BreakpointAddKind` (L-168).
+    public static let addKinds: [(String, NavigatorAreaController.NewBreakpointKind)] = BreakpointAddKind.allCases.map { k in
+        let kind: NavigatorAreaController.NewBreakpointKind = switch k {
+        case .swiftError: .swiftError
+        case .exception: .exception
+        case .symbolic: .symbolic
+        case .runtimeIssue: .runtimeIssue
+        case .constraintError: .constraintError
+        case .testFailure: .testFailure
+        }
+        return (k.title, kind)
+    }
 
     /// Root "<project>  n Breakpoint(s)", the exception, symbolic and
     /// watchpoint groups, then one group per file with rows "symbol  line",
@@ -118,14 +137,19 @@ public enum DebugNavigatorRows {
         var groups: [OutlineItem] = []
         if !store.exceptionFilters.isEmpty && !filter.customizedOnly {
             groups.append(OutlineItem(title: "Exception Breakpoints", symbol: "exclamationmark.octagon", children: store.exceptionFilters.map {
-                OutlineItem(title: exceptionNames[$0] ?? $0, symbol: "tag.fill", tint: Theme.breakpointColor)
+                let item = OutlineItem(title: exceptionNames[$0] ?? $0, symbol: "tag.fill",
+                                       tint: Theme.breakpointColor.withAlphaComponent(store.isEnabled(.exception(filter: $0)) == true && store.isActive ? 1 : 0.35))
+                item.breakpointRef = .exception(filter: $0)
+                return item
             }))
         }
         let symbolic = store.symbolic.filter { (!filter.enabledOnly || $0.isEnabled) && (!filter.customizedOnly || !$0.condition.isEmpty) }
         if !symbolic.isEmpty {
-            groups.append(OutlineItem(title: "Symbolic Breakpoints", symbol: "function", children: symbolic.map {
-                OutlineItem(title: $0.condition.isEmpty ? $0.name : "\($0.name) [\($0.condition)]", symbol: "tag.fill",
-                            tint: Theme.breakpointColor.withAlphaComponent($0.isEnabled && store.isActive ? 1 : 0.35))
+            groups.append(OutlineItem(title: "Symbolic Breakpoints", symbol: "function", children: symbolic.map { s in
+                let item = OutlineItem(title: s.condition.isEmpty ? s.name : "\(s.name) [\(s.condition)]", symbol: "tag.fill",
+                                       tint: Theme.breakpointColor.withAlphaComponent(s.isEnabled && store.isActive ? 1 : 0.35))
+                item.breakpointRef = store.symbolic.firstIndex(of: s).map { .symbolic(index: $0) }
+                return item
             }))
         }
         if !filter.customizedOnly { groups += watchpoints }
@@ -136,14 +160,14 @@ public enum DebugNavigatorRows {
         for file in byFile.keys.sorted() {
             let rows = byFile[file]!.sorted { $0.line < $1.line }.map { b -> OutlineItem in
                 let sym = symbolAt(b.file, b.line)
-                let base = sym.map { "\($0.name)  \(b.line)" } ?? "line \(b.line)"
-                let item = OutlineItem(title: b.condition.isEmpty ? base : "\(base) [\(b.condition)]",
+                let item = OutlineItem(title: BreakpointRowText.title(b, symbol: sym),
                                        symbol: sym?.method == true ? "m.square.fill" : (sym == nil ? "tag.fill" : "f.square.fill"),
                                        tint: Theme.breakpointColor.withAlphaComponent(b.isEnabled && store.isActive ? 1 : 0.35),
                                        path: b.file, line: b.line)
                 let key = "\(b.file):\(b.line)"
                 item.detail = "ID " + (ids[key] ?? "\(ordinals[key] ?? 0).1")
                 item.enabledMarker = b.isEnabled
+                item.breakpointRef = .line(file: b.file, line: b.line)
                 return item
             }
             groups.append(OutlineItem(title: URL(fileURLWithPath: file).lastPathComponent, symbol: "doc.text", children: rows))

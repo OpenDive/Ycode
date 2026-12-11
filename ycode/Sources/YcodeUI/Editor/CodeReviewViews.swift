@@ -20,6 +20,11 @@ public final class CodeReviewState {
     /// nil they sit along the editor's bottom edge.
     var host: ((CodeReviewBar?) -> Void)?
     let bar = CodeReviewBar()
+    /// The removed lines drawn above the new ones (P-135).
+    public internal(set) var blocks: [CodeReviewInline.Block] = []
+    /// The opening's progress, 0…1 (`CodeReviewInline.openingProgress`).
+    public internal(set) var opening: Double = 1
+    var openingTask: Task<Void, Never>?
 }
 
 /// "‹ N changes ›", then the left source, a swap button and the right source.
@@ -249,6 +254,7 @@ extension SourceEditorController {
         review.inlineShown = true
         refreshInlineComparison()
         installReviewBar()
+        startReviewOpening()
     }
 
     public func hideInlineComparison() {
@@ -256,6 +262,11 @@ extension SourceEditorController {
         review.inlineShown = false
         review.changes = []
         review.current = nil
+        review.blocks = []
+        review.openingTask?.cancel()
+        review.openingTask = nil
+        review.opening = 1
+        applyReviewGaps()
         textView.reviewMarks = [:]
         gutter.marks.changes = [:]
         removeReviewBar()
@@ -270,6 +281,8 @@ extension SourceEditorController {
         guard review.inlineShown else { return }
         let rows = LineDiff.sideBySide(LineDiff.diff(LineDiff.lines(review.baseline), LineDiff.lines(textView.string)))
         review.changes = CodeReviewModel.changes(rows)
+        review.blocks = CodeReviewInline.blocks(changes: review.changes, baseline: review.baseline, lineCount: LineDiff.lines(textView.string).count)
+        applyReviewGaps()
         let marks = CodeReviewModel.lineMarks(review.changes)
         textView.reviewMarks = marks
         gutter.marks.changes = marks
@@ -335,18 +348,117 @@ extension SourceEditorController {
 }
 
 extension SourceTextView {
-    /// Inline Code Review tints (drawn before the text).
+    /// Inline Code Review's bands (drawn before the text, full width) and
+    /// each change's removed lines in the room above its new ones (P-135,
+    /// `CodeReviewInline`). Nothing fades: the rows open in steps.
     func drawReviewMarks(in rect: NSRect) {
+        let dark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        let inserted = NSColor(editorHex: CodeReviewInline.insertedBand(dark: dark))
         for (line, kind) in reviewMarks {
             guard let r = lineRect(line), r.intersects(rect) else { continue }
             if kind == .removed {
-                NSColor.systemRed.withAlphaComponent(0.7).setFill()
-                NSRect(x: r.minX, y: r.minY, width: r.width, height: 1.5).fill()
+                // A removal with its lines shown above needs no marker.
+                if owner?.review.blocks.contains(where: { $0.beforeLine == line }) == true { continue }
+                NSColor(editorHex: CodeReviewInline.deletedBand(dark: dark)).setFill()
+                NSRect(x: r.minX, y: r.minY, width: r.width, height: 2).fill()
             } else {
-                (kind == .added ? NSColor.systemGreen : NSColor.systemBlue).withAlphaComponent(0.10).setFill()
+                inserted.setFill()
                 r.fill()
             }
         }
+        drawRemovedBlocks(in: rect, dark: dark)
+        drawAuthorBoundaries(in: rect, dark: dark)   // P-073, AuthorsColumnView.swift
+    }
+
+    /// The removed lines above `block.beforeLine`, in the gap its paragraph
+    /// leaves (`SourceEditorController.applyReviewGaps`), with no line
+    /// numbers and no label.
+    func drawRemovedBlocks(in rect: NSRect, dark: Bool) {
+        guard let owner, !owner.review.blocks.isEmpty else { return }
+        let lh = Theme.lineHeight
+        let font = Theme.font
+        let textAttrs: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: NSColor.secondaryLabelColor]
+        let x0 = textContainerOrigin.x + (textContainer?.lineFragmentPadding ?? 0)
+        for block in owner.review.blocks {
+            // A removal at the end sits below the last line (in the room
+            // after its paragraph), the others above their line.
+            guard let r = lineRect(block.afterLastLine ? block.beforeLine - 1 : block.beforeLine) else { continue }
+            let rows = (CGFloat(block.lines.count) * CGFloat(owner.review.opening)).rounded(.up)
+            guard rows > 0 else { continue }
+            let h = lh * rows
+            let box = NSRect(x: 0, y: block.afterLastLine ? r.maxY : r.minY - h, width: bounds.width, height: h)
+            guard box.intersects(rect) else { continue }
+            NSColor(editorHex: CodeReviewInline.deletedBand(dark: dark)).setFill()
+            box.fill()
+            for (i, text) in block.lines.prefix(Int(rows)).enumerated() {
+                let y = box.minY + CGFloat(i) * lh + (lh - font.ascender + font.descender) / 2
+                (text as NSString).draw(at: NSPoint(x: x0, y: y), withAttributes: textAttrs)
+            }
+        }
+    }
+}
+
+extension SourceEditorController {
+    /// The room above each block's line: its paragraph's spacing before
+    /// (`textContentStorage(_:textParagraphWith:)`), as many rows as the
+    /// block has lines, growing with the opening.
+    func applyReviewGaps() {
+        var gaps: [Int: CGFloat] = [:], after: [Int: CGFloat] = [:]
+        let lh = Theme.lineHeight
+        for b in review.blocks {
+            let h = (lh * CGFloat(b.lines.count) * CGFloat(review.opening)).rounded()
+            if b.afterLastLine {
+                // The room after the last line's paragraph (its spacing after).
+                guard let r = textView.lineIndex.range(ofLine: b.beforeLine - 1) else { continue }
+                after[r.location, default: 0] += h
+                continue
+            }
+            guard let r = textView.lineIndex.range(ofLine: b.beforeLine) else { continue }
+            gaps[r.location, default: 0] += h
+        }
+        guard gaps != reviewGapSnapshot || after != reviewGapAfterSnapshot else { return }
+        reviewGapSnapshot = gaps
+        reviewGapAfterSnapshot = after
+        guard let ts = textView.textStorage, ts.length > 0 else { return }
+        // The content storage asks for every paragraph again.
+        ts.beginEditing()
+        ts.edited(.editedAttributes, range: NSRange(location: 0, length: ts.length), changeInLength: 0)
+        ts.endEditing()
+        textView.needsDisplay = true
+        gutter.needsDisplay = true
+    }
+
+    /// Code Review opens in the reference's steps (P-135,
+    /// `CodeReviewInline.openingProgress`): nothing until +179 ms, half at
+    /// +195 ms, settled at +437 ms; no slide or fade.
+    func startReviewOpening() {
+        review.openingTask?.cancel()
+        review.opening = 0
+        applyReviewGaps()
+        textView.needsDisplay = true
+        let start = Date()
+        review.openingTask = Task { @MainActor [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 8_000_000)
+                guard let self, !Task.isCancelled else { return }
+                let p = CodeReviewInline.openingProgress(elapsed: Date().timeIntervalSince(start))
+                if p != self.review.opening {
+                    self.review.opening = p
+                    self.applyReviewGaps()
+                    self.textView.needsDisplay = true
+                }
+                if p >= 1 { self.review.openingTask = nil; return }
+            }
+        }
+    }
+
+    /// Ends the opening at once (tests, and a second Code Review).
+    public func finishReviewOpening() {
+        review.openingTask?.cancel()
+        review.openingTask = nil
+        review.opening = 1
+        applyReviewGaps()
+        textView.needsDisplay = true
     }
 }
 

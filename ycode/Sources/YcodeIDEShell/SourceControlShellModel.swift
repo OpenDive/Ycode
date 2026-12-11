@@ -41,6 +41,8 @@ public final class SourceControlShellModel {
         case renameBranch(String, to: String)
         case deleteBranch(String, force: Bool)
         case merge(String)
+        /// Merge into Branch… (P-136): check out the branch, merge the old current one into it.
+        case mergeInto(String)
         case rebase(String)
         case push(branch: String?)
         case pull(branch: String?)
@@ -81,7 +83,7 @@ public final class SourceControlShellModel {
     /// Repositories groups after Branches (navigators.md round 3 §2).
     public var collapsed: Set<String> = RepositoriesViewStyle.initiallyCollapsed
     /// The selected navigator row's id.
-    public private(set) var selection: String?
+    public internal(set) var selection: String?
     /// The commit editor or a history, over the editor area.
     public internal(set) var pane: Pane?
     /// The merge sheet while it is up (`SourceControlShellModel+Conflicts.swift`).
@@ -102,6 +104,21 @@ public final class SourceControlShellModel {
     public var confirmation: SourceControlConfirmation?
     /// Integrate ▸ Commit…'s sheet.
     public var commitSheet: CommitSheet?
+    /// Commit mode asks the window to show the Source Control navigator.
+    @ObservationIgnored public var showNavigatorPane: (() -> Void)?
+    /// Bumped when the message field should take the keyboard (commit mode).
+    public internal(set) var messageFocusRequests = 0
+    /// Commit mode's entrance (P-133, `+CommitMode.swift`): the last step
+    /// shown; `.cards` when no entrance runs.
+    public internal(set) var entranceShown: CommitMode.EntranceStep = .cards
+    /// The steps taken and when (milliseconds after the command; tests).
+    @ObservationIgnored public internal(set) var entranceLog: [(step: CommitMode.EntranceStep, milliseconds: Double)] = []
+    @ObservationIgnored var entranceTask: Task<Void, Never>?
+    /// The system's Reduce Motion (the window sets it from the environment).
+    @ObservationIgnored public var reduceMotion = false
+    /// The commit details popover while it is open (P-093, P-073;
+    /// `WorkspaceShellModel+CommitDetails.swift`).
+    public internal(set) var commitDetails: CommitDetailsState?
 
     // Commit editor.
     public var message = ""
@@ -138,6 +155,12 @@ public final class SourceControlShellModel {
     public private(set) var changeRegionsPath: String?
     public private(set) var changeRegions: [SourceChangeRegion] = []
     @ObservationIgnored private var baselines: [String: (index: String?, head: String?)] = [:]
+    /// Code Review on the focused file (P-067, ShellCodeReview.swift).
+    public let review = ShellCodeReview()
+    /// Editor ▸ Authors (P-073, ShellAuthors.swift).
+    public let authors = ShellAuthors()
+    /// The history's diff cards that are closed (P-134; paths).
+    public var collapsedCommitDiffs: Set<String> = []
 
     // Background work.
     @ObservationIgnored private var known: GitRepository??
@@ -225,8 +248,9 @@ public final class SourceControlShellModel {
 
     public var hasStagedChanges: Bool { snapshot.changes.contains(where: \.isStaged) }
     public var hasRemote: Bool { !snapshot.remotes.isEmpty }
+    /// P-133: a message and staged changes (or Amend on), `CommitMode.commitEnabled`.
     public var canCommit: Bool {
-        busy == nil && !message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && (!snapshot.changes.isEmpty || amend)
+        busy == nil && CommitMode.commitEnabled(message: message, hasStagedChanges: hasStagedChanges, amend: amend)
     }
 
     /// History rows in scope and matching the filter.
@@ -402,7 +426,7 @@ public final class SourceControlShellModel {
                                                      choices: [.init(title: "Remove", isDestructive: true, action: .removeRemote(r))])
         case .resolveConflicts(let p): showConflictEditor(path: p)
         case .markResolved(let p): perform(.markResolved([p]))
-        case .mergeInto, .newHostedRemote, .viewOnHost, .exportStash: chooseMore(action)
+        case .mergeInto, .newHostedRemote, .viewOnHost, .exportStash, .currentLocation, .mergeFromBranch, .mergeIntoBranch: chooseMore(action)
         }
     }
 
@@ -436,7 +460,7 @@ public final class SourceControlShellModel {
         case .push, .pushTag, .deleteRemoteBranch: "Pushing…"
         case .pull: "Pulling…"
         case .fetch: "Fetching…"
-        case .merge: "Merging…"
+        case .merge, .mergeInto: "Merging…"
         case .rebase: "Rebasing…"
         case .checkout: "Checking out…"
         case .cherryPick: "Cherry-picking…"
@@ -474,6 +498,7 @@ public final class SourceControlShellModel {
             case .renameBranch(let a, let b): try repo.renameBranch(a, to: b)
             case .deleteBranch(let b, let force): try repo.deleteBranch(b, force: force)
             case .merge(let r): return result(try repo.merge(r))
+            case .mergeInto(let target): return result(try repo.mergeCurrent(into: target))
             case .rebase(let r): return result(try repo.rebase(onto: r))
             case .push(let branch):
                 guard let b = branch ?? current else { throw GitRepository.GitError(description: "Check out a branch to push it.") }
@@ -589,7 +614,7 @@ public final class SourceControlShellModel {
     public func performIntegrate(_ selector: String) {
         let q = { (s: String) in "\u{201C}\(s)\u{201D}" }
         switch selector {
-        case "showCommitSheet:": showCommitSheet()
+        case "showCommitSheet:": enterCommitMode()   // P-133: commit mode, not the sheet
         case "scmPush:": perform(.push(branch: nil))
         case "scmPull:": perform(.pull(branch: nil))
         case "scmFetch:": perform(.fetch(remote: nil))
@@ -668,10 +693,18 @@ public final class SourceControlShellModel {
     }
 
     /// Opening a file hides the commit editor or history (the merge sheet
-    /// stays: it is modal over the window).
+    /// stays: it is modal over the window). Commit mode stays while the
+    /// file comes from a Project navigator selection (P-133,
+    /// `CommitMode.projectNavigatorSelectionLeaves`).
     public func hidePane() {
+        if openingFromProjectNavigator, !CommitMode.projectNavigatorSelectionLeaves, isInCommitMode { return }
         pane = nil
     }
+
+    /// Set while the Project navigator's selection opens a file.
+    @ObservationIgnored public var openingFromProjectNavigator = false
+
+    func trackEntrance(_ t: Task<Void, Never>) { track(t) }
 
     private func track(_ t: Task<Void, Never>) {
         loads.removeAll { $0.isCancelled }
@@ -688,7 +721,7 @@ public final class SourceControlShellModel {
                     ChangeCard(path: c.path, title: SourceControlRows.changeTitle(c.path, root: root), status: c.status, isStaged: c.isStaged,
                                lines: UnifiedDiffLines.parse(repo.diff(of: c.path, scope: scope)))
                 }
-                return (cards, repo.author(), repo.headHash().flatMap { repo.commit($0)?.message })
+                return (cards, CommitMode.committer(repo), repo.headHash().flatMap { repo.commit($0)?.message })
             }.value
             guard let self else { return }
             self.cards = cards
@@ -698,16 +731,14 @@ public final class SourceControlShellModel {
         track(t)
     }
 
-    /// The commit editor's Commit (and Commit and Push): stages everything
-    /// when nothing is staged, then commits what is staged.
+    /// The commit editor's Commit (and Commit and Push): commits what is
+    /// staged; nothing is staged on the user's behalf (P-133).
     public func commit(andPush push: Bool = false) {
         guard canCommit else { return }
         saveEditors?()
         let message = message, amend = amend
-        let stageFirst = !hasStagedChanges && !snapshot.changes.isEmpty
         enqueue("Committing…", { repo in
             guard let repo else { return nil }
-            if stageFirst { try repo.stageAll() }
             try repo.commitStaged(message: message, amend: amend)
             return nil
         }, then: { [weak self] ok in
@@ -721,6 +752,8 @@ public final class SourceControlShellModel {
 
     /// The commit editor's Stage All.
     public func stageAll() { perform(.stageAll) }
+    /// …and its Unstage All once everything is staged (P-133).
+    public func unstageAll() { perform(.unstageAll) }
 
     /// A card's discard button: asks first.
     public func askDiscard(_ path: String) {
@@ -767,9 +800,10 @@ public final class SourceControlShellModel {
         let t = Task { [weak self] in
             let detail = await Task.detached { () -> CommitDetail in
                 CommitDetail(commit: c, files: repo.files(in: c.hash).map { CommitFile(path: $0.path, status: $0.status) },
-                             branches: repo.branches(containing: c.hash))
+                             branches: repo.branches(containing: c.hash), diffs: repo.fileDiffs(in: c.hash))
             }.value
             guard let self, self.selectedCommit == hash else { return }
+            self.collapsedCommitDiffs = []   // every card open (P-134)
             self.commitDetail = detail
         }
         track(t)
@@ -815,9 +849,14 @@ public final class SourceControlShellModel {
     public func noteText(of path: String?) {
         openPath = path
         guard let path else {
+            if authors.isShown { authors.clear() }
             changeRegionsPath = nil
             changeRegions = []
             return
+        }
+        if review.path == path, let text = currentText?(path) { review.refresh(text: text) }   // Code Review follows edits (P-067)
+        if authors.isShown, let repo = repository {   // Authors follows the file and its edits (P-073)
+            authors.load(path: path, text: currentText?(path), repo: repo, gitPath: repoPath(path), delay: authors.path == path ? 0.5 : 0)
         }
         if path != changeRegionsPath {
             changeRegionsPath = path
@@ -825,6 +864,18 @@ public final class SourceControlShellModel {
             if fileHistoryPath != nil { showFileHistory(for: path) }
         }
         loadRegions(for: path, delay: 0.25)
+    }
+
+    /// The text the change bars compare with (the index, else HEAD), once
+    /// read: Discard Change returns a region to it (P-135).
+    func changeBaseline(of path: String) -> String? {
+        baselines[path].map { $0.index ?? $0.head ?? "" }
+    }
+
+    /// The change bars' baselines are read again (after Stage Change).
+    func forgetBaseline(of path: String) {
+        baselines[path] = nil
+        if changeRegionsPath == path { loadRegions(for: path) }
     }
 
     func loadRegions(for path: String, delay: Double = 0) {

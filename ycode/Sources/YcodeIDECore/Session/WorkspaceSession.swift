@@ -190,6 +190,8 @@ public final class WorkspaceSession {
     /// The remote simulator of a Ycode simulator destination (the window
     /// reads Settings ▸ Components ▸ Simulator Host), for tests run on it.
     public var remoteSimulatorForTests: (@MainActor (Destination) -> RemoteSimulator?)?
+    /// ycodebuild's environment for tests on another Ycode simulator destination (the Linux IDE's, docs/beta7/b7-simtest.md).
+    public var simulatorTestEnvironment: (@MainActor (Destination) -> [String: String]?)?
     /// The chosen build system; swift-build runs project tests through
     /// ycodebuild (TestRunnerSelection).
     public var buildSystemPreference: BuildSystemPreference = .current()
@@ -268,6 +270,18 @@ public final class WorkspaceSession {
     @discardableResult
     public func runTests(only: [DiscoveredTest] = [], withoutBuilding: Bool = false) async -> [TestOutcome] {
         stop()
+        // P-209: "Test" shows before discovery and the build start (the
+        // run's progress first, so the window does not take it for a build).
+        let progress = TestActivityProgress(subject: scheme ?? model.displayName)
+        testActivityProgress = progress
+        setActivity(.building(progress.text))
+        startGeneration &+= 1
+        let generation = startGeneration
+        await BuildStartTiming.letActivityShow()
+        guard generation == startGeneration else {
+            if testActivityProgress === progress { testActivityProgress = nil }
+            return []
+        }
         lastTestRun = TestRun(tests: only, withoutBuilding: withoutBuilding)
         // Re-read before each run so tests added since are found (testing.md §Discovery).
         discoverTests()
@@ -276,8 +290,6 @@ public final class WorkspaceSession {
         let testStarted = Date()
         // reference-ui-6.md §3.4: "Test", the build texts, "Configuring
         // Debugger Actions", then Ycode's "Testing <scheme>".
-        let progress = TestActivityProgress(subject: scheme ?? model.displayName)
-        testActivityProgress = progress
         setActivity(.building(progress.text))
         let request = model.buildRequest(scheme: scheme, destination: destination, action: withoutBuilding ? .testWithoutBuilding : .test)
         // Code coverage when the scheme's test action gathers it: SwiftPM's
@@ -289,6 +301,7 @@ public final class WorkspaceSession {
             runner.environment.merge(remote.testEnvironment) { _, new in new }
             runner.destinationOverride = RemoteSimulator.testDestination
         }
+        if let d = destination, let e = simulatorTestEnvironment?(d) { runner.environment.merge(e) { _, new in new }; runner.destinationOverride = RemoteSimulator.testDestination }
         let summary = FileManager.default.temporaryDirectory.appendingPathComponent("ycode-coverage-\(UUID().uuidString).json").path
         if runner.coverage { runner.coverageSummaryPath = summary }
         defer { try? FileManager.default.removeItem(atPath: summary) }
@@ -409,6 +422,9 @@ public final class WorkspaceSession {
     /// Which container (scope or parent) each shown variable came from.
     public private(set) var variableContainers: [String: Int] = [:]
     public private(set) var stoppedThread: Int?
+    /// Counts build and test starts (P-209: a start superseded during its
+    /// draw pause does not run).
+    var startGeneration = 0
     /// Continue To Current Line's breakpoint, removed at the next stop.
     public internal(set) var temporaryBreakpoint: (file: String, line: Int)?
     // Debugger UI state (WorkspaceSession+DebugUI.swift).
@@ -425,12 +441,19 @@ public final class WorkspaceSession {
     public internal(set) var stopAnnotation: (file: String, line: Int, text: String)?
     /// Increments on each stop (the window selects the Debug navigator once per stop).
     public internal(set) var stopCount = 0
+    /// The last stop's breakpoint ("1.1") and reason, for its annotation.
+    var lastStopHit: (id: String?, reason: String)?
     /// The last stop for which the window selected the Debug navigator.
     public var autoSelectedStop = 0
     public internal(set) var processGauges = ProcessGauges()
+    /// The gauges' last samples (the Debug navigator's sparklines).
+    public internal(set) var gaugeHistory = GaugeHistory()
     var gaugeSampler: ProcessGaugeSampler?
     var gaugeTimer: Timer?
     public private(set) var frames: [StackFrame] = []
+    /// Every thread's stack at this stop (P-129's thread submenus;
+    /// WorkspaceSession+ThreadStacks.swift).
+    public internal(set) var threadStacks: [Int: [StackFrame]] = [:]
     public private(set) var variables: [Variable] = []
     public private(set) var threads: [DebugThread] = []
     /// The frame the variables view shows (top frame when stopping).
@@ -464,7 +487,8 @@ public final class WorkspaceSession {
     public func build(_ action: BuildRequest.Action = .build) async -> BuildResult {
         let request = model.buildRequest(scheme: scheme, destination: destination, action: action)
         let engine = self.engine
-        return await performBuild(request, presentation: .init(action: action, subject: scheme ?? model.displayName), start: engine.start)
+        return await performBuild(request, presentation: .init(action: action, subject: scheme ?? model.displayName),
+                                  start: AutomaticSigningBuild.wrap({ engine.start($0) }, model: model)) // B7-AUTOPROV
     }
 
     /// The activity view's build texts (`reference-ui-6.md` §3.2); "•" is
@@ -551,14 +575,20 @@ public final class WorkspaceSession {
     func performBuild(_ request: BuildRequest, presentation p: BuildPresentation, keepsRunningApp: Bool = false,
                       start: (BuildRequest) -> BuildOperation) async -> BuildResult {
         if keepsRunningApp { currentBuild?.cancel() } else { stop() }
+        // P-209: the toolbar shows the build first, then the rest starts.
+        let started = Date()
+        setActivity(.building(p.running))
+        startGeneration &+= 1
+        let generation = startGeneration
+        await BuildStartTiming.letActivityShow()
+        // A newer build or test started during the pause: it replaces this one.
+        guard generation == startGeneration else { return BuildResult(status: .cancelled, exitCode: -1, issues: []) }
         issues = []
         issueEditState.editedSinceBuild = []
         issueEditState.compiledNames = []
         issueEditState.buildSucceeded = false
         resetBuildLog()
         notify(.issues)
-        let started = Date()
-        setActivity(.building(p.running))
         buildProgressState.seen = false
         let op = start(request)
         currentBuild = op
@@ -753,19 +783,23 @@ public final class WorkspaceSession {
             var thread = e.body["threadId"]?.int
             if thread == nil { thread = try? await client.threads().first?.id }
             stoppedThread = thread
-            await refreshStopState()
             lastStopDescription = e.body["description"]?.string ?? e.body["text"]?.string
             // lldb-dap reports watchpoint hits as reason "breakpoint" with
             // a "watchpoint N" description.
             let reason = (lastStopDescription?.hasPrefix("watchpoint") == true ? lastStopDescription : nil) ?? e.body["reason"]?.string ?? "stopped"
-            noteStop(e.body, threadID: thread, reason: reason)
-            // Ordinary stops read "Paused <product>"; others keep their
-            // reason ("Paused <product>: watchpoint N", "…: exception").
-            let plain = ["breakpoint", "step", "pause", "entry", "goto", "function breakpoint"].contains(reason)
-            // The stop that attaching to a simulator app makes is part of
-            // "Configuring Debugger Actions" (§3.3); the app is resumed.
-            if !attachingSimulatorApp {
-                setActivity(.paused(DebugPresentation.pausedTitle(runningProduct) + (plain ? "" : ": \(reason)")))
+            // The stop is recorded with its stack, before the variables:
+            // whatever shows the variables (a data tip, the navigator's
+            // selection) sees this stop's count, annotation and title.
+            await refreshStopState {
+                self.noteStop(e.body, threadID: thread, reason: reason)
+                // Ordinary stops read "Paused <product>"; others keep their
+                // reason ("Paused <product>: watchpoint N", "…: exception").
+                let plain = ["breakpoint", "step", "pause", "entry", "goto", "function breakpoint"].contains(reason)
+                // The stop that attaching to a simulator app makes is part of
+                // "Configuring Debugger Actions" (§3.3); the app is resumed.
+                if !self.attachingSimulatorApp {
+                    self.setActivity(.paused(DebugPresentation.pausedTitle(self.runningProduct) + (plain ? "" : ": \(reason)")))
+                }
             }
         case "continued":
             clearStopState()
@@ -782,16 +816,33 @@ public final class WorkspaceSession {
         }
     }
 
-    private func refreshStopState() async {
-        guard let client = debugClient, let t = stoppedThread else { return }
+    /// `record` runs once the stack and threads are read (it records the
+    /// stop), before the variables are asked for.
+    private func refreshStopState(record: () -> Void) async {
+        guard let client = debugClient, let t = stoppedThread else {
+            record()
+            return
+        }
         childrenCache = [:]
+        // The stack first: lldb-dap answers a `threads` request sent right
+        // after the first stop with the thread list it kept at launch (one
+        // thread), and the real list once it has served another request
+        // (P-128, observed with LLVM 21's lldb-dap). The list is read again
+        // after the variables in case it was still the launch-time one.
+        frames = (try? await client.stackTrace(threadID: t, levels: DebugNavigatorLayout.stackTraceLevels)) ?? []
         threads = (try? await client.threads()) ?? []
-        frames = (try? await client.stackTrace(threadID: t, levels: 50)) ?? []
         isLoadingVariables = true
+        record()
         notify(.debugState)
         await loadVariables(frameID: frames.first?.id)
+        if stoppedThread == t, let again = try? await client.threads(), again != threads {
+            threads = again
+            annotateStop(threadID: t)
+            notify(.debugState)
+        }
         await refreshWatches()
         await refreshDisassembly()
+        Task { await self.loadThreadStacks() }   // P-129: the bar's thread submenus (+ThreadStacks.swift)
     }
 
     /// Shows a frame's variables (a click in the Debug navigator).
@@ -799,6 +850,19 @@ public final class WorkspaceSession {
         guard frames.contains(where: { $0.id == id }) else { return }
         await loadVariables(frameID: id)
         // Watch expressions and the disassembly follow the selected frame.
+        await refreshWatches()
+        await refreshDisassembly()
+    }
+
+    /// Shows another thread's stack and its top frame's variables (the
+    /// debug bar's thread pop-up, P-129); stepping then acts on it.
+    public func selectThread(_ id: Int) async {
+        guard let client = debugClient, stoppedThread != nil, id != stoppedThread,
+              threads.contains(where: { $0.id == id }) else { return }
+        stoppedThread = id
+        frames = (try? await client.stackTrace(threadID: id, levels: DebugNavigatorLayout.stackTraceLevels)) ?? []
+        notify(.debugState)
+        await loadVariables(frameID: frames.first?.id)
         await refreshWatches()
         await refreshDisassembly()
     }
@@ -850,6 +914,7 @@ public final class WorkspaceSession {
         disassembly = []
         disassemblyPCIndex = nil
         frames = []
+        threadStacks = [:]
         variables = []
         threads = []
         selectedFrameID = nil
@@ -901,7 +966,7 @@ public final class WorkspaceSession {
         sentBreakpointFiles = Set(current.keys)
         _ = try? await client.setFunctionBreakpoints(breakpoints.effectiveFunctionBreakpoints)
         let known = Set(client.exceptionFilters.map(\.id))
-        _ = try? await client.setExceptionBreakpoints(filters: breakpoints.isActive ? breakpoints.exceptionFilters.filter { known.contains($0) } : [])
+        _ = try? await client.setExceptionBreakpoints(filters: breakpoints.isActive ? breakpoints.effectiveExceptionFilters.filter { known.contains($0) } : [])
     }
 
     public func appendConsole(_ s: String) { appendConsole(s, kind: .debugger) }
@@ -1143,11 +1208,10 @@ public final class WorkspaceSession {
         currentBuild?.cancel()
         if let c = debugClient {
             // The process is killed (SIGKILL, code 9), paused or running
-            // (reference-ui-6.md §7, D1).
-            if !killReported {
-                killReported = true
-                appendConsole(DebugPresentation.killedLine + "\n", kind: .debugger)
-            }
+            // (reference-ui-6.md §7, D1). "Debug session ended with code 9:
+            // killed" is written when the session ends, so it is the
+            // history's last line (`workflows-observed.md` §8).
+            killReported = true
             Task { try? await c.disconnect(terminate: true); c.close() }
         }
     }

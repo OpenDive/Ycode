@@ -75,9 +75,10 @@ public enum PreviewRenderRunner {
         p.standardOutput = pipe.childEnd
         p.standardError = pipe.childEnd
         p.standardInput = FileHandle.nullDevice
+        let exited = ProcessExit(of: p)
         do { try p.runWithSignalsUnblocked(closingChildEndsOf: pipe) } catch { return (127, "\(error)") }
         let data = pipe.fileHandleForReading.readDataToEndOfFile()
-        p.waitUntilExit()
+        exited.wait()
         return (p.terminationStatus, String(decoding: data, as: UTF8.self))
     }
 }

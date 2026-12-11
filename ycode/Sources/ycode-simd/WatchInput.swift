@@ -33,6 +33,7 @@ enum WatchInputCommand {
 
     /// The button family of a device type (DeviceButtonTable).
     static func buttonFamily(_ type: DeviceType) -> DeviceButtonTable.Family {
+        if type.family == .tv { return .tv }  // TVRemoteCommand.swift
         guard type.features.contains("com.apple.hid.digital-crown") else { return .phone }
         return .watch(actionButton: type.features.contains(DeviceType.actionButtonFeature))
     }

@@ -57,31 +57,38 @@ final class PopupBox {
 }
 
 /// Opens `content` as a pop-up below (or, for submenus, beside) the view of
-/// `ref`.
+/// `ref`; `upward`: above it (`menuPlacement(.above)`). `rowHeight`: the
+/// menu's row height when not the standard one (`menuRowHeight(_:)`).
 @MainActor
 func openPopup(services: WindowServices?, ref: NodeRef, box: PopupBox, submenu: Bool, minWidth: CGFloat? = nil,
-               over selected: Int? = nil, textInset: CGFloat = 0, offset: CGFloat? = nil,
-               onDismiss: @escaping () -> Void = {}, content: AnyView) {
+               over selected: Int? = nil, textInset: CGFloat = 0, offset: CGFloat? = nil, upward: Bool = false,
+               rowHeight: CGFloat? = nil, onDismiss: @escaping () -> Void = {}, content: AnyView) {
     guard let services, let popups = services.popups, let frame = ref.windowFrame else { return }
     if box.isOpen {
         box.handle?.dismiss()
         return
     }
+    // The pop-up's content gets its window's environment, not the
+    // control's: the row height goes with it.
+    let content = rowHeight.map { AnyView(content.environment(\._menuRowHeight, $0)) } ?? content
     if !submenu, let selected {
         // P-217 (L-222): a pop-up button's menu opens over the button with
         // its selected row on the button and that row's title on the
         // button's (macOS pop-up buttons); near the screen's edges it is
         // moved, not flipped.
-        let placed = MenuMetrics.overSelection(frame, selected: selected, textInset: textInset)
+        let placed = MenuMetrics.overSelection(frame, selected: selected, textInset: textInset,
+                                               rowHeight: rowHeight ?? MenuMetrics.rowHeight)
         box.handle = popups.presentPopup(content: content, origin: placed.origin, anchor: nil,
                                          minWidth: max(minWidth ?? 0, placed.minWidth), chrome: .menu, fallbackKeys: nil,
                                          onDismiss: onDismiss)
         return
     }
+    let up = upward && !submenu
+    // Upward: `origin` is where the menu's bottom edge goes.
     let origin = submenu ? CGPoint(x: frame.maxX - 2, y: frame.minY - MenuMetrics.verticalPadding)
-                         : CGPoint(x: frame.minX, y: frame.maxY + (offset ?? 4))
+                         : CGPoint(x: frame.minX, y: up ? frame.minY - (offset ?? 4) : frame.maxY + (offset ?? 4))
     box.handle = popups.presentPopup(content: content, origin: origin, anchor: frame, minWidth: minWidth ?? (submenu ? 0 : frame.width),
-                                     chrome: .menu, fallbackKeys: nil, onDismiss: onDismiss)
+                                     chrome: .menu, upward: up, fallbackKeys: nil, onDismiss: onDismiss)
 }
 
 enum MenuMetrics {
@@ -99,7 +106,8 @@ enum MenuMetrics {
     /// P-217: the origin and least width of a pop-up button's menu that
     /// puts row `selected` (of plain rows) on the button `frame`, centred on
     /// it, its title over the button's title (`textInset` into the button).
-    static func overSelection(_ frame: CGRect, selected: Int, textInset: CGFloat) -> (origin: CGPoint, minWidth: CGFloat) {
+    static func overSelection(_ frame: CGRect, selected: Int, textInset: CGFloat,
+                              rowHeight: CGFloat = rowHeight) -> (origin: CGPoint, minWidth: CGFloat) {
         let rowTop = verticalPadding + CGFloat(max(0, selected)) * rowHeight
         let origin = CGPoint(x: (frame.minX + textInset - titleInset).rounded(), y: (frame.midY - rowTop - rowHeight / 2).rounded())
         return (origin, frame.maxX - origin.x)
@@ -170,8 +178,22 @@ struct MenuRow<Label: View>: View {
     @State private var isFocused = false
     @State private var isPressed = false
     @State private var rest = MenuRowRest()
+    @Environment(\._menuFilterQuery) private var filterQuery
+    @Environment(\._menuFirstRow) private var firstRow
+    @Environment(\._menuRowHeight) private var rowHeight
 
     var body: some View {
+        // B7: under a menu search field, rows whose titles do not match go.
+        let shown = filterQuery.isEmpty || menuRowMatches(menuRowTitle(label), query: filterQuery)
+        if let firstRow, closes {
+            let action = action
+            let _ = firstRow.note(rest, shown: shown && isEnabled, action: action)
+        }
+        if shown { row }
+    }
+
+    @ViewBuilder
+    private var row: some View {
         let palette = ControlPalette(scheme)
         let highlighted = (hovered || isFocused || isPressed || isExpanded) && isEnabled
         let run: @MainActor () -> Void = { [dismiss, closes, action] in
@@ -190,7 +212,8 @@ struct MenuRow<Label: View>: View {
         .foregroundStyle(isDestructive ? AnyShapeStyle(Color.red) : AnyShapeStyle(Color.primary))
         .opacity(isEnabled ? 1 : 0.4)
         .padding(.horizontal, MenuMetrics.horizontalPadding - 4)
-        .frame(maxWidth: .infinity, minHeight: MenuMetrics.rowHeight, alignment: .leading)
+        // B7: `menuRowHeight(_:)` sets the rows' height exactly.
+        .frame(maxWidth: .infinity, minHeight: rowHeight ?? MenuMetrics.rowHeight, maxHeight: rowHeight, alignment: .leading)
         .background {
             if highlighted { RoundedRectangle(cornerRadius: 4).fill(palette.menuHighlight).padding(.horizontal, 4) }
         }
@@ -263,6 +286,9 @@ public struct Menu<Label: View, Content: View>: View {
     @Environment(\._desktopChrome) private var desktop
     @Environment(\._menuOffset) private var menuOffset
     @Environment(\._menuTrigger) private var trigger
+    @Environment(\._menuSearchField) private var searchField
+    @Environment(\._menuPlacement) private var placement
+    @Environment(\._menuRowHeight) private var rowHeight
     /// The button style around the menu (`.menuStyle(.button)` draws its
     /// button with it, as SwiftUI's `ButtonMenuStyle` does).
     @Environment(\._buttonStyle) private var ambientButtonStyle
@@ -300,16 +326,20 @@ public struct Menu<Label: View, Content: View>: View {
     private var control: some View {
         let services = services, ref = ref, box = box
         // A trigger reaches this menu only, not the menus inside it.
-        let popup = AnyView(content.environment(\._menuTrigger, nil))
+        let items = AnyView(content.environment(\._menuTrigger, nil))
+        // B7: a search field as the first row (MenuSearchField.swift).
+        let popup = !inMenu ? searchField.map { AnyView(MenuSearchHost(spec: $0, content: items)) } ?? items : items
         let expanded = $isExpanded
         // P-217 (L-222): on a desktop, a menu that is a picker's choices
         // (a pop-up button built as a menu) opens over its chosen row.
         let overChoice = desktop && !inMenu
         let offset = menuOffset
+        let upward = placement == .above
+        let rowHeight = rowHeight
         let open: @MainActor () -> Void = {
             openPopup(services: services, ref: ref, box: box, submenu: inMenu,
-                      over: overChoice ? pickerChoice(popup) : nil, offset: offset,
-                      onDismiss: { if expanded.wrappedValue { expanded.wrappedValue = false } }, content: popup)
+                      over: overChoice && !upward ? pickerChoice(popup) : nil, offset: offset, upward: upward,
+                      rowHeight: rowHeight, onDismiss: { if expanded.wrappedValue { expanded.wrappedValue = false } }, content: popup)
             if box.isOpen && inMenu { expanded.wrappedValue = true }
         }
         // B6-OPENVIEWS round 2: `menuTrigger(_:)` opens it from code.
@@ -341,6 +371,19 @@ public struct Menu<Label: View, Content: View>: View {
 }
 
 private enum MenuOffsetKey: EnvironmentKey { static let defaultValue: CGFloat? = nil }
+private enum MenuPlacementKey: EnvironmentKey { static let defaultValue = MenuPlacement.below }
+private enum MenuRowHeightKey: EnvironmentKey { static let defaultValue: CGFloat? = nil }
+
+/// Where a `Menu`'s menu opens against its button (beta 7, for B7-DEBUG).
+/// OpenViews API, not SwiftUI's. Either way the menu moves to the other
+/// side when it does not fit in the window's area on its own.
+public enum MenuPlacement: Hashable, Sendable {
+    /// Below the button (the default).
+    case below
+    /// Above the button, its bottom edge the menu offset's gap above the
+    /// button's top (a "+" menu in a bottom bar).
+    case above
+}
 private enum MenuTriggerKey: EnvironmentKey { static let defaultValue: MenuTrigger? = nil }
 
 /// Opens a `Menu` from code (B6-OPENVIEWS round 2, for B6-TABS: ⌃1–⌃6 open
@@ -376,6 +419,16 @@ extension EnvironmentValues {
         set { self[MenuOffsetKey.self] = newValue }
     }
 
+    var _menuPlacement: MenuPlacement {
+        get { self[MenuPlacementKey.self] }
+        set { self[MenuPlacementKey.self] = newValue }
+    }
+
+    package var _menuRowHeight: CGFloat? {
+        get { self[MenuRowHeightKey.self] }
+        set { self[MenuRowHeightKey.self] = newValue }
+    }
+
     var _menuTrigger: MenuTrigger? {
         get { self[MenuTriggerKey.self] }
         set { self[MenuTriggerKey.self] = newValue }
@@ -386,6 +439,19 @@ extension View {
     /// OpenViews (not SwiftUI API; asked by B5-NEWPROJECT): the gap between
     /// a `Menu`'s button and its menu when it opens below it (4 by default).
     public func _menuOffset(_ gap: CGFloat) -> some View { environment(\._menuOffset, gap) }
+
+    /// OpenViews (not SwiftUI API; beta 7, for B7-DEBUG): where the menus
+    /// of the `Menu`s inside open: `.above` puts the menu over its button
+    /// (it opens below when there is no room above).
+    public func menuPlacement(_ placement: MenuPlacement) -> some View { environment(\._menuPlacement, placement) }
+
+    /// OpenViews (not SwiftUI API; beta 7, for B7-DEBUG): the height of the
+    /// rows of the menus that `Menu`s and menu `Picker`s inside open, and
+    /// of their submenus (26 points by default; nil: the default). The rows
+    /// are exactly this high.
+    public func menuRowHeight(_ height: CGFloat?) -> some View {
+        environment(\._menuRowHeight, height.map { max(12, $0) })
+    }
 
     /// OpenViews (not SwiftUI API): lets `trigger` open the `Menu` this
     /// modifier is on (or the one inside it).

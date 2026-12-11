@@ -18,6 +18,8 @@ public struct MenuContext: Equatable, Sendable {
     public var windowTabCount = 1
     public var isWindowTabBarVisible = false
     public var isFullScreen = false
+    /// The window's toolbar is shown (View ▸ Show / Hide Toolbar, ⌥⌘T).
+    public var toolbarShown = true
     public var sourceEditorFocused = false
     /// The focused editor's kind: which Editor menu shows (§2.7, §2.8).
     public var editorKind: EditorKind = .source
@@ -34,6 +36,9 @@ public struct MenuContext: Equatable, Sendable {
     /// Whether every breakpoint on the caret's line is enabled; nil when
     /// the line has none (Debug ▸ Breakpoints, §2.10).
     public var caretLineBreakpointsEnabled: Bool?
+    /// The debugged product's name while a debug session runs (Debug ▸
+    /// "Detach from <process>", workflows-observed.md §8 item 7).
+    public var debuggedProcessName: String?
     public var navigatorShown = true
     /// The left area shows the Coding Assistant pane (View ▸ Navigators ▸
     /// Hide Coding Assistant, reference-ui-6.md §9.5).
@@ -120,6 +125,10 @@ public enum MenuTitles {
         case "Show Debug Area": return ctx.debugAreaShown ? "Hide Debug Area" : g
         case "Show Window Tab Bar": return ctx.isWindowTabBarVisible ? "Hide Window Tab Bar" : g
         case "Enter Full Screen": return ctx.isFullScreen ? "Exit Full Screen" : g
+        // AppKit titles its own toolbar item the same way; both IDEs read the
+        // window's state here so the title never depends on which window
+        // AppKit validates against (beta 7, B7-CARRY).
+        case "Show Toolbar": return ctx.toolbarShown ? "Hide Toolbar" : g
         // Editor (§2.7). P-007: "Show All Issues" keeps its title.
         case "Format Selection", "Format File":
             if let tool = file.flatMap(formatter(forFile:)) { return g + " with \u{2018}\(tool)\u{2019}" }
@@ -138,6 +147,10 @@ public enum MenuTitles {
         case "Pause": return ctx.isPaused ? "Continue" : g
         case "Deactivate Breakpoints": return ctx.breakpointsActive ? g : "Activate Breakpoints"
         case "Enable Breakpoints at Current Line": return ctx.caretLineBreakpointsEnabled == true ? "Disable Breakpoints at Current Line" : g
+        // §8 item 4: with a breakpoint on the caret's line ⌘\ deletes it.
+        case "Create Breakpoint at Current Line": return ctx.caretLineBreakpointsEnabled != nil ? "Delete Breakpoint at Current Line" : g
+        // §8 item 7.
+        case "Detach": return ctx.debuggedProcessName.map { "Detach from \($0)" } ?? g
         // Integrate (§2.11). P-016: in a workspace Stage reads "Stage
         // Changes in Selected Files" (council round 11); Unstage Selected
         // Files, Mark as Resolved and Add keep their generic titles.

@@ -138,7 +138,7 @@ final class FakeAgent: AgentAttachable, @unchecked Sendable {
         }
         #expect(CodingAssistantSettingsPane.mcpCommandLine().hasSuffix(" mcp"))
         // The IDE's tools use the window's own session.
-        #expect(wc.mcpHost.session === wc.session && wc.mcpHost.server.tools.count == 29)
+        #expect(wc.mcpHost.session === wc.session && wc.mcpHost.server.tools.count == 58)   // 29 + B7-SIMAGENT's 21 + B7-SHARE's 1 + B7-NETINSPECT's 7
         #expect(wc.mcpHostText(ofOpenFile: env.modelURL.path) == nil)
     }
 }

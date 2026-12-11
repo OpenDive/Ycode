@@ -23,6 +23,8 @@ public enum DeviceButtonTable {
         case phone
         /// A watch; `actionButton` on the Ultra types (watchos.md §5.2).
         case watch(actionButton: Bool)
+        /// An Apple TV: the remote's buttons (TVRemote.swift).
+        case tv
     }
 
     /// Crown press (watchos.md §5.2: on the face the app grid, in an app the
@@ -51,7 +53,9 @@ public enum DeviceButtonTable {
             case .side, .action: side
             case .volumeUp: volumeUp
             case .volumeDown: volumeDown
+            default: nil
             }
+        case .tv: TVRemote.usage(of: button)
         case .watch(let actionButton):
             switch button {
             case .home: home
@@ -59,6 +63,7 @@ public enum DeviceButtonTable {
             case .side: side
             case .action: actionButton ? watchAction : nil
             case .volumeUp, .volumeDown: nil
+            default: nil
             }
         }
     }

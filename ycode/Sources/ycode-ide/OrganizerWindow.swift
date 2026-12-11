@@ -62,6 +62,17 @@ struct OrganizerWindowView: View {
             model.revealInFiles = { url in DesktopFiles.reveal(url) { openURL($0) } }
             model.reload()
         }
+        // Distribute App / Validate App (OrganizerViewDistribute.swift).
+        .sheet(isPresented: Binding(get: { model.distribution != nil }, set: { if !$0 { model.distribution?.cancel() } })) {
+            if let d = model.distribution { DistributeAppSheet(model: d) }
+        }
+        .alert(model.pendingDelete.map { OrganizerState.deleteMessage($0).title } ?? "",
+               isPresented: Binding(get: { model.pendingDelete != nil }, set: { if !$0 { model.cancelDelete() } })) {
+            Button("Delete", role: .destructive) { model.confirmDelete() }
+            Button("Cancel", role: .cancel) { model.cancelDelete() }
+        } message: {
+            Text(verbatim: model.pendingDelete.map { OrganizerState.deleteMessage($0).detail } ?? "")
+        }
         .shellTarget("organizer")
     }
 
@@ -322,6 +333,8 @@ struct OrganizerArchiveList: View {
             }
             .contextMenu {
                 Button(OrganizerState.showInFilesTitle) { model.showInFiles(row: i) }
+                Divider()
+                Button(OrganizerState.deleteTitle) { model.requestDelete(row: i) }
             }
             .accessibilityLabel(a.name)
             .shellTarget("organizer row \(i)")
@@ -352,20 +365,36 @@ struct OrganizerArchiveList: View {
 
 // MARK: Details
 
-/// The selection's details (label over value) and Distribute App…, which
-/// stays disabled until distribution comes to the Linux IDE.
+/// Distribute App… and Validate App (iOS-family archives), then the
+/// selection's details (label over value) with the comment edited in place.
 struct OrganizerDetails: View {
     var model: OrganizerShellModel
     @Environment(\.colorScheme) private var scheme
+    @State private var comment = ""
 
     var body: some View {
         let c = ShellColors(scheme)
         let oc = OrganizerColors(c)
         VStack(alignment: .leading, spacing: 14) {
             VStack(alignment: .leading, spacing: 6) {
+                button(OrganizerState.distributeTitle, enabled: model.canDistribute, c, oc) { model.presentDistribution() }
+                    .shellTarget("organizer distribute")
+                if model.state.selected.map({ $0.isDeviceApp }) ?? true {
+                    button(OrganizerState.validateTitle, enabled: model.canValidate, c, oc) { model.presentDistribution(.validate) }
+                        .shellTarget("organizer validate")
+                }
+            }
+            VStack(alignment: .leading, spacing: 6) {
                 ForEach(Array(model.state.detailRows.enumerated()), id: \.offset) { pair in
                     Text(verbatim: pair.element.0).font(ShellFonts.smallBold).tracking(ShellFonts.smallTracking).foregroundStyle(c.label)
-                    if !pair.element.1.isEmpty {
+                    if pair.element.0 == "Comment", model.state.selected != nil {
+                        TextField("No Description", text: $comment)
+                            .textFieldStyle(.roundedBorder)
+                            .font(ShellFonts.small)
+                            .frame(width: 220)
+                            .onSubmit { model.setComment(comment) }
+                            .shellTarget("organizer comment")
+                    } else if !pair.element.1.isEmpty {
                         Text(verbatim: pair.element.1).font(ShellFonts.small).tracking(ShellFonts.smallTracking).foregroundStyle(c.label)
                             .lineLimit(3)
                             .frame(maxWidth: 220, alignment: .leading)
@@ -373,21 +402,29 @@ struct OrganizerDetails: View {
                     }
                 }
             }
-            Button {} label: {
-                Text(verbatim: OrganizerState.distributeTitle).font(ShellFonts.row).foregroundStyle(c.label)
-                    .opacity(model.canDistribute ? 1 : 0.35)
-                    .padding(.horizontal, 12)
-                    .frame(height: 23)
-                    .background { RoundedRectangle(cornerRadius: 6, style: .continuous).fill(oc.button) }
+            if let e = model.lastError {
+                Text(verbatim: e).font(ShellFonts.small).foregroundStyle(c.error).frame(maxWidth: 220, alignment: .leading)
             }
-            .buttonStyle(.plain)
-            .disabled(!model.canDistribute)
-            .shellTarget("organizer distribute")
             Spacer(minLength: 0)
         }
         .padding(.top, 10)
         .padding(.horizontal, 12)
         .frame(maxHeight: .infinity, alignment: .topLeading)
+        .onAppear { comment = model.state.selected?.comment ?? "" }
+        .onChange(of: model.state.selected?.url) { _, _ in comment = model.state.selected?.comment ?? "" }
+        .onChange(of: model.state.selected?.comment) { _, new in comment = new ?? "" }
+    }
+
+    func button(_ title: String, enabled: Bool, _ c: ShellColors, _ oc: OrganizerColors, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(verbatim: title).font(ShellFonts.row).foregroundStyle(c.label)
+                .opacity(enabled ? 1 : 0.35)
+                .padding(.horizontal, 12)
+                .frame(height: 23)
+                .background { RoundedRectangle(cornerRadius: 6, style: .continuous).fill(oc.button) }
+        }
+        .buttonStyle(.plain)
+        .disabled(!enabled)
     }
 }
 

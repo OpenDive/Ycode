@@ -53,7 +53,7 @@ extension DeviceLayout {
         switch runtimePlatform() {
         case .iOS: return source
         case .watchOS: return platformBuild(of: source)
-        case .visionOS: return nil
+        case .visionOS, .tvOS: return nil
         }
     }
 

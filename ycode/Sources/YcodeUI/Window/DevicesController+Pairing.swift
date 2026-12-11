@@ -136,7 +136,7 @@ public final class HubDeviceFields {
 /// Apple Vision Pro (Add Device ▸ Apple Vision Pro…).
 @MainActor
 public final class HubDeviceForm: NSView {
-    public enum Kind: Equatable { case pairWatch, newWatch, newPairedPhone, newVision }
+    public enum Kind: Equatable { case pairWatch, newWatch, newPairedPhone, newVision, newTV }
     public let kind: Kind
     public let title: String
     public let message: String
@@ -146,7 +146,7 @@ public final class HubDeviceForm: NSView {
     public let watchChoices: [DeviceRow]
     public let phone: HubDeviceFields?
     public let watch: HubDeviceFields?
-    /// New Apple Vision Pro: its fields.
+    /// New Apple Vision Pro, or a new Apple TV (`.newTV`): its fields.
     public let vision: HubDeviceFields?
     public static let newWatchTitle = "New Watch"
 
@@ -158,8 +158,8 @@ public final class HubDeviceForm: NSView {
         self.button = button
         self.watchChoices = watchChoices
         phone = kind == .newPairedPhone ? HubDeviceFields(choices: phoneChoices) : nil
-        watch = kind == .newVision ? nil : HubDeviceFields(choices: watchRuntimeChoices)
-        vision = kind == .newVision ? HubDeviceFields(choices: visionRuntimeChoices) : nil
+        watch = kind == .newVision || kind == .newTV ? nil : HubDeviceFields(choices: watchRuntimeChoices)
+        vision = kind == .newVision || kind == .newTV ? HubDeviceFields(choices: visionRuntimeChoices) : nil
         super.init(frame: NSRect(x: 0, y: 0, width: 380, height: 10))
         for f in [phone, watch, vision].compactMap({ $0 }) {
             f.os.target = self
@@ -423,12 +423,12 @@ extension DevicesController {
     }
 
     /// Records a new device from a form's fields; its row.
-    private func create(_ f: HubDeviceFields?) -> DeviceRow? {
+    func create(_ f: HubDeviceFields?) -> DeviceRow? {
         guard let f, let type = f.typeID, let root = f.root else { return nil }
         return pairing.createDevice?(f.nameValue, type, root)
     }
 
-    private func present(_ form: HubDeviceForm, _ done: @escaping (Bool) -> Void) {
+    func present(_ form: HubDeviceForm, _ done: @escaping (Bool) -> Void) {
         if let p = pairing.presentForm { p(form, done); return }
         let a = NSAlert()
         a.messageText = form.title

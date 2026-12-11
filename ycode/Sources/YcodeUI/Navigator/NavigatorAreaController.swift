@@ -60,6 +60,12 @@ public final class OutlineItem: NSObject {
     /// Small buttons at the row's right end (the Debug navigator's process
     /// row): symbol, tooltip and the action sent up the responder chain.
     public var rowButtons: [(symbol: String, toolTip: String, action: String)] = []
+    /// B7 (P-125, P-128; NavigatorAreaController+Debug.swift): a row
+    /// taller than the outline's, a gauge's sparkline (0…1), and the
+    /// breakpoint a Breakpoint navigator row stands for.
+    public var rowHeight: CGFloat?
+    public var sparkline: [Double]?
+    public var breakpointRef: BreakpointRef?
     /// A Find navigator result row: its file and match in the results
     /// (`match` nil for the file row; FindNavigator.swift).
     public var findIndex: (file: Int, match: Int?)?
@@ -177,6 +183,7 @@ public final class NavigatorAreaController: NSViewController, NSOutlineViewDataS
             copy.level = item.level
             copy.rowButtons = item.rowButtons
             copy.findIndex = item.findIndex
+            copy.copyDebugFields(from: item)
             return copy
         }
         filteredRoots = roots[selectedIndex].compactMap(keep)
@@ -855,7 +862,7 @@ public final class NavigatorAreaController: NSViewController, NSOutlineViewDataS
     func configureToggles(_ index: Int) {
         let spec = NavigatorBars.specs[index]
         rebuildFilterOptionsMenu()
-        if index != 4 || issueModel.tokens.isEmpty { filter.placeholderString = NavigatorBars.filterPlaceholder }
+        if index != 4 || issueModel.tokens.isEmpty { filter.placeholderString = NavigatorBars.placeholder(index) }
         for (i, b) in toggleButtons.enumerated() {
             guard i < spec.toggles.count else { b.isHidden = true; continue }
             let t = spec.toggles[i]
@@ -882,6 +889,9 @@ public final class NavigatorAreaController: NSViewController, NSOutlineViewDataS
         }
         addBreakpointButton.menu?.item(at: 0)?.image = NSImage(systemSymbolName: symbol, accessibilityDescription: tip ?? "Options")
         addBreakpointButton.toolTip = tip
+        addBreakpointButton.opensUpward = index == 7 && BreakpointAddKind.menuOpensUpward   // B7-DEBUG-ALIGN
+        filter.toolTip = spec.filterHelp   // §8: the filter's help, and the "+" button's name
+        addBreakpointButton.setAccessibilityLabel(tip)
     }
 
     /// The toggle buttons show the selected navigator's values.
@@ -1020,10 +1030,11 @@ public final class NavigatorAreaController: NSViewController, NSOutlineViewDataS
         let grouping = issueGrouping?() ?? IssueGrouping(projectName: name)
         roots[4] = IssueNavigatorModel.tree(entries, grouping: grouping).map { g in
             let files = g.files.map { f in
-                OutlineItem(title: f.title, symbol: OutlineItem.fileSymbol(f.file), children: f.entries.map(issueRow))   // §5.3.3
+                IssueRowLook.fileRow(title: f.title, file: f.file, children: f.entries.map(issueRow))   // §5.3.3
             }
-            let row = OutlineItem(title: g.title, symbol: g.kind == .project ? (isPackage ? "shippingbox" : "folder.badge.gearshape") : "app.dashed",
+            let row = OutlineItem(title: g.title, symbol: g.kind == .project ? (isPackage ? "shippingbox" : "folder.badge.gearshape") : IssueRowLook.targetSymbol,
                                   children: g.entries.map(issueRow) + files)
+            IssueRowLook.groupRow(row, kind: g.kind)   // P-046: the project's mark, the target glyph
             row.detail = g.countText
             return row
         }
@@ -1057,11 +1068,17 @@ public final class NavigatorAreaController: NSViewController, NSOutlineViewDataS
             i.target = self; i.tag = tag; i.state = state ? .on : .off
             menu.addItem(i)
         }
+        menu.autoenablesItems = selectedIndex != 4
         if selectedIndex == 4 {
-            for (n, (section, items)) in IssueNavigatorModel.menuSections.enumerated() {
-                if n > 0 { menu.addItem(.separator()) }
-                if !section.isEmpty { menu.addItem(.sectionHeader(title: section)) }
-                for (k, t) in items.enumerated() { add(t, #selector(issueFilterChosen(_:)), tag: n * 10 + k, state: n == 0 && issueModel.deprecationOnly) }
+            // The shared entries (IssueNavigatorModel+Menu.swift, P-046).
+            for e in issueModel.menuEntries {
+                switch e {
+                case .separator: menu.addItem(.separator())
+                case .header(let title): menu.addItem(.sectionHeader(title: title))
+                case .item(let title, let tag, let checked):
+                    add(title, #selector(issueFilterChosen(_:)), tag: tag, state: checked)
+                    menu.items.last?.isEnabled = issueModel.isEnabled(tag: tag)
+                }
             }
         } else {
             // The recent filters and Clear Recents (P-037; the toggles are
@@ -1081,14 +1098,8 @@ public final class NavigatorAreaController: NSViewController, NSOutlineViewDataS
     @objc func issueFilterChosen(_ item: NSMenuItem) { chooseIssueFilter(tag: item.tag) }
     /// Applies a filter-options item by tag (section * 10 + index).
     public func chooseIssueFilter(tag: Int) {
-        switch tag {
-        case 0: issueModel.deprecationOnly.toggle()
-        case 10: issueModel.addToken(.kind("Build"))
-        case 11: issueModel.addToken(.notDeprecation)
-        case 20: issueModel.clearRecents(); issueModel.tokens = []
-        default: return
-        }
-        filter.placeholderString = issueModel.tokens.isEmpty ? "Filter" : issueModel.tokens.map(\.title).joined(separator: " ")
+        guard issueModel.choose(tag: tag) else { return }   // IssueNavigatorModel+Menu.swift
+        filter.placeholderString = issueModel.filterPlaceholder
         rebuildFilterOptionsMenu()
         setIssues(allIssues)
     }
@@ -1096,7 +1107,7 @@ public final class NavigatorAreaController: NSViewController, NSOutlineViewDataS
     public enum NewBreakpointKind { case exception, swiftError, symbolic, runtimeIssue, constraintError, testFailure }
     /// The breakpoint navigator's + menu.
     public var onAddBreakpoint: ((NewBreakpointKind) -> Void)?
-    let addBreakpointButton = NSPopUpButton(frame: .zero, pullsDown: true)
+    let addBreakpointButton = UpwardPullDownButton(frame: .zero, pullsDown: true)   // §8: the "+" menu opens upward
 
     @objc func addBreakpointChosen(_ sender: NSMenuItem) {
         onAddBreakpoint?(DebugNavigatorRows.addKinds[sender.tag].1)
@@ -1286,11 +1297,13 @@ public final class NavigatorAreaController: NSViewController, NSOutlineViewDataS
         allReports = reports
         let location = ReportLocation.local
         func item(_ r: ReportNavigatorModel.Row) -> OutlineItem {
-            let o = OutlineItem(title: r.title, symbol: r.symbol, tint: r.failed ? Theme.errorColor : .secondaryLabelColor,
+            let o = OutlineItem(title: r.title, symbol: r.symbol, tint: r.failed && !r.errorImage ? Theme.errorColor : .secondaryLabelColor,
                                 children: r.children.map(item), reportIndex: r.index)
             o.reportPage = r.page
             o.detail = r.detail
             o.badge = r.badge
+            // A failed build's red error image (P-122, workflows-observed.md §7).
+            if r.errorImage { o.trailingSymbol = ReportNavigatorModel.errorImageSymbol; o.trailingTint = Theme.errorColor }
             return o
         }
         roots[8] = ReportNavigatorModel.groups(reports, location: location, recentOnly: reportsRecentOnly).map {
@@ -1349,7 +1362,8 @@ public final class NavigatorAreaController: NSViewController, NSOutlineViewDataS
             }
         }
         func state(_ list: [DiscoveredTest]) -> TestOutcome.Status? { Self.aggregateTestStatus(list.map { results[$0] }) }
-        func counts(_ list: [DiscoveredTest]) -> String { Self.testCountText(list.count) }
+        // "2 Tests, 1 Failing" (P-118).
+        func counts(_ list: [DiscoveredTest]) -> String { TestCountText.text(list.count, failing: list.filter { results[$0] == .failed }.count) }
         var targets: [(String, [DiscoveredTest])] = []
         for t in tests {
             let name = testTarget?(t.file) ?? URL(fileURLWithPath: t.file).deletingLastPathComponent().lastPathComponent
@@ -1418,7 +1432,7 @@ public final class NavigatorAreaController: NSViewController, NSOutlineViewDataS
     var testRootSymbol: String { isPackage ? "shippingbox" : "folder.badge.gearshape" }
 
     /// "1 Test", "2 Tests" (§5.4).
-    public static func testCountText(_ n: Int) -> String { "\(n) Test\(n == 1 ? "" : "s")" }
+    public static func testCountText(_ n: Int) -> String { TestCountText.text(n) }
 
     /// A parent's result: the aggregate of its children's last results —
     /// failed when any failed, else passed when any passed, else skipped
@@ -1457,6 +1471,10 @@ public final class NavigatorAreaController: NSViewController, NSOutlineViewDataS
     }
 
     /// Replaces the Source Control navigator's tree (Changes or Repositories).
+    /// The Source Control navigator's empty text while a repository is
+    /// shown (P-049: "No Changes"); nil: the navigator's own.
+    public var sourceControlEmptyText: String?
+
     public func setSourceControlRoots(_ items: [OutlineItem]) {
         let expanded = expandedSourceControlKeys()
         roots[1] = items
@@ -1539,6 +1557,8 @@ public final class NavigatorAreaController: NSViewController, NSOutlineViewDataS
     public var breakpointFilter = DebugNavigatorRows.BreakpointFilter()
     /// A click on a breakpoint row's enabled marker.
     public var onToggleBreakpointEnabled: ((String, Int) -> Void)?
+    /// The breakpoint context menu's items for the rows it acts on (P-125).
+    public var breakpointRowMenu: (([BreakpointRef]) -> [NSMenuItem])?
     var lastBreakpointStoreForDebug: BreakpointStore? { lastBreakpointStore }
     /// Watchpoints shown in the Breakpoint navigator.
     private var watchpointRows: [OutlineItem] = []
@@ -1614,7 +1634,7 @@ public final class NavigatorAreaController: NSViewController, NSOutlineViewDataS
         // Bookmark rows (Mark as Done), project rows (the file operations),
         // test rows and Source Control rows (merge-sheet.md §1.1) have a
         // context menu.
-        outline.menu = [0, 1, 2, 5].contains(index) ? rowMenu : nil
+        outline.menu = [0, 1, 2, 5, 7].contains(index) ? rowMenu : nil   // 7: the breakpoint menu (P-125)
         configureProjectOperations(index)
         findScope.isHidden = index != 3
         findField.isHidden = index != 3
@@ -1638,8 +1658,9 @@ public final class NavigatorAreaController: NSViewController, NSOutlineViewDataS
     /// #9D9FA1 (dark), raised above the centre (P-039).
     func updateEmpty() {
         let had = selectedIndex == 0 ? !unfilteredProject.isEmpty : !roots[selectedIndex].isEmpty
-        let lines = NavigatorFilterModel.emptyState(navigator: selectedIndex, filterText: filterTexts[selectedIndex] ?? "",
+        var lines = NavigatorFilterModel.emptyState(navigator: selectedIndex, filterText: filterTexts[selectedIndex] ?? "",
                                                     hadRows: had, shownRows: shownRoots.count)
+        if selectedIndex == 1, !had, !lines.isEmpty, let t = sourceControlEmptyText { lines = [t] }   // P-049: "No Changes"
         emptyLabel.isHidden = lines.isEmpty
         let text = NSMutableAttributedString()
         let center = NSMutableParagraphStyle()
@@ -1739,6 +1760,7 @@ public final class NavigatorAreaController: NSViewController, NSOutlineViewDataS
 
     public func outlineView(_ o: NSOutlineView, viewFor tableColumn: NSTableColumn?, item: Any) -> NSView? {
         guard let item = item as? OutlineItem else { return nil }
+        if item.isSeparator { return DottedSeparatorCell() }   // P-128: the compressed stack's separator (B7-DEBUG-ALIGN)
         let cell = NavigatorCellView()
         cell.recolorsLabel = item.detail == nil && selectedIndex != 3
         let picture = item.rowIcon.flatMap(NavigatorRowImages.image) ?? NSImage(systemSymbolName: item.symbol, accessibilityDescription: nil)
@@ -1804,6 +1826,7 @@ public final class NavigatorAreaController: NSViewController, NSOutlineViewDataS
         }
         if let on = item.enabledMarker { addEnabledMarker(on, to: cell) }
         if let level = item.level { addLevelBar(level, to: cell) }
+        if let s = item.sparkline { addSparkline(s, to: cell, after: label) }
         if !item.rowButtons.isEmpty { addRowButtons(item.rowButtons, to: cell) }
         if let t = item.trailingSymbol { addTrailingGlyph(t, tint: item.trailingTint, to: cell, label: label) }
         if selectedIndex == 3 { decorateFindRow(item, cell: cell, image: image, label: label) }
@@ -1854,6 +1877,7 @@ extension NavigatorAreaController: NSMenuDelegate {
             for item in sourceControlRowMenu?(key) ?? [] { menu.addItem(item) }
             return
         }
+        if selectedIndex == 7 { rebuildBreakpointRowMenu(menu); return }   // +Debug.swift (P-125)
         if selectedIndex == 5 {
             // A right click outside the selection acts on the clicked row.
             let clicked = outline.clickedRow
@@ -1895,6 +1919,7 @@ extension NavigatorAreaController {
     /// Wrapped rows (issues) are as tall as their text: up to `maxLines`
     /// lines, or all of it when selected.
     public func outlineView(_ o: NSOutlineView, heightOfRowByItem item: Any) -> CGFloat {
+        if let h = (item as? OutlineItem)?.rowHeight { return h }   // the gauge rows (P-128)
         guard let item = item as? OutlineItem, item.maxLines > 0 else { return o.rowHeight }
         let width = max(80, o.bounds.width - o.indentationPerLevel * CGFloat(o.level(forItem: item) + 1) - 30)
         let font = NSFont.systemFont(ofSize: Self.rowFontSize)
@@ -1908,6 +1933,8 @@ extension NavigatorAreaController {
     public func outlineViewSelectionDidChange(_ notification: Notification) {
         openSelectedProjectFile()
         inspectSelectedProjectFolder()   // P-089, +FolderInspection.swift
+        inspectSelectedProjectFiles()   // P-091, +MultipleFileInspection.swift
+        openNetworkInspectorForSelectedGauge()   // B7-NETINSPECT, NetInspector/NetInspectorOpening.swift
         if selectedIndex == 3 { findSelectionChanged() }
         // The selected issue (bookmark, find result) grows to show all of it.
         guard [2, 3, 4].contains(selectedIndex) else { return }

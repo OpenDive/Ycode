@@ -442,6 +442,9 @@ public enum DisplayButton: UInt8, Sendable, CaseIterable {
     /// `buttons` when it takes this value (watchos.md §5.2); viewers send it
     /// only then (an older server closes the connection on an unknown value).
     case action = 6
+    /// The Apple TV remote (b7-tvos; `TVRemote.swift`): listed in a TV's
+    /// hello only, sent only then.
+    case menu = 7, tv = 8, playPause = 9, select = 10, up = 11, down = 12, left = 13, right = 14
 
     public var name: String {
         switch self {
@@ -451,6 +454,7 @@ public enum DisplayButton: UInt8, Sendable, CaseIterable {
         case .volumeDown: "volumeDown"
         case .side: "side"
         case .action: "action"
+        default: TVRemote.name(of: self)
         }
     }
 }

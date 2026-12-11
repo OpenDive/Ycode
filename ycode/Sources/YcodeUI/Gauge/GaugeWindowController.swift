@@ -42,12 +42,12 @@ public final class GaugeWindowController: NSWindowController, NSWindowDelegate, 
     public init(title: String = "Gauge") {
         timeline = GaugeTimelineView(model: model)
         flameView = GaugeFlameView(model: model)
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1240, height: 820),
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: GaugeLayout.windowWidth, height: GaugeLayout.windowHeight),
                               styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
                               backing: .buffered, defer: false)
         window.title = title
         window.subtitle = ExperimentalNotice.label
-        window.minSize = NSSize(width: 820, height: 560)
+        window.minSize = NSSize(width: GaugeLayout.minWidth, height: GaugeLayout.minHeight)
         window.toolbarStyle = .unified
         window.titlebarSeparatorStyle = .automatic
         window.isReleasedWhenClosed = false
@@ -345,10 +345,10 @@ public final class GaugeWindowController: NSWindowController, NSWindowDelegate, 
         case .recording(let target, _):
             recording = true
             targetLabel.stringValue = target
-            recordingView.stringValue = "Recording \(target)…\nThe trace opens here when the run stops."
+            recordingView.stringValue = GaugeTexts.recording(target)
         case .failed(let message):
             recording = false
-            recordingView.stringValue = "No trace: \(message)"
+            recordingView.stringValue = GaugeTexts.failed(message)
         case .loaded:
             recording = false
             recordingView.stringValue = ""

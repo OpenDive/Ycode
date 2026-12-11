@@ -214,6 +214,7 @@ public struct TestRunner: Sendable {
                 var parser = TestResultParser()
                 var lines = LineBuffer()
                 let pipe: SpawnPipe
+                let exited = ProcessExit(of: p)
                 do {
                     pipe = try SpawnPipe(childReads: false)
                     p.standardOutput = pipe.childEnd
@@ -231,7 +232,7 @@ public struct TestRunner: Sendable {
                     for l in lines.append(d) { onLine(l); parser.feed(l) }
                 }
                 if let l = lines.flush() { onLine(l); parser.feed(l) }
-                p.waitUntilExit()
+                exited.wait()
                 c.resume(returning: (p.terminationStatus, parser.outcomes))
             }.start()
         }
@@ -248,9 +249,10 @@ public struct TestRunner: Sendable {
         guard let out = try? SpawnPipe(childReads: false) else { return nil }
         p.standardOutput = out.childEnd
         p.standardError = FileHandle.nullDevice
+        let exited = ProcessExit(of: p)
         guard (try? p.runWithSignalsUnblocked(closingChildEndsOf: out)) != nil else { return nil }
         let text = String(decoding: out.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
-        p.waitUntilExit()
+        exited.wait()
         let path = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard p.terminationStatus == 0, !path.isEmpty else { return nil }
         return FileManager.default.contents(atPath: path)

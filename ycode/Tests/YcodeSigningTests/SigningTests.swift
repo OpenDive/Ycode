@@ -389,7 +389,7 @@ enum Fixture {
         }
         #expect(errors("Old") == ["Provisioning profile \"Old\" expired on 2026-01-01T00:00:00Z."])
         #expect(errors("Wrong") == ["Provisioning profile \"Wrong\" has app ID \"TEAMAAAAAA.com.example.other\", which does not match the bundle ID \"com.example.app\"."])
-        #expect(errors("NoCert") == ["Provisioning profile \"NoCert\" doesn't include a signing certificate \"Apple Development\" from the keychain."])
+        #expect(errors("NoCert") == ["Provisioning profile \"NoCert\" doesn't include a signing certificate \"Apple Development\" from \(SigningEnvironment.identitySourceName)."])   // B7-SIGNBUILD: Linux names Ycode's identity store
     }
 
     @Test func macTeamSigning() {

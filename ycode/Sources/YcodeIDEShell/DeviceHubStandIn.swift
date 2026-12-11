@@ -65,6 +65,7 @@ public final class DeviceHubStandInBackend: DeviceHubBackend, @unchecked Sendabl
         return { try DisplayConnection.connect(to: .unix(path)) }
     }
 
+    public func displaySocket(_ id: String) -> String? { lock.withLock { servers[id]?.path } }   // B7-SHARE: Share… reads the stand-in's display
     /// What the device last received (tests): "button home", "command ui appearance dark", "touch".
     public func received(_ id: String) -> [String] { lock.withLock { servers[id] }?.received ?? [] }
 }
@@ -124,7 +125,8 @@ final class StandInDisplay: @unchecked Sendable {
                     guard !helloSent else { continue }
                     helloSent = true
                     var h = DisplayServerHello(deviceName: device.name, model: device.typeName, pixelWidth: width, pixelHeight: height, scale: scale,
-                                               encodings: ["zlib"], touch: true, keyboard: true, buttons: ["home", "lock", "volumeUp", "volumeDown"],
+                                               encodings: ["zlib"], touch: true, keyboard: true,
+                                               buttons: device.spec.family == .tv ? TVRemote.onScreenButtons.map(\.name) : ["home", "lock", "volumeUp", "volumeDown"],
                                                rotation: false)
                     h.deviceType = device.deviceType
                     h.osVersion = "\(device.platform) \(device.osVersion)"

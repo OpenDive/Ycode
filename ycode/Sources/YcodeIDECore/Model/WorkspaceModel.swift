@@ -23,6 +23,12 @@ public struct BreakpointStore: Equatable, Sendable {
         public var actions: [BreakpointAction] = []
         /// Continue after the actions instead of stopping.
         public var autoContinue = false
+        /// The editor's Name field (`BreakpointName.problem` is its rule);
+        /// empty: no name. Stored in `ycode-breakpoints.json`.
+        public var name = ""
+        /// Kept in the shared breakpoint file (Share Breakpoints,
+        /// `BreakpointList.sharedFileURL`) rather than the per-user one.
+        public var isShared = false
 
         /// Whether anything beyond file and line is set (drawn darker).
         public var isCustomized: Bool { !condition.isEmpty || ignoreCount > 0 || !actions.isEmpty || autoContinue }
@@ -73,6 +79,9 @@ public struct BreakpointStore: Equatable, Sendable {
 
     /// Exception breakpoints by adapter filter id (e.g. `swift_throw`).
     public var exceptionFilters: [String] = []
+    /// Exception breakpoints switched off (Disable Breakpoints on their
+    /// row); kept in the list, not sent (`effectiveExceptionFilters`).
+    public var disabledExceptionFilters: Set<String> = []
     public var symbolic: [Symbolic] = []
 
     /// Edits one line breakpoint in place (the line breakpoint when the
@@ -155,10 +164,11 @@ public struct BreakpointStore: Equatable, Sendable {
     /// Dragging a breakpoint along the gutter moves it.
     public mutating func move(file: String, from: Int, to: Int) {
         guard from != to, let i = index(file: file, line: from) else { return }
-        let enabled = all[i].isEnabled
-        all.remove(at: i)
+        // The moved breakpoint keeps its settings (its name among them).
+        var moved = all.remove(at: i)
+        moved.line = to
         remove(file: file, line: to)
-        all.append(Breakpoint(file: file, line: to, isEnabled: enabled))
+        all.append(moved)
         sortAll()
     }
 
@@ -201,6 +211,14 @@ public struct BreakpointStore: Equatable, Sendable {
         all = []
         symbolic = []
         exceptionFilters = []
+        disabledExceptionFilters = []
+    }
+
+    /// Replaces the line and column breakpoints at once (the context
+    /// menu's commands, BreakpointMenu.swift).
+    public mutating func replaceAll(_ list: [Breakpoint]) {
+        all = list
+        sortAll()
     }
 
     /// Adds a breakpoint as stored (persistence): replaces one at the same

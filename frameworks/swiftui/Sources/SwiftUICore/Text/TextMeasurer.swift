@@ -80,15 +80,19 @@ package struct ResolvedText: Hashable, Sendable {
         /// The run's own colour (`Text.foregroundColor`); nil uses the
         /// environment's foreground style. Rendering only (R5).
         package var color: Color.Resolved?
+        /// (B7) The run's background (`Text.runBackground`), filled behind
+        /// its glyphs line by line. Rendering only.
+        package var background: Color.Resolved?
 
         package init(string: String, font: TextFont, tracking: CGFloat = 0, kerning: CGFloat = 0,
-                     baselineOffset: CGFloat = 0, color: Color.Resolved? = nil) {
+                     baselineOffset: CGFloat = 0, color: Color.Resolved? = nil, background: Color.Resolved? = nil) {
             self.string = string
             self.font = font
             self.tracking = tracking
             self.kerning = kerning
             self.baselineOffset = baselineOffset
             self.color = color
+            self.background = background
         }
     }
 

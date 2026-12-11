@@ -1,0 +1,277 @@
+# Runs an iOS app's tests on a Ycode simulator on an arm64 Linux runner with
+# KVM. Every step is a script in scripts/, so the same run works outside
+# GitHub Actions (docs/CI-LINUX.md has the plain shell recipe).
+#
+# Apple's simulator runtimes and SDK are never part of this action, its
+# downloads or any cache it writes: the runtime is a copy on the runner or is
+# fetched from Apple for this runner when runtime-download is true
+# (specs/simulator/runtime-downloads.md), and the SDK is the user's own copy
+# on the runner (sdk-path). Only Ycode's own files are cached.
+name: Ycode simulator tests
+description: Boots a Ycode iOS simulator on an arm64 Linux runner with KVM, builds and runs a scheme's tests with ycrun test, and uploads JUnit, screenshots and logs.
+author: Ycode contributors
+
+inputs:
+  project:
+    description: The .xcodeproj to test (or give workspace).
+    required: false
+    default: ""
+  workspace:
+    description: The .xcworkspace to test (instead of project).
+    required: false
+    default: ""
+  scheme:
+    description: The scheme whose tests run.
+    required: true
+  test-plan:
+    description: A test plan of the scheme (default, the scheme's own).
+    required: false
+    default: ""
+  only-testing:
+    description: Tests to run, Target[/Class[/method]], one per line.
+    required: false
+    default: ""
+  skip-testing:
+    description: Tests to skip, the same form.
+    required: false
+    default: ""
+  sdk-path:
+    description: A folder on the runner with your own copy of Xcode's Platforms/iPhoneSimulator.platform and Toolchains/XcodeDefault.xctoolchain (usr/lib/swift, usr/lib/clang). Never downloaded or cached by this action.
+    required: true
+  platform:
+    description: iOS (the only platform this action is tried on), watchOS, tvOS or visionOS.
+    required: false
+    default: iOS
+  runtime:
+    description: The runtime version (27.1; 27 for the newest 27.x) or build (24A94401). Default, the newest there is.
+    required: false
+    default: ""
+  runtime-path:
+    description: A RuntimeRoot on the runner, or a folder of Ycode runtimes. Default, the data folder's runtimes.
+    required: false
+    default: ""
+  runtime-download:
+    description: true to let Ycode download the runtime from Apple for this runner when none fits (ycode runtime download; about 8 GB each time on a runner that keeps nothing).
+    required: false
+    default: "false"
+  device-type:
+    description: The Ycode device type (ycrun simctl list devicetypes).
+    required: false
+    default: iphone-18-pro
+  device-name:
+    description: The device's name. Its saved state is found again by this name on a runner whose data folder persists; make it unique per concurrent job on one runner. Default, ycode-ci-<device-type>.
+    required: false
+    default: ""
+  erase-device:
+    description: true to erase the device before booting (no saved state).
+    required: false
+    default: "false"
+  save-device-state:
+    description: auto (save at shutdown, except on GitHub's hosted runners, which keep nothing), true or false.
+    required: false
+    default: auto
+  keep-running:
+    description: true to leave the device running after the tests, for later steps of the job.
+    required: false
+    default: "false"
+  boot-timeout:
+    description: Seconds to wait for the device to boot.
+    required: false
+    default: "900"
+  data-dir:
+    description: Ycode's data folder (runtimes, devices, saved states). On a self-hosted runner, a persistent folder with room (about 40 GB) gives warm boots. Default, a folder in the runner's temporary directory.
+    required: false
+    default: ""
+  version:
+    description: The Ycode release to install. Default, the version of the action's own ref.
+    required: false
+    default: ""
+  ycode-path:
+    description: An unpacked Ycode aarch64 release on the runner (no download).
+    required: false
+    default: ""
+  ycode-tarball:
+    description: A Ycode-<version>-aarch64.tar.xz on the runner (no download).
+    required: false
+    default: ""
+  ycode-tarball-sha256:
+    description: The SHA-256 of ycode-tarball (else a SHA256SUMS.txt next to it is used).
+    required: false
+    default: ""
+  build-cli:
+    description: auto (build ycrun and ycode from source only when the release's do not start on the runner), always or never.
+    required: false
+    default: auto
+  install-swift:
+    description: auto (on GitHub's hosted runners when swift is not on PATH), true or false. Swift is needed to build the app and, where the release's tools do not start, ycrun.
+    required: false
+    default: auto
+  swift-version:
+    description: The Swift release to install.
+    required: false
+    default: "6.4.2"
+  cache-ycode:
+    description: true to keep Ycode's own release and command-line build in the Actions cache (never the runtime, the SDK or a device).
+    required: false
+    default: "true"
+  test-runner:
+    description: auto (ycrun test when this Ycode has it, else a stub that builds, launches and screenshots the app), ycrun or stub.
+    required: false
+    default: auto
+  results-dir:
+    description: Where the JUnit report, screenshots and logs go.
+    required: false
+    default: ""
+  upload-artifacts:
+    description: true to upload the results folder as an artifact.
+    required: false
+    default: "true"
+  artifact-name:
+    description: The artifact's name.
+    required: false
+    default: ycode-simulator-results
+
+outputs:
+  udid:
+    description: The device's UDID.
+    value: ${{ steps.device.outputs.udid }}
+  junit:
+    description: The JUnit report's path.
+    value: ${{ steps.tests.outputs.junit }}
+  results-dir:
+    description: The results folder.
+    value: ${{ steps.host.outputs.results-dir }}
+  tests:
+    description: The number of test cases in the report.
+    value: ${{ steps.tests.outputs.tests }}
+  failures:
+    description: Failed test cases (failures and errors).
+    value: ${{ steps.tests.outputs.failures }}
+  test-runner:
+    description: ycrun or stub.
+    value: ${{ steps.tests.outputs.test-runner }}
+  runtime-version:
+    description: The runtime's version.
+    value: ${{ steps.runtime.outputs.runtime-version }}
+  runtime-build:
+    description: The runtime's build.
+    value: ${{ steps.runtime.outputs.runtime-build }}
+  ycode-version:
+    description: The Ycode release used.
+    value: ${{ steps.ycode.outputs.version }}
+
+runs:
+  using: composite
+  steps:
+    - id: host
+      name: Check the runner (arm64 Linux, KVM, space)
+      shell: bash
+      env:
+        YCODE_DATA: ${{ inputs.data-dir }}
+        YCODE_CI_VERSION: ${{ inputs.version }}
+        YCODE_CI_YCODE_PATH: ${{ inputs.ycode-path }}
+        YCODE_CI_RUNTIME_PATH: ${{ inputs.runtime-path }}
+        YCODE_CI_RESULTS_DIR: ${{ inputs.results-dir }}
+      run: sh "$GITHUB_ACTION_PATH/scripts/check-host.sh"
+
+    - name: Install the system packages for Swift
+      if: inputs.install-swift == 'true' || (inputs.install-swift == 'auto' && runner.environment == 'github-hosted')
+      shell: bash
+      run: |
+        command -v swift > /dev/null && exit 0
+        sudo apt-get update -qq
+        sudo apt-get install -y -qq --no-install-recommends \
+          binutils git gnupg2 libc6-dev libcurl4-openssl-dev libedit2 libgcc-13-dev \
+          libncurses-dev libpython3-dev libsqlite3-dev libstdc++-13-dev libxml2-dev \
+          libz3-dev pkg-config tzdata unzip zlib1g-dev
+    - name: Restore the Swift toolchain
+      if: inputs.install-swift == 'true' || (inputs.install-swift == 'auto' && runner.environment == 'github-hosted')
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ~/.swift-toolchain
+        key: ycode-ci-swift-${{ inputs.swift-version }}-${{ runner.os }}-${{ runner.arch }}
+    - name: Install Swift
+      if: inputs.install-swift == 'true' || (inputs.install-swift == 'auto' && runner.environment == 'github-hosted')
+      shell: bash
+      env:
+        SWIFT_VERSION: ${{ inputs.swift-version }}
+      run: |
+        if command -v swift > /dev/null && [ ! -x "$HOME/.swift-toolchain/usr/bin/swift" ]; then swift --version; exit 0; fi
+        "$GITHUB_ACTION_PATH/../../scripts/install-swift-linux.sh" "$SWIFT_VERSION" "$HOME/.swift-toolchain"
+        echo "$HOME/.swift-toolchain/usr/bin" >> "$GITHUB_PATH"
+
+    - name: Restore Ycode's own tools
+      if: inputs.cache-ycode == 'true' && inputs.ycode-path == ''
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ steps.host.outputs.tools-dir }}
+        key: ycode-ci-tools-${{ steps.host.outputs.version }}-${{ inputs.swift-version }}-${{ runner.os }}-${{ runner.arch }}
+    - id: ycode
+      name: Install Ycode
+      shell: bash
+      env:
+        YCODE_CI_TARBALL: ${{ inputs.ycode-tarball }}
+        YCODE_CI_TARBALL_SHA256: ${{ inputs.ycode-tarball-sha256 }}
+        YCODE_CI_BUILD_CLI: ${{ inputs.build-cli }}
+      run: sh "$GITHUB_ACTION_PATH/scripts/install-ycode.sh"
+
+    - id: runtime
+      name: Prepare the simulator runtime
+      shell: bash
+      env:
+        YCODE_CI_PLATFORM: ${{ inputs.platform }}
+        YCODE_CI_RUNTIME: ${{ inputs.runtime }}
+        YCODE_CI_RUNTIME_PATH: ${{ inputs.runtime-path }}
+        YCODE_CI_RUNTIME_DOWNLOAD: ${{ inputs.runtime-download }}
+      run: sh "$GITHUB_ACTION_PATH/scripts/prepare-runtime.sh"
+
+    - name: Check the SDK and the build tools
+      shell: bash
+      env:
+        YCODE_USER_SDK: ${{ inputs.sdk-path }}
+        YCODE_CI_PLATFORM: ${{ inputs.platform }}
+      run: sh "$GITHUB_ACTION_PATH/scripts/prepare-sdk.sh"
+
+    - id: device
+      name: Boot a Ycode simulator device
+      shell: bash
+      env:
+        YCODE_CI_DEVICE_TYPE: ${{ inputs.device-type }}
+        YCODE_CI_DEVICE_NAME: ${{ inputs.device-name }}
+        YCODE_CI_ERASE: ${{ inputs.erase-device }}
+        YCODE_CI_BOOT_TIMEOUT: ${{ inputs.boot-timeout }}
+      run: sh "$GITHUB_ACTION_PATH/scripts/boot-device.sh"
+
+    - id: tests
+      name: Build and run the tests
+      shell: bash
+      env:
+        YCODE_CI_PROJECT: ${{ inputs.project }}
+        YCODE_CI_WORKSPACE: ${{ inputs.workspace }}
+        YCODE_CI_SCHEME: ${{ inputs.scheme }}
+        YCODE_CI_TEST_PLAN: ${{ inputs.test-plan }}
+        YCODE_CI_ONLY_TESTING: ${{ inputs.only-testing }}
+        YCODE_CI_SKIP_TESTING: ${{ inputs.skip-testing }}
+        YCODE_CI_TEST_RUNNER: ${{ inputs.test-runner }}
+      run: sh "$GITHUB_ACTION_PATH/scripts/run-tests.sh"
+
+    - name: Shut the device down
+      if: always()
+      shell: bash
+      env:
+        YCODE_CI_SAVE_STATE: ${{ inputs.save-device-state }}
+        YCODE_CI_KEEP_RUNNING: ${{ inputs.keep-running }}
+      run: sh "$GITHUB_ACTION_PATH/scripts/shutdown-device.sh"
+
+    - name: Upload the results
+      if: always() && inputs.upload-artifacts == 'true' && steps.host.outputs.results-dir != ''
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: ${{ inputs.artifact-name }}
+        path: ${{ steps.host.outputs.results-dir }}
+        if-no-files-found: warn
+        retention-days: 14
+
+branding:
+  icon: smartphone
+  color: blue

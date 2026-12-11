@@ -231,6 +231,33 @@ struct OpenViewsHostEndToEndTests {
         #expect(!host.contains("-emit-library"))
     }
 
+    @Test func theSDKMacroPluginIsPassedWhenFound() throws {
+        let fm = FileManager.default
+        let dir = fm.temporaryDirectory.appendingPathComponent("ycode-sdkmacros-\(UUID().uuidString)")
+        defer { try? fm.removeItem(at: dir) }
+        let cached = dir.appendingPathComponent("cache/ycode/sdk-macros/release/ycode-sdk-macros")
+        try fm.createDirectory(at: cached.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try "#!/bin/sh\n".write(to: cached, atomically: true, encoding: .utf8)
+        try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: cached.path)
+        let none = dir.appendingPathComponent("bin/ycode-ide")
+        #expect(PreviewIOSToolchain.macroPlugin(environment: ["HOME": dir.path], executable: none) == nil)
+        #expect(PreviewIOSToolchain.macroPlugin(environment: ["XDG_CACHE_HOME": dir.appendingPathComponent("cache").path], executable: none) == cached)
+        #expect(PreviewIOSToolchain.macroPlugin(environment: ["YCODE_SDK_MACROS": cached.path], executable: none) == cached)
+        var tc = PreviewIOSToolchain(developer: dir, sdk: dir, resourceDirectory: dir, clangRuntime: dir, linker: dir, sdkVersion: "27.1")
+        tc.macroPlugin = cached
+        let args = tc.arguments(sources: [URL(fileURLWithPath: "/w/V.swift")], output: URL(fileURLWithPath: "/w/p.dylib"),
+                                moduleName: "Views", library: true, moduleCache: URL(fileURLWithPath: "/w/mc"))
+        let i = try #require(args.firstIndex(of: "-load-plugin-executable"))
+        #expect(args[i + 1] == cached.path + "#SwiftUIMacros,PreviewsMacros,SwiftDataMacros")
+        // SwiftData + SwiftUI's @Query lives in a cross-import overlay.
+        #expect(args.contains("-enable-cross-import-overlays"))
+        #expect(!args.contains { $0.hasSuffix("#FoundationMacros") })
+        let relay = cached.deletingLastPathComponent().appendingPathComponent("ycode-foundation-macros")
+        try "#!/bin/sh\n".write(to: relay, atomically: true, encoding: .utf8)
+        try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: relay.path)
+        #expect(tc.macroPluginArguments.last == relay.path + "#FoundationMacros")
+    }
+
     @Test func theBundledHostReadsItsPlanAndPayloadFromTheApp() {
         let s = PreviewHost.bundledPlanSource
         #expect(s.contains(#"?? (Bundle.main.bundlePath + "/Previews")"#))

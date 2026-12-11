@@ -4,6 +4,7 @@ import Testing
 import YcodeBuild
 @testable import YcodeIDECore
 import YcodeProject
+import YcodeSubprocess
 @testable import YcodeDebug
 @testable import YcodeUI
 
@@ -44,8 +45,9 @@ import YcodeProject
         let out = Pipe()
         p.standardOutput = out
         p.standardError = Pipe()
+        let pExit = ProcessExit(of: p)
         guard (try? p.run()) != nil else { return "" }
-        p.waitUntilExit()
+        pExit.wait()
         return String(decoding: out.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
     }
 
@@ -242,7 +244,7 @@ import YcodeProject
         let bar = try #require(d.debugBarStack)
         let views = bar.arrangedSubviews
         // Left: the breakpoints toggle; right: position, branch, debug-area toggle.
-        #expect((views.first as? NSButton)?.toolTip == "Activate or deactivate breakpoints")
+        #expect((views.first as? NSButton)?.toolTip == DebugBarTable.breakpointsHelp(active: true))   // §8: "Deactivate Breakpoints"
         #expect(views.last === d.debugAreaToggle)
         let pos = try #require(views.firstIndex(of: d.positionLabel)), branch = try #require(views.firstIndex(of: d.branchView))
         #expect(pos < branch && branch == views.count - 2)
@@ -299,9 +301,10 @@ import YcodeProject
             Row(left: nil, toggles: ["Show compressed stack frames", "Show only interesting content", "Show only running blocks"],
                 tips: ["Show only stack frames with debug symbols and between libraries", "Show only crashed threads and threads with debug symbols",
                        "Show only running blocks when in Queues view"], on: [true, false, true], empty: ["No Debug Session"]),
-            Row(left: .some("Create a breakpoint"), toggles: ["Modified breakpoints", "Enabled breakpoints"],
+            Row(left: .some("Create breakpoint"), toggles: ["Modified breakpoints", "Enabled breakpoints"],
                 tips: ["Show only modified breakpoints", "Show only enabled breakpoints"], on: [false, false], empty: ["No Breakpoints"]),
-            Row(left: .some("More"), toggles: ["Recent reports filter"], tips: ["Show only recent reports"], on: [false], empty: ["No Logs"]),
+            // Reports: an untitled "+" (workflows-observed.md §7, P-122).
+            Row(left: .some(nil), toggles: ["Recent reports filter"], tips: ["Show only recent reports"], on: [false], empty: ["No Logs"]),
         ]
         for (i, row) in expected.enumerated() {
             nav.select(i)
@@ -311,7 +314,7 @@ import YcodeProject
             #expect(shown.map { $0.state == .on } == row.on, "navigator \(i)")
             #expect(nav.leftButtonToolTip == row.left, "navigator \(i)")
             #expect(nav.emptyStateLines == row.empty, "navigator \(i)")
-            #expect(nav.filter.placeholderString == "Filter")
+            #expect(nav.filter.placeholderString == (i == 8 ? "Show reports with matching name" : "Filter"))
         }
         // Headers.
         // The Report navigator has no header (owner decision 5 removed its
@@ -451,19 +454,21 @@ import YcodeProject
         let groups = try #require(nav.rows(5).first?.children)
         #expect(groups.map(\.title) == ["fast", "model", "Untagged Tests"])
         #expect(groups[1].children.map(\.title) == ["value()", "other()"] && groups[2].children.map(\.title) == ["loose()"])
-        // Recent Tests: tests of open files and of the last run.
+        // Recent Tests: tests of open files and of the last run. The count
+        // names the failing test too: "2 Tests, 1 Failing"
+        // (workflows-observed.md §6, P-118).
         nav.groupTestsByTags = false
         nav.setToggle(5, 1, true)
-        #expect(nav.rows(5).first?.detail == "2 Tests")
+        #expect(nav.rows(5).first?.detail == "2 Tests, 1 Failing")
         nav.recentFiles = [file.path]
         nav.setToggle(5, 1, false)
         nav.setToggle(5, 1, true)
-        #expect(nav.rows(5).first?.detail == "3 Tests")
+        #expect(nav.rows(5).first?.detail == "3 Tests, 1 Failing")
         // Show Only Included Tests hides what the plan skips.
         nav.setToggle(5, 1, false)
         nav.skippedTests = ["loose"]
         nav.setToggle(5, 0, true)
-        #expect(nav.rows(5).first?.detail == "2 Tests")
+        #expect(nav.rows(5).first?.detail == "2 Tests, 1 Failing")
         // Nothing left: the two-line empty state.
         nav.skippedTests = ["ModelTests/value", "ModelTests/other", "loose"]
         #expect(nav.emptyStateLines == ["No Tests", "Click the \u{2295} button to add test targets"])
@@ -549,9 +554,13 @@ import YcodeProject
         #expect(i.centeredText.isEmpty)
         #expect(i.historyRows.map(\.author) == ["Grace Hopper", "Ada Tester"])
         #expect(i.historyRows.map(\.subject) == ["Bump the value", "Initial import"])
-        #expect(i.historyRows.allSatisfy { $0.date == "Today" })
-        // Selecting a row shows that commit in Code Review against the working copy.
+        #expect(i.historyRows.allSatisfy { $0.date == HistoryInspectorLook.date(Date()) })   // P-093: "1/5/26"
+        // Selecting a row opens the commit details popover (P-093, B7-FIX-SCM);
+        // its Open in Code Review shows that commit against the working copy.
         i.selectHistoryRow(1)
+        let details = try #require(wc.sourceControl.commitDetails)
+        #expect(details.commit.hash == i.historyCommits[1].hash)
+        details.perform(.openInCodeReview)
         #expect(wc.activeEditorMode == .codeReview)
         if case .commit(let hash, _) = wc.editor.review.rightSource { #expect(hash == i.historyCommits[1].hash) } else { Issue.record("not a commit source") }
     }

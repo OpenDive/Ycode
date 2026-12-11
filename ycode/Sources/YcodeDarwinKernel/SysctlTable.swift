@@ -95,6 +95,18 @@ public struct SysctlTable: Sendable {
     /// (`GuestCPUProfile.current`, cpu-features.md) and `GuestCPUs.count`.
     public static var standard: SysctlTable { GuestCPUProfile.currentTable }
 
+    /// The guest OS's version and build (`kern.osproductversion`,
+    /// `kern.osversion`): the runtime's `SystemVersion.plist`
+    /// `ProductVersion` and `ProductBuildVersion`, which ycode-simd installs
+    /// before the first image is built (B7-RT272: a 27.0 or 27.2 runtime
+    /// read 27.1 here before). The default is the runtime the table was
+    /// first written for.
+    /// Setting it drops the cached table, so the next image builds one with it.
+    public static var guestOSVersion: (product: String, build: String) {
+        get { GuestCPUProfile.guestOSVersion }
+        set { GuestCPUProfile.setGuestOSVersion(newValue) }
+    }
+
     /// The entries that do not depend on the CPU profile (`make` adds the
     /// rest: caps, feature names, caches, timebase, machdep.cpu).
     static func baseEntries(cpuCount: Int) -> [Entry] {
@@ -108,7 +120,7 @@ public struct SysctlTable: Sendable {
         Entry(name: "hw.pagesize", mib: [6, 7], value: .integer(16384, size: 4)),
         Entry(name: "hw.ncpu", mib: [6, 3], value: .integer(n, size: 4)),
         Entry(name: "hw.activecpu", mib: [6, 1001], value: .integer(n, size: 4)),
-        Entry(name: "kern.osproductversion", mib: [1, 1001], value: .string("27.1")),
+        Entry(name: "kern.osproductversion", mib: [1, 1001], value: .string(GuestCPUProfile.osVersion.product)),
         // Stage 3b: names libc and the host libraries read at start-up. The
         // fixed MIB numbers are the public `sys/sysctl.h` ones; names that the
         // kernel registers with OID_AUTO get Ycode numbers ≥ 1000.
@@ -124,7 +136,7 @@ public struct SysctlTable: Sendable {
         Entry(name: "kern.boottime", mib: [1, 21], value: .bytes(SysctlTable.bootTime())),
         Entry(name: "kern.maxfilesperproc", mib: [1, 29], value: .integer(256, size: 4)),
         Entry(name: "kern.usrstack64", mib: [1, 59], value: .integer(Int64(Stage3Layout.userStack), size: 8)),
-        Entry(name: "kern.osversion", mib: [1, 65], value: .string("24A94401")),
+        Entry(name: "kern.osversion", mib: [1, 65], value: .string(GuestCPUProfile.osVersion.build)),
         Entry(name: "kern.secure_kernel", mib: [1, 1002], value: .integer(0, size: 4)),
         Entry(name: "kern.hv_vmm_present", mib: [1, 1003], value: .integer(0, size: 4)),
         Entry(name: "kern.osvariant_status", mib: [1, 1004], value: .integer(0, size: 8)),

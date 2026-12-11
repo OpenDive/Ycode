@@ -14,6 +14,8 @@ public final class GutterView: NSRulerView, NSViewToolTipOwner {
         /// Breakpoints with a condition, ignore count or actions.
         public var customized: Set<Int> = []
         public var issues: [Int: Diagnostic.Severity] = [:]
+        /// Lines of failed tests (P-118): the failed-test band.
+        public var testFailureLines: Set<Int> = []
         public var currentLine: Int?
         /// Test lines: nil = not run yet.
         public var tests: [Int: TestStatusMark] = [:]
@@ -43,6 +45,8 @@ public final class GutterView: NSRulerView, NSViewToolTipOwner {
     public var onRemove: ((Int) -> Void)?
     /// Double-click or ⌘-click on a breakpoint: edit it.
     public var onEdit: ((Int) -> Void)?
+    /// A right click on a breakpoint: its context menu (P-125).
+    public var onBreakpointMenu: ((Int) -> NSMenu?)?
     /// A click on a test diamond (runs that test or class).
     public var onRunTest: ((Int) -> Void)?
     /// A click in the folding ribbon on a line.
@@ -78,8 +82,8 @@ public final class GutterView: NSRulerView, NSViewToolTipOwner {
             needsDisplay = true
         }
     }
-    /// Editor ▸ Authors: the blame column at the far left
-    /// (`source-control.md`, "Ycode implementation").
+    /// Editor ▸ Authors: the blame column, on the right of the text since
+    /// beta 7 (P-073, AuthorsColumnView.swift; it was here, at the left).
     public var showsAuthors = false {
         didSet {
             guard oldValue != showsAuthors else { return }
@@ -88,12 +92,13 @@ public final class GutterView: NSRulerView, NSViewToolTipOwner {
             needsDisplay = true
         }
     }
-    public static let authorsColumnWidth: CGFloat = 170
     /// Blame blocks of the shown text, sorted by line.
     public var authorBlocks: [GitBlame.Block] = [] { didSet { if oldValue != authorBlocks { needsDisplay = true } } }
     /// A click in the Authors column (the line clicked).
     public var onAuthorsClick: ((Int) -> Void)?
-    var authorsInset: CGFloat { showsAuthors ? Self.authorsColumnWidth : 0 }
+    /// The Authors column is on the right of the text since beta 7
+    /// (P-073, AuthorsColumnView.swift): it takes no gutter room.
+    var authorsInset: CGFloat { 0 }
     /// The change regions against the index and HEAD (§6.3.2).
     public var changeRegions: [SourceChangeRegion] = [] {
         didSet {
@@ -136,7 +141,8 @@ public final class GutterView: NSRulerView, NSViewToolTipOwner {
             if frame.maxY >= visible.minY {
                 let offset = tcm.offset(from: tcm.documentRange.location, to: fragment.rangeInElement.location)
                 let first = fragment.textLineFragments.first?.typographicBounds.height ?? frame.height
-                let r = NSRect(x: 0, y: frame.minY + origin.y, width: 0, height: first)
+                let room = fragment.textLineFragments.first?.typographicBounds.minY ?? 0   // Code Review's removed lines (P-135)
+                let r = NSRect(x: 0, y: frame.minY + room + origin.y, width: 0, height: first)
                 let inGutter = self.convert(r, from: tv)
                 out.append((self.lineIndex.line(at: offset), inGutter))
                 // The empty line after a final line break: TextKit lays it
@@ -180,12 +186,12 @@ public final class GutterView: NSRulerView, NSViewToolTipOwner {
             p.fill()
         }
         drawIssueTints(rows)
-        if showsAuthors { drawAuthors(rows) }
+        // The Authors column draws on the right of the text (P-073).
         if showsChangeColumn { drawChangeBars(rows) }
         drawMarkRules(rows)
         if showsRibbon { drawRibbon(rows) }
         for (line, r) in rows {
-            let row = NSRect(x: 2 + inset, y: r.minY, width: numberWidth - 3 - inset, height: max(r.height, 14))
+            let row = breakpointRect(rowRect: r)
             if let enabled = marks.breakpoints[line] {
                 drawBreakpoint(in: row, enabled: enabled && marks.breakpointsActive, customized: marks.customized.contains(line))
             }
@@ -254,7 +260,7 @@ public final class GutterView: NSRulerView, NSViewToolTipOwner {
         let x = authorsInset + CGFloat(EditorAnnotationLook.tintStart)
         for (line, r) in rows {
             guard let s = marks.issues[line] else { continue }
-            InlineIssueLayout.tint(s, stale: marks.issuesStale, dark: dark).setFill()
+            InlineIssueLayout.tint(s, stale: marks.issuesStale, dark: dark, testFailure: marks.testFailureLines.contains(line)).setFill()
             NSRect(x: x, y: r.minY, width: bounds.width - x, height: Theme.lineHeight).fill()
         }
     }
@@ -355,8 +361,10 @@ public final class GutterView: NSRulerView, NSViewToolTipOwner {
     /// A click at `x` (gutter coordinates) hits a test line's diamond: the
     /// number's area, right of the change column.
     public func isOnTestDiamond(x: CGFloat) -> Bool {
+        // The whole number column of a test line: a click on the mark
+        // runs the test and never sets a breakpoint (P-118).
         let c = testDiamondCenterX(numberWidth: ruleThickness - Self.ribbonWidth)
-        return x >= leftInset && abs(x - c) <= 12
+        return x >= leftInset && x <= c + 12
     }
 
     /// What a line shows in the number column: its test diamond, its
@@ -366,26 +374,46 @@ public final class GutterView: NSRulerView, NSViewToolTipOwner {
         return showsLineNumbers ? "\(line)" : ""
     }
 
-    /// A test diamond in place of the line number: outlined when not run,
-    /// green when passed, red when failed.
+    /// A test mark in place of the line number (P-118, `TestMarkStyle`):
+    /// a 17 × 18 diamond, hollow when not run, green with a check mark when
+    /// passed, red with a cross when failed.
     private func drawTestDiamond(_ t: TestStatusMark, at c: NSPoint) {
-        let r: CGFloat = 4.5
-        let p = NSBezierPath()
-        p.move(to: NSPoint(x: c.x, y: c.y - r))
-        p.line(to: NSPoint(x: c.x + r, y: c.y))
-        p.line(to: NSPoint(x: c.x, y: c.y + r))
-        p.line(to: NSPoint(x: c.x - r, y: c.y))
-        p.close()
+        let center = (x: Double(c.x), y: Double(c.y))
+        func pt(_ p: (x: Double, y: Double)) -> NSPoint {
+            let q = TestMarkStyle.point(p, center: center, flipped: isFlipped)
+            return NSPoint(x: q.x, y: q.y)
+        }
+        let shape = NSBezierPath()
+        let corners = TestMarkStyle.diamond(center: center).map { NSPoint(x: $0.x, y: $0.y) }
+        shape.move(to: corners[0])
+        for p in corners.dropFirst() { shape.line(to: p) }
+        shape.close()
+        shape.lineJoinStyle = .round
         switch t {
         case .notRun:
+            shape.lineWidth = CGFloat(TestMarkStyle.outlineWidth)
             NSColor.secondaryLabelColor.setStroke()
-            p.stroke()
-        case .passed:
-            NSColor.systemGreen.setFill()
-            p.fill()
-        case .failed:
-            NSColor.systemRed.setFill()
-            p.fill()
+            shape.stroke()
+        case .passed, .failed:
+            let rgb = t == .passed ? TestMarkStyle.passedRGB : TestMarkStyle.failedRGB
+            NSColor(srgbRed: rgb.0, green: rgb.1, blue: rgb.2, alpha: 1).setFill()
+            shape.fill()
+            let glyph = NSBezierPath()
+            glyph.lineWidth = CGFloat(TestMarkStyle.strokeWidth)
+            glyph.lineCapStyle = .round
+            glyph.lineJoinStyle = .round
+            if t == .passed {
+                let pts = TestMarkStyle.check.map(pt)
+                glyph.move(to: pts[0])
+                for p in pts.dropFirst() { glyph.line(to: p) }
+            } else {
+                for (a, b) in TestMarkStyle.cross {
+                    glyph.move(to: pt(a))
+                    glyph.line(to: pt(b))
+                }
+            }
+            NSColor.white.setStroke()
+            glyph.stroke()
         }
     }
 
@@ -409,6 +437,27 @@ public final class GutterView: NSRulerView, NSViewToolTipOwner {
         let o = min(length, starts.indices.contains(line - 1) ? starts[line - 1] : length)
         tv.window?.makeFirstResponder(tv)
         tv.setSelectedRange(NSRange(location: o, length: 0))
+    }
+
+    /// A breakpoint's tag on a line's row (its tip is the arrow the edit
+    /// popover points at, P-126).
+    func breakpointRect(rowRect r: NSRect) -> NSRect {
+        NSRect(x: 2 + leftInset, y: r.minY, width: ruleThickness - Self.ribbonWidth - 3 - leftInset, height: max(r.height, 14))
+    }
+
+    /// The edit popover's anchor for a breakpoint line: the marker's centre (§8)
+    /// (`BreakpointEditorLayout.anchor`), nil when the line is not shown.
+    public func breakpointArrowRect(line: Int) -> NSRect? {
+        guard let r = visibleLines().first(where: { $0.line == line })?.rect else { return nil }
+        let tag = breakpointRect(rowRect: r)
+        return BreakpointEditorLayout.anchor(markerMidX: Double(tag.midX), lineTop: Double(tag.minY), lineHeight: Double(tag.height))
+    }
+
+    /// The breakpoint's context menu replaces the gutter's (P-125).
+    public override func menu(for event: NSEvent) -> NSMenu? {
+        let p = convert(event.locationInWindow, from: nil)
+        if let line = line(atGutterY: p.y), marks.breakpoints[line] != nil, !isInRibbonColumn(x: p.x), let m = onBreakpointMenu?(line) { return m }
+        return super.menu(for: event)
     }
 
     public override func mouseDown(with event: NSEvent) {
@@ -474,10 +523,11 @@ extension GutterView {
             if region.kind == .deleted {
                 // A short mark between the lines: at the top of the line it
                 // precedes, or under the last line for a deletion at the end.
+                // A circle as wide as a bar (§11).
                 if let r = rows.first(where: { $0.line == region.firstLine }) {
-                    out.append((region, NSRect(x: x - 1, y: r.rect.minY - 2, width: w + 2, height: 4)))
+                    out.append((region, NSRect(x: x, y: r.rect.minY - w / 2, width: w, height: w)))
                 } else if let last = rows.last, region.firstLine == last.line + 1 {
-                    out.append((region, NSRect(x: x - 1, y: last.rect.minY + max(last.rect.height, 14) - 2, width: w + 2, height: 4)))
+                    out.append((region, NSRect(x: x, y: last.rect.minY + max(last.rect.height, 14) - w / 2, width: w, height: w)))
                 }
                 continue
             }
@@ -488,8 +538,8 @@ extension GutterView {
         return out
     }
 
-    /// P-072: an outline in #0091FF over a #1B558A fill (dark), 4 wide at
-    /// x 3–7; a staged change in grey.
+    /// P-072, P-135: an edge over a fill (`EditorAnnotationLook.changeBar`),
+    /// 5 wide with rounded ends; a staged change in grey.
     func drawChangeBars(_ rows: [(line: Int, rect: NSRect)]) {
         let dark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
         let radius = CGFloat(EditorAnnotationLook.changeBarCorner)
@@ -514,7 +564,7 @@ extension GutterView {
 
     func updateChangeToolTips() {
         removeAllToolTips()
-        if showsAuthors { addToolTip(NSRect(x: 0, y: -100_000, width: Self.authorsColumnWidth, height: 200_000), owner: self, userData: nil) }
+
         guard showsChangeColumn else { return }
         addToolTip(NSRect(x: authorsInset, y: -100_000, width: Self.changeColumnWidth, height: 200_000), owner: self, userData: nil)
     }
@@ -570,39 +620,5 @@ extension GutterView {
     public func authorsToolTip(line: Int) -> String? {
         guard showsAuthors, let b = authorBlock(atLine: line) else { return nil }
         return GitBlame.details(b.commit)
-    }
-
-    func drawAuthors(_ rows: [(line: Int, rect: NSRect)]) {
-        let w = Self.authorsColumnWidth
-        NSColor.quaternaryLabelColor.withAlphaComponent(0.05).setFill()
-        NSRect(x: 0, y: bounds.minY, width: w, height: bounds.height).fill()
-        let para = NSMutableParagraphStyle()
-        para.lineBreakMode = .byTruncatingTail
-        var shownBlock: Int?
-        for (line, r) in rows {
-            guard let bi = authorBlockIndex(atLine: line) else { continue }
-            let b = authorBlocks[bi]
-            let row = NSRect(x: 0, y: r.minY, width: w, height: max(r.height, 14))
-            // Every other commit's block is shaded, so neighbours stand apart.
-            if bi % 2 == 1 {
-                NSColor.quaternaryLabelColor.withAlphaComponent(0.10).setFill()
-                row.fill()
-            }
-            // The annotation at the block's first visible row.
-            guard shownBlock != b.firstLine else { continue }
-            shownBlock = b.firstLine
-            if line == b.firstLine {
-                NSColor.separatorColor.setFill()
-                NSRect(x: 0, y: row.minY, width: w, height: 0.5).fill()
-            }
-            let color: NSColor = b.commit.isUncommitted ? .tertiaryLabelColor : .secondaryLabelColor
-            let text = NSAttributedString(string: GitBlame.annotation(b.commit),
-                                          attributes: [.font: Theme.gutterFont, .foregroundColor: color, .paragraphStyle: para])
-            let h = text.size().height
-            text.draw(with: NSRect(x: 6, y: row.minY + (row.height - h) / 2, width: w - 12, height: h),
-                      options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
-        }
-        NSColor.separatorColor.setFill()
-        NSRect(x: w - 1, y: bounds.minY, width: 1, height: bounds.height).fill()
     }
 }

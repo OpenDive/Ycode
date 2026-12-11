@@ -20,11 +20,35 @@ public final class MenuBarDelegate: NSObject, NSMenuDelegate {
         (NSApp?.mainWindow?.windowController ?? NSApp?.keyWindow?.windowController) as? WorkspaceWindowController
     }
 
+    /// Menus open now (tracking): a key press then navigates them.
+    var openMenus = 0
+    /// Menus given only the light update in a key-equivalent search; the
+    /// full one follows when they open.
+    var stale: Set<ObjectIdentifier> = []
+    /// The menu context of the key press being searched for (P-209: one per
+    /// key press, not one per menu).
+    var searchContext: (event: TimeInterval, ctx: MenuContext?)?
+
     public func menuNeedsUpdate(_ menu: NSMenu) {
-        update(menu, controller: Self.controller)
+        let event = NSApp?.currentEvent
+        guard Self.isKeyEquivalentSearch(eventType: event?.type, menusOpen: openMenus) else {
+            stale.remove(ObjectIdentifier(menu))
+            update(menu, controller: Self.controller)
+            return
+        }
+        // P-209: AppKit asks every menu before it performs ⌘B, ⌘R, ⌘U…;
+        // titles, conditions and enablement only, no menu filled from
+        // the disk or a process list.
+        let wc = Self.controller
+        let stamp = event?.timestamp ?? 0
+        if searchContext?.event != stamp { searchContext = (stamp, wc?.menuContext) }
+        update(menu, controller: wc, context: searchContext?.ctx, light: true)
+        stale.insert(ObjectIdentifier(menu))
     }
 
     public func menuWillOpen(_ menu: NSMenu) {
+        openMenus += 1
+        if stale.remove(ObjectIdentifier(menu)) != nil { update(menu, controller: Self.controller) }
         // AppKit may add its items after the update; check again on display.
         removeSystemAdditions(menu)
         if menu.supermenu === NSApp?.mainMenu {
@@ -33,18 +57,34 @@ public final class MenuBarDelegate: NSObject, NSMenuDelegate {
         }
     }
 
-    /// Fills, titles, shows or hides and tidies one menu.
+    public func menuDidClose(_ menu: NSMenu) {
+        openMenus = max(0, openMenus - 1)
+    }
+
+    /// Whether AppKit asks for an update to search the menus for a key
+    /// equivalent (a key press with no menu open), not to show a menu.
+    public static func isKeyEquivalentSearch(eventType: NSEvent.EventType?, menusOpen: Int) -> Bool {
+        eventType == .keyDown && menusOpen == 0
+    }
+
+    /// Fills, titles, shows or hides and tidies one menu. `light`: only
+    /// what key equivalents need (P-209); the menus filled from state that
+    /// carry no key equivalent of their own are left for the full update.
     public func update(_ menu: NSMenu, controller wc: WorkspaceWindowController?) {
-        let ctx = wc?.menuContext
+        update(menu, controller: wc, context: wc?.menuContext, light: false)
+    }
+
+    func update(_ menu: NSMenu, controller wc: WorkspaceWindowController?, context ctx: MenuContext?, light: Bool) {
         removeSystemAdditions(menu)
-        if let m = menu as? CommandMenu { DynamicMenus.fill(m, controller: wc) }
+        if let m = menu as? CommandMenu, !(light && DynamicMenus.keylessFills.contains(m.path)) { DynamicMenus.fill(m, controller: wc) }
         for item in menu.items {
-            disableIfEmpty(item)
             guard let c = item as? CommandMenuItem, let spec = c.spec else { continue }
             c.title = MenuTitles.title(for: spec, in: ctx)
             c.isHidden = !MenuConditions.isShown(spec.condition, in: ctx)
             MainMenu.restoreShortcut(c)
             gateTextSystemItem(c, action: spec.action, controller: wc)
+            // §8: the Debug menu's items the shared rules turn off (MenuStateRules).
+            if MenuStateRules.governed.contains(spec.action) { c.target = MenuStateRules.isForcedOff(spec.action, in: ctx) ? Self.disabledTarget : nil }
             // P-007: the minimap's check mark whoever performs the item.
             if spec.action == "toggleMinimap:", let e = wc?.editor, e.fileURL != nil { c.state = e.showsMinimap ? .on : .off }
             MainMenu.applyGlyph(c)
@@ -55,17 +95,6 @@ public final class MenuBarDelegate: NSObject, NSMenuDelegate {
 }
 
 extension MenuBarDelegate {
-    /// Submenus Ycode never fills are listed disabled (P-004, P-015:
-    /// Debug ▸ Induce Device Conditions): the item gets an action no one
-    /// performs, so AppKit's validation disables it.
-    static let alwaysEmptySubmenus: Set<String> = ["Induce Device Conditions"]
-
-    func disableIfEmpty(_ item: NSMenuItem) {
-        guard let sub = item.submenu, Self.alwaysEmptySubmenus.contains(item.title), sub.items.isEmpty else { return }
-        item.target = nil
-        item.action = NSSelectorFromString("ycodeUnavailableEmptySubmenu:")
-    }
-
     /// Rich-text commands of Edit ▸ Format that do not apply to code
     /// (P-009): disabled, unchecked, while a source editor has focus.
     static let richTextActions: Set<String> = [
@@ -110,9 +139,17 @@ extension MenuBarDelegate {
 /// Menus filled from state when they are shown.
 @MainActor
 enum DynamicMenus {
+    /// The fills whose rows have no key equivalent and that read the disk
+    /// (schemes, test plans), a process list or the developer directory:
+    /// skipped in a key-equivalent search (P-209), done when shown.
+    static let keylessFills: Set<String> = [
+        "Ycode ▸ Open Developer Tool", "Product ▸ Scheme", "Product ▸ Destination", "Product ▸ Test Plan",
+        "Debug ▸ Simulate Location", "Debug ▸ Attach to Process",
+    ]
+
     static func fill(_ m: CommandMenu, controller wc: WorkspaceWindowController?) {
         switch m.path {
-        case "Ycode ▸ Open Developer Tool": fillDeveloperTools(m, tools: DeveloperTools.installed)
+        case "Ycode ▸ Open Developer Tool": fillDeveloperTools(m, tools: DeveloperTools.installed.filter { $0.name != AXInspectorConstants.menuTitle })   // Ycode's own (B7-AXINSPECT)
         // P-006 (council round 11, B02): with only Welcome, Show Inspector
         // alone (disabled); in a workspace with no file open, File, History
         // and Quick Help before it.

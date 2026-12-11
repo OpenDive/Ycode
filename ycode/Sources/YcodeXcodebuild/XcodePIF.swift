@@ -344,6 +344,7 @@ struct ProjectPIF {
             if let lang = predominantLanguage(t) { c["predominantSourceCodeLanguage"] = lang }
             c["provisioningSourceData"] = provisioningSourceData(t)
         }
+        UITestsInApp.adjust(&c)
         return c
     }
 

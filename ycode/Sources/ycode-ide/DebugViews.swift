@@ -19,7 +19,9 @@ enum DebugColors {
 // MARK: - Navigators
 
 /// The Debug navigator (⌘7): the process, its gauges, threads and the
-/// stopped thread's frames; "No Debug Session" without one.
+/// stopped thread's frames; "No Debug Session" without one. The process
+/// row carries the gauge toggle and the View Process by Thread / Queue
+/// pop-up (P-128).
 struct DebugNavigator: View {
     var model: WorkspaceShellModel
 
@@ -32,16 +34,64 @@ struct DebugNavigator: View {
         } else {
             DebugOutline(rows: rows, selection: d.debugSelection, select: { d.selectDebugRow($0) },
                          toggle: { d.setDebugRowExpanded($0, $1) }, target: "debug navigator") { row in
-                if row.kind == .process {
-                    HStack(spacing: 8) {
-                        Button { d.perform(.pauseOrContinue) } label: { BarIcon(d.isPaused ? "play" : "pause", size: 11) }
-                            .buttonStyle(.plain).help(d.isPaused ? "Continue the process" : "Pause the process")
-                        Button { model.perform(.stop) } label: { BarIcon("stop", size: 11) }
-                            .buttonStyle(.plain).help("Stop the process")
-                    }
-                }
+                if row.kind == .process { DebugProcessControls(debug: d) }
             }
         }
+    }
+}
+
+/// The process row's controls (P-128): the gauge toggle, then the
+/// process-view pop-up.
+struct DebugProcessControls: View {
+    var debug: ShellDebugModel
+
+    var body: some View {
+        let d = debug
+        HStack(spacing: 8) {
+            // §8: "Hide Debug Gauges" (18 × 11), then "View Process by
+            // Thread" (help "View process in different ways", 27 × 26).
+            Button { d.showsGauges.toggle() } label: {
+                BarIcon("gauge.with.dots.needle.33percent", size: 11).opacity(d.showsGauges ? 1 : 0.5)
+            }
+            .buttonStyle(.plain)
+            .help(DebugNavigatorLayout.gaugeToggleToolTip(shown: d.showsGauges))
+            .accessibilityLabel(DebugNavigatorLayout.gaugeToggleTitle(shown: d.showsGauges))
+            .shellTarget("debug gauges toggle")
+            Menu {
+                ForEach(DebugNavigatorLayout.ProcessView.allCases, id: \.rawValue) { v in
+                    Button((d.processView == v ? "✓ " : "") + v.rawValue) { d.processView = v }
+                }
+            } label: {
+                BarIcon("list.bullet.indent", size: 11)
+            }
+            .menuStyle(.borderlessButton)
+            .fixedSize()
+            .help(DebugNavigatorLayout.processViewHelp)
+            .accessibilityLabel(d.processView.rawValue)
+            .shellTarget("debug process view")
+        }
+    }
+}
+
+/// A gauge's last samples as a line (P-128).
+struct GaugeSparkline: View {
+    var values: [Double]
+    var color: Color
+
+    var body: some View {
+        Canvas { ctx, size in
+            guard values.count > 1 else { return }
+            var p = Path()
+            let n = max(1, DebugNavigatorLayout.sparklineSamples - 1)
+            for (i, v) in values.enumerated() {
+                let x = size.width - CGFloat(values.count - 1 - i) * size.width / CGFloat(n)
+                let pt = CGPoint(x: x, y: size.height - 1 - CGFloat(v) * (size.height - 2))
+                if i == 0 { p.move(to: pt) } else { p.addLine(to: pt) }
+            }
+            ctx.stroke(p, with: .color(color), lineWidth: 1)
+        }
+        .frame(width: CGFloat(DebugNavigatorLayout.sparklineWidth), height: CGFloat(DebugNavigatorLayout.sparklineHeight))
+        .accessibilityHidden(true)
     }
 }
 
@@ -103,7 +153,12 @@ struct DebugOutline<Accessory: View>: View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
                 ForEach(rows) { r in
+                    if r.kind == .separator {
+                        DottedSeparatorRow(height: CGFloat(r.height ?? DebugNavigatorLayout.separatorRowHeight), color: c.tertiaryLabel)
+                            .shellTarget("row separator")
+                    } else {
                     OutlineRowView(row: r.outline, isSelected: r.id == selection, colors: c, toggle: toggle)
+                        .frame(height: r.height.map { CGFloat($0) })
                         .overlay(alignment: .leading) { letter(r) }
                         .overlay(alignment: .trailing) { trailing(r, c) }
                         .contentShape(Rectangle())
@@ -116,6 +171,7 @@ struct DebugOutline<Accessory: View>: View {
                             if let rowFrame, r.kind == .breakpoint { RowFrameReader(id: r.id, report: rowFrame) }
                         }
                         .shellTarget("row \(r.title)")
+                    }
                 }
             }
             .padding(.top, CGFloat(WorkspaceChrome.firstRowGap))
@@ -141,20 +197,33 @@ struct DebugOutline<Accessory: View>: View {
 
     func trailing(_ r: DebugNavigatorRow, _ c: ShellColors) -> some View {
         HStack(spacing: 6) {
-            if let fill = r.fill {
-                ZStack(alignment: .leading) {
-                    Capsule().fill(c.separator).frame(width: 44, height: 6)
-                    Capsule().fill(DebugColors.pcLine).frame(width: max(0, 44 * fill), height: 6)
-                }
-                .help("Energy Impact")
-            }
+            if let s = r.sparkline { GaugeSparkline(values: s, color: c.secondaryLabel) }
             if let t = r.trailing {
                 Text(verbatim: t).font(ShellFonts.small).tracking(ShellFonts.smallTracking).foregroundStyle(c.secondaryLabel).lineLimit(1)
             }
             accessory(r)
         }
         .padding(.trailing, 12)
-        .frame(height: CGFloat(WorkspaceChrome.rowHeight))
+        .frame(height: CGFloat(r.height ?? WorkspaceChrome.rowHeight))
+    }
+}
+
+/// The compressed stack's separator row (§8): a dotted line, 2 points.
+struct DottedSeparatorRow: View {
+    var height: CGFloat
+    var color: Color
+
+    var body: some View {
+        Canvas { ctx, size in
+            var x: CGFloat = 4
+            while x < size.width - 4 {
+                ctx.fill(Path(ellipseIn: CGRect(x: x, y: (size.height - height) / 2, width: height, height: height)), with: .color(color))
+                x += height * 2
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .frame(height: height)
+        .accessibilityHidden(true)
     }
 }
 
@@ -184,9 +253,12 @@ struct BarIcon: View {
     }
 }
 
-/// The debug bar's left part (`reference-ui-4.md` §5.4): the breakpoints
-/// toggle; while a session runs, Continue (Pause), Step Over, Step Into
-/// and Step Out, then "<process> › Thread n › <index> <function>".
+/// The debug bar's left part (`workflows-observed.md` §8, P-129): the
+/// Breakpoints button; while a session runs, continue (pause), step over,
+/// step in, step out and the extras, with the reference's names and help
+/// texts (`DebugBarTable`), then the frame path. After the session only
+/// the Breakpoints button stays (with Line/Col, the branch and the area
+/// toggle at the right).
 struct DebugBarItems: View {
     var model: WorkspaceShellModel
     @Environment(\.colorScheme) private var scheme
@@ -197,27 +269,32 @@ struct DebugBarItems: View {
         HStack(spacing: 6) {
             BreakpointsToggle(model: model)   // DebugChrome.swift: the filled tag (F.9)
             if d.isDebugging {
-                button(d.isPaused ? "play" : "pause", help: d.isPaused ? "Continue program execution" : "Pause program execution",
-                       target: "bar continue") { model.perform(.pauseOrContinue) }
-                button("arrow.turn.down.right", isEnabled: d.isPaused, help: "Step over", target: "bar step over") { model.perform(.stepOver) }
-                button("arrow.down.to.line", isEnabled: d.isPaused, help: "Step into", target: "bar step into") { model.perform(.stepInto) }
-                button("arrow.up.to.line", isEnabled: d.isPaused, help: "Step out", target: "bar step out") { model.perform(.stepOut) }
-                if !d.barPath.isEmpty {
-                    Text(verbatim: d.barPath).font(ShellFonts.small).tracking(ShellFonts.smallTracking).foregroundStyle(c.label).lineLimit(1)
+                let cont = DebugBarTable.continueItem
+                button(d.isPaused ? cont.symbol : "pause", name: d.isPaused ? cont.name : DebugBarTable.pauseName,
+                       help: d.isPaused ? cont.help : DebugBarTable.pauseHelp, target: "bar continue") { model.perform(.pauseOrContinue) }
+                button(DebugBarTable.stepOver, isEnabled: d.isPaused, target: "bar step over") { model.perform(.stepOver) }
+                button(DebugBarTable.stepIn, isEnabled: d.isPaused, target: "bar step into") { model.perform(.stepInto) }
+                button(DebugBarTable.stepOut, isEnabled: d.isPaused, target: "bar step out") { model.perform(.stepOut) }
+                DebugBarExtraButtons(model: model)   // DebugBarExtras.swift (P-129, L-165)
+                if let menus = d.barPathMenus {
+                    DebugBarPathMenusView(model: model, menus: menus, color: c.label)   // P-129: three pop-ups
                         .padding(.leading, 6)
-                        .shellTarget("bar path")
                 }
             }
         }
     }
 
-    func button(_ symbol: String, color: Color? = nil, isEnabled: Bool = true, help: String, target: String,
+    func button(_ item: DebugBarTable.Item, isEnabled: Bool = true, target: String, action: @escaping () -> Void) -> some View {
+        button(item.symbol, name: item.name, isEnabled: isEnabled, help: item.help, target: target, action: action)
+    }
+
+    func button(_ symbol: String, name: String, color: Color? = nil, isEnabled: Bool = true, help: String, target: String,
                 action: @escaping () -> Void) -> some View {
         Button(action: action) { BarIcon(symbol, color: color, isEnabled: isEnabled) }
             .buttonStyle(.plain)
             .disabled(!isEnabled)
             .help(help)
-            .accessibilityLabel(help)
+            .accessibilityLabel(name)
             .shellTarget(target)
     }
 }
@@ -280,8 +357,9 @@ struct VariablesPane: View {
                 }
                 .buttonStyle(.plain).help("Print Description").accessibilityLabel("Print Description").shellTarget("variables print description")
                 FilterField(text: Binding(get: { d.variableFilter }, set: { d.variableFilter = $0 }), colors: c)
-                    .frame(maxWidth: .infinity)
+                    .frame(width: CGFloat(DebugAreaLook.barFilterSize.width), height: CGFloat(DebugAreaLook.barFilterHeight))   // §8 width; the height fits the bar
                     .shellTarget("variables filter")
+                Spacer(minLength: 0)
                 // With the console hidden its bar's toggles come here.
                 if !d.showsConsole { DebugHalvesToggles(model: model) }
             }
@@ -298,19 +376,23 @@ struct VariableMenuItems: View {
     var model: WorkspaceShellModel
     var row: VariableRow
 
+    /// The macOS IDE's variables menu (P-129, L-093): Print Description,
+    /// Copy Value, Watch Variable ▸ Write / Read / Read & Write (a
+    /// watchpoint, L-169), Edit Value…, Add Expression…; a watch row adds
+    /// Delete Expression. View Memory stays in Debug ▸ Debug Workflow.
     var body: some View {
         let d = model.debug
         let r = row
-        let name = d.expression(of: r)
-        Button("Print Description of \"\(name)\"") { d.printDescription(r) }.disabled(!d.isPaused)
-        Button("Copy") { d.copy(r) }
+        Button("Print Description") { d.printDescription(r) }.disabled(!d.isPaused)
         Button("Copy Value") { d.copyValue(r) }
-        Divider()
-        Button("View Memory of \"\(name)\"") { d.viewMemory(of: r) }.disabled(!d.isPaused || !d.session.canReadMemory)
-        if !r.isWatch || r.level > 0 {
-            Button("Watch \"\(name)\"") { d.watch(r) }.disabled(d.watchExpressions.contains(name))
+        if !r.isWatch {
+            Menu("Watch Variable") {
+                ForEach(ShellDebugModel.watchAccessItems, id: \.access) { item in
+                    Button(item.title) { d.watchVariable(r, access: item.access) }
+                }
+            }
+            .disabled(!d.isPaused)
         }
-        Divider()
         Button("Edit Value…") { d.selectedVariable = r.id; d.beginEditing(r) }.disabled(!d.isPaused || (r.isWatch && r.level == 0))
         Button("Add Expression…") { d.beginAddingExpression() }.disabled(!d.isPaused)
         if r.isWatch && r.level == 0 {

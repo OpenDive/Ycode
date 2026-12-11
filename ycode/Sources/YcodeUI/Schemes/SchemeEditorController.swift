@@ -4,17 +4,30 @@ import YcodeProject
 import YcodeWorkspace
 
 /// An editable list with an enable checkbox per row and one or two text
-/// columns (arguments; environment variable name and value).
+/// columns (arguments; environment variable name and value). "+" commits
+/// the row being edited, then adds a row (the first at the top), selected,
+/// checked and already in editing; rows are 19 pt; "−" is off while the
+/// list is empty (`specs/ide/workflows-observed.md` §1).
 @MainActor
 final class EditableListView: NSView, NSTableViewDataSource, NSTableViewDelegate {
     struct Row: Equatable { var enabled: Bool; var fields: [String] }
-    var rows: [Row] = [] { didSet { table.reloadData(); emptyLabel.isHidden = !rows.isEmpty || emptyLabel.stringValue.isEmpty } }
+    var rows: [Row] = [] {
+        didSet {
+            table.reloadData()
+            emptyLabel.isHidden = !rows.isEmpty || emptyLabel.stringValue.isEmpty
+            removeButton.isEnabled = !rows.isEmpty
+        }
+    }
     var onChange: (([Row]) -> Void)?
     let columns: [String]
     let table = NSTableView()
     /// Centered placeholder shown while the list is empty, e.g.
     /// "No Environment Variables" (reference-ui-2.md §7).
     let emptyLabel = NSTextField(labelWithString: "")
+    let addButton = NSButton(image: NSImage(systemSymbolName: "plus", accessibilityDescription: "Add items")!, target: nil, action: nil)
+    let removeButton = NSButton(image: NSImage(systemSymbolName: "minus", accessibilityDescription: "Remove items")!, target: nil, action: nil)
+    /// A row's height (observed).
+    static let rowHeight: CGFloat = 19
 
     init(title: String, columns: [String], emptyText: String? = nil) {
         self.columns = columns
@@ -32,24 +45,31 @@ final class EditableListView: NSView, NSTableViewDataSource, NSTableViewDelegate
             table.addTableColumn(col)
         }
         if columns.count == 1 { table.headerView = nil }
-        table.rowSizeStyle = .small
+        table.rowSizeStyle = .custom
+        table.rowHeight = Self.rowHeight
         table.dataSource = self
         table.delegate = self
-        table.usesAlternatingRowBackgroundColors = true
+        // P-114: the reference's list has no box and no zebra rows.
+        table.usesAlternatingRowBackgroundColors = false
+        table.backgroundColor = .clear
         let scroll = NSScrollView()
         scroll.documentView = table
         scroll.hasVerticalScroller = true
-        scroll.borderType = .bezelBorder
+        scroll.borderType = .noBorder
+        scroll.drawsBackground = false
         emptyLabel.stringValue = emptyText ?? ""
         emptyLabel.textColor = .tertiaryLabelColor
         emptyLabel.font = .systemFont(ofSize: 12)
         emptyLabel.isHidden = emptyText == nil
         emptyLabel.translatesAutoresizingMaskIntoConstraints = false
         scroll.addSubview(emptyLabel)
-        let add = NSButton(image: NSImage(systemSymbolName: "plus", accessibilityDescription: "Add")!, target: self, action: #selector(addRow))
-        let remove = NSButton(image: NSImage(systemSymbolName: "minus", accessibilityDescription: "Remove")!, target: self, action: #selector(removeRow))
-        for b in [add, remove] { b.bezelStyle = .smallSquare }
-        let buttons = NSStackView(views: [add, remove])
+        addButton.target = self
+        addButton.action = #selector(addRow)
+        removeButton.target = self
+        removeButton.action = #selector(removeRow)
+        removeButton.isEnabled = false
+        for b in [addButton, removeButton] { b.bezelStyle = .smallSquare }
+        let buttons = NSStackView(views: [addButton, removeButton])
         buttons.spacing = 0
         let stack = NSStackView(views: [label, scroll, buttons])
         stack.orientation = .vertical
@@ -71,9 +91,33 @@ final class EditableListView: NSView, NSTableViewDataSource, NSTableViewDelegate
     required init?(coder: NSCoder) { fatalError() }
 
     @objc func addRow() {
+        commitEditing()
         rows.append(Row(enabled: true, fields: columns.map { _ in "" }))
         onChange?(rows)
-        table.editColumn(1, row: rows.count - 1, with: nil, select: true)
+        let r = rows.count - 1
+        table.selectRowIndexes([r], byExtendingSelection: false)
+        table.scrollRowToVisible(r)
+        if table.window != nil { table.editColumn(1, row: r, with: nil, select: true) }
+    }
+
+    /// The row in editing, if any (its field holds the caret).
+    var editingField: NSTextField? {
+        guard let editor = window?.firstResponder as? NSTextView, editor.isFieldEditor,
+              let f = editor.delegate as? NSTextField, f.isDescendant(of: table) else { return nil }
+        return f
+    }
+
+    /// Ends the editing in progress, keeping the typed text (a second "+",
+    /// Close).
+    func commitEditing() {
+        guard let f = editingField else { return }
+        let value = f.stringValue
+        let (row, field) = (f.tag / 10, f.tag % 10)
+        window?.makeFirstResponder(table)
+        if rows.indices.contains(row), rows[row].fields[field] != value {
+            rows[row].fields[field] = value
+            onChange?(rows)
+        }
     }
 
     @objc func removeRow() {
@@ -117,19 +161,13 @@ final class EditableListView: NSView, NSTableViewDataSource, NSTableViewDelegate
 /// The scheme editor sheet (⌘<). See `specs/ide/schemes.md`.
 @MainActor
 public final class SchemeEditorController: NSViewController, NSTableViewDataSource, NSTableViewDelegate {
-    public static let actions: [(title: String, element: String, symbol: String)] = [
-        ("Build", "BuildAction", "wrench.and.screwdriver"), ("Run", "LaunchAction", "play"), ("Test", "TestAction", "checkmark.diamond"),
-        ("Profile", "ProfileAction", "gauge.with.dots.needle.33percent"), ("Analyze", "AnalyzeAction", "magnifyingglass"),
-        ("Archive", "ArchiveAction", "archivebox"),
-    ]
-    public static let runTabs = ["Info", "Arguments", "Options", "Diagnostics"]
+    /// The actions, their glyphs and glyph colours (`SchemeEditorSpec`).
+    public static let actions: [(title: String, element: String, symbol: String)] = SchemeEditorSpec.actions.map { ($0.title, $0.element, $0.symbol) }
+    public static let runTabs = SchemeEditorSpec.tabs(forAction: 1)
 
     /// An action's subtitle in the list: its configuration, or for Build
     /// "N targets".
-    public func subtitle(forAction a: Int) -> String {
-        if a == 0 { let n = scheme.buildEntries.count; return "\(n) target\(n == 1 ? "" : "s")" }
-        return scheme.configuration(for: Self.actions[a].element)
-    }
+    public func subtitle(forAction a: Int) -> String { SchemeEditorSpec.subtitle(scheme, action: a) }
 
     /// One row of the left column. Each action has a disclosure; expanded
     /// it shows Pre-actions, the action itself, then Post-actions.
@@ -183,10 +221,33 @@ public final class SchemeEditorController: NSViewController, NSTableViewDataSour
     public private(set) var selectedRunTab = 0
 
     let actionList = NSTableView()
-    private let pane = NSStackView()
+    let pane = NSStackView()
     private let tabs = NSSegmentedControl(labels: SchemeEditorController.runTabs, trackingMode: .selectOne, target: nil, action: nil)
     let arguments = EditableListView(title: "Arguments Passed On Launch", columns: ["Argument"], emptyText: "No Arguments")
     let environment = EditableListView(title: "Environment Variables", columns: ["Name", "Value"], emptyText: "No Environment Variables")
+
+    // MARK: Beta 7 (P-114, P-115)
+
+    /// The sheet's scheme pop-up (top left) and the schemes it lists.
+    public let schemePopUp = NSPopUpButton(frame: .zero, pullsDown: false)
+    public var schemeNames: [String] = []
+    /// The scheme pop-up chose another scheme: this one has been written
+    /// (as Close does); the window shows the other one's editor.
+    public var onSwitchScheme: ((String) -> Void)?
+    /// The action list's darker column.
+    let listColumn = FilledView()
+    /// Build ▸ Override Architectures' More Info text is shown.
+    var showsArchitecturesHelp = false
+    /// The action whose Arguments tab the two lists edit.
+    var argumentsElement = "LaunchAction"
+    /// Test ▸ Info: the workspace's discovered tests and their targets.
+    public var discoveredTests: [DiscoveredTest] = []
+    public var testTargetOf: ((DiscoveredTest) -> String)?
+    var testsExpanded: Set<String> = []
+    var testsFilter = ""
+    weak var testablesTable: SchemeTable?
+    /// Test ▸ Options ▸ Code Coverage's target list.
+    weak var coverageTargetsTable: SchemeTable?
 
     public init(scheme: Scheme, configurations: [String]) {
         self.scheme = scheme
@@ -211,14 +272,22 @@ public final class SchemeEditorController: NSViewController, NSTableViewDataSour
     required init?(coder: NSCoder) { fatalError() }
 
     public override func loadView() {
-        let root = PanelBackgroundView(frame: NSRect(x: 0, y: 0, width: 760, height: 480))
+        let L = SchemeEditorLayout.self
+        let root = PanelBackgroundView(frame: NSRect(x: 0, y: 0, width: L.width, height: L.height))
         // P-110: Escape ends editing first, then closes the sheet.
         let escape = SchemeEditorEscapeView { [weak self] in self?.escapePressed() ?? false }
         root.addSubview(escape)
-        let title = NSButton(title: scheme.name, image: NSImage(systemSymbolName: "square.stack.3d.up", accessibilityDescription: nil)!, target: nil, action: nil)
-        title.isBordered = false
-        title.imagePosition = .imageLeading
-        title.font = .boldSystemFont(ofSize: 13)
+        // P-114: the scheme pop-up (switches the scheme being edited).
+        let title = schemePopUp
+        title.removeAllItems()
+        title.addItems(withTitles: schemeNames.contains(scheme.name) ? schemeNames : [scheme.name] + schemeNames)
+        title.selectItem(withTitle: scheme.name)
+        title.controlSize = .small
+        title.font = .systemFont(ofSize: CGFloat(L.fontSize))
+        title.target = self
+        title.action = #selector(schemeChosen(_:))
+        title.setAccessibilityIdentifier("SchemeEditor.scheme")
+        listColumn.fill = { dark in SchemeEditorColors.listFill(dark: dark) }
 
         let col = NSTableColumn(identifier: .init("a"))
         actionList.addTableColumn(col)
@@ -251,24 +320,31 @@ public final class SchemeEditorController: NSViewController, NSTableViewDataSour
         let close = NSButton(title: "Close", target: self, action: #selector(closeSheet))
         close.keyEquivalent = "\r"
         let sep = NSBox(); sep.boxType = .separator
-        for v in [title, listScroll, sep, tabs, pane, duplicate, manage, sharedCheck, close] as [NSView] {
+        tabs.controlSize = .small
+        for c in [duplicate, manage, sharedCheck, close] { c.controlSize = .small; c.font = .systemFont(ofSize: CGFloat(L.fontSize)) }
+        for v in [listColumn, title, listScroll, sep, tabs, pane, duplicate, manage, sharedCheck, close] as [NSView] {
             v.translatesAutoresizingMaskIntoConstraints = false
             root.addSubview(v)
         }
         NSLayoutConstraint.activate([
-            title.topAnchor.constraint(equalTo: root.topAnchor, constant: 12),
-            title.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 16),
-            listScroll.topAnchor.constraint(equalTo: title.bottomAnchor, constant: 10),
+            listColumn.topAnchor.constraint(equalTo: root.topAnchor),
+            listColumn.leadingAnchor.constraint(equalTo: root.leadingAnchor),
+            listColumn.widthAnchor.constraint(equalToConstant: CGFloat(L.listWidth)),
+            listColumn.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: -CGFloat(L.bottomBarHeight)),
+            title.topAnchor.constraint(equalTo: root.topAnchor, constant: 10),
+            title.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 12),
+            title.widthAnchor.constraint(lessThanOrEqualToConstant: CGFloat(L.listWidth) - 20),
+            listScroll.topAnchor.constraint(equalTo: root.topAnchor, constant: CGFloat(L.topBarHeight)),
             listScroll.leadingAnchor.constraint(equalTo: root.leadingAnchor),
-            listScroll.widthAnchor.constraint(equalToConstant: 170),
-            listScroll.bottomAnchor.constraint(equalTo: close.topAnchor, constant: -12),
-            sep.topAnchor.constraint(equalTo: listScroll.topAnchor),
-            sep.bottomAnchor.constraint(equalTo: listScroll.bottomAnchor),
-            sep.leadingAnchor.constraint(equalTo: listScroll.trailingAnchor),
+            listScroll.widthAnchor.constraint(equalToConstant: CGFloat(L.listWidth)),
+            listScroll.bottomAnchor.constraint(equalTo: listColumn.bottomAnchor),
+            sep.topAnchor.constraint(equalTo: listColumn.topAnchor),
+            sep.bottomAnchor.constraint(equalTo: listColumn.bottomAnchor),
+            sep.leadingAnchor.constraint(equalTo: listColumn.trailingAnchor),
             sep.widthAnchor.constraint(equalToConstant: 1),
-            tabs.topAnchor.constraint(equalTo: listScroll.topAnchor),
+            tabs.topAnchor.constraint(equalTo: root.topAnchor, constant: 10),
             tabs.centerXAnchor.constraint(equalTo: pane.centerXAnchor),
-            pane.topAnchor.constraint(equalTo: tabs.bottomAnchor, constant: 4),
+            pane.topAnchor.constraint(equalTo: root.topAnchor, constant: CGFloat(L.topBarHeight)),
             pane.leadingAnchor.constraint(equalTo: sep.trailingAnchor),
             pane.trailingAnchor.constraint(equalTo: root.trailingAnchor),
             pane.bottomAnchor.constraint(lessThanOrEqualTo: close.topAnchor, constant: -12),
@@ -282,10 +358,12 @@ public final class SchemeEditorController: NSViewController, NSTableViewDataSour
             close.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: -12),
         ])
         arguments.onChange = { [weak self] rows in
-            self?.scheme.setLaunchArguments(rows.map { .init($0.fields[0], enabled: $0.enabled) })
+            guard let self else { return }
+            self.scheme.setArguments(rows.map { .init($0.fields[0], enabled: $0.enabled) }, of: self.argumentsElement)
         }
         environment.onChange = { [weak self] rows in
-            self?.scheme.setLaunchEnvironment(rows.map { .init($0.fields[0], $0.fields[1], enabled: $0.enabled) })
+            guard let self else { return }
+            self.scheme.setEnvironment(rows.map { .init($0.fields[0], $0.fields[1], enabled: $0.enabled) }, of: self.argumentsElement)
         }
         view = root
         actionList.reloadData()
@@ -297,13 +375,7 @@ public final class SchemeEditorController: NSViewController, NSTableViewDataSour
     /// The tabs of an action's detail (reference-ui-2.md §7): Run has
     /// Info, Arguments, Options, Diagnostics; Profile Info, Arguments,
     /// Options; the others none.
-    public static func tabs(forAction a: Int) -> [String] {
-        switch a {
-        case 1: runTabs
-        case 3: ["Info", "Arguments", "Options"]
-        default: []
-        }
-    }
+    public static func tabs(forAction a: Int) -> [String] { SchemeEditorSpec.tabs(forAction: a) }
 
     /// Where the sheet opens (the window passes the last action and tab
     /// used, so the sheet reopens there); `onSelect` reports changes.
@@ -326,18 +398,15 @@ public final class SchemeEditorController: NSViewController, NSTableViewDataSour
         switch (action, names.isEmpty ? "" : names[min(tab, names.count - 1)]) {
         case (0, _): buildPane()
         case (1, "Info"): runInfoPane(element)
-        case (_, "Arguments"): argumentsPane()
+        case (1, "Arguments"): argumentsPane()
+        case (_, "Arguments"): actionArgumentsPane(element)   // Test, Profile (P-115)
         case (1, "Options"): runOptionsPane()
         case (1, "Diagnostics"): diagnosticsPane()
-        case (2, _): testPane(element)
-        case (3, "Info"):
-            pane.addArrangedSubview(configurationRow(element))
-            pane.addArrangedSubview(row("Executable", scheme.launchTarget?.buildableName ?? "None"))
-            // `savedToolIdentifier` empty: Ask on Launch (the only instrument
-            // Ycode lists).
-            pane.addArrangedSubview(fixedEnabled("Instrument", SchemeOptionPopUp(["Ask on Launch"], selected: 0) { _ in }))
-        case (3, "Options"):
-            workingDirectoryRows()
+        case (2, "Info"): testPane(element)
+        case (2, "Options"): testOptionsPane()
+        case (2, "Diagnostics"): testDiagnosticsPane()
+        case (3, "Info"): profileInfoPane()
+        case (3, "Options"): profileOptionsPane()
         case (5, _):
             pane.addArrangedSubview(configurationRow(element))
             let name = SchemeOptionField(scheme.attribute("customArchiveName", of: element) ?? scheme.name, placeholder: scheme.name) { [weak self] v in
@@ -357,26 +426,42 @@ public final class SchemeEditorController: NSViewController, NSTableViewDataSour
 
     /// A row whose control Ycode shows with its default but cannot change
     /// (no scheme attribute for it in Ycode's specs): disabled.
-    private func fixed(_ label: String, _ control: NSView) -> NSView {
+    func fixed(_ label: String, _ control: NSView) -> NSView {
         if let c = control as? NSControl, !((control as? NSTextField).map { $0.isEditable == false && $0.isBezeled == false } ?? false) {
             c.isEnabled = false
         }
+        return labeled(label, control)
+    }
+
+    /// A row: the right-aligned 11-pt label, then the control (P-114).
+    func labeled(_ label: String, _ control: NSView) -> NSView {
         let l = NSTextField(labelWithString: label)
         l.alignment = .right
-        l.widthAnchor.constraint(equalToConstant: 170).isActive = true
+        l.font = .systemFont(ofSize: CGFloat(SchemeEditorLayout.fontSize))
+        l.widthAnchor.constraint(equalToConstant: CGFloat(SchemeEditorLayout.labelWidth)).isActive = true
+        Self.smallControls(control)
         let r = NSStackView(views: [l, control])
         r.alignment = .firstBaseline
         return r
     }
 
-    private func check(_ title: String, _ on: Bool) -> NSButton {
+    /// The pane's controls at the small size (11-pt text, P-114).
+    static func smallControls(_ v: NSView) {
+        if let c = v as? NSControl, !(v is NSTextField && (v as? NSTextField)?.isEditable == true) {
+            c.controlSize = .small
+            if !(c is NSSegmentedControl) { c.font = .systemFont(ofSize: CGFloat(SchemeEditorLayout.fontSize)) }
+        }
+        for s in v.subviews { smallControls(s) }
+    }
+
+    func check(_ title: String, _ on: Bool) -> NSButton {
         let b = NSButton(checkboxWithTitle: title, target: nil, action: nil)
         b.state = on ? .on : .off
         b.isEnabled = false
         return b
     }
 
-    private func popUp(_ items: [String]) -> NSPopUpButton {
+    func popUp(_ items: [String]) -> NSPopUpButton {
         let p = NSPopUpButton(frame: .zero, pullsDown: false)
         p.addItems(withTitles: items)
         p.isEnabled = false
@@ -401,12 +486,22 @@ public final class SchemeEditorController: NSViewController, NSTableViewDataSour
         let implicit = NSButton(checkboxWithTitle: "Find Implicit Dependencies", target: self, action: #selector(implicitToggled(_:)))
         implicit.state = scheme.buildImplicitDependencies ? .on : .off
         pane.addArrangedSubview(fixedEnabled("Build Options", implicit))
-        pane.addArrangedSubview(fixedEnabled("Override Architectures", boundPopUp(.overrideArchitectures, element: "BuildAction")))
+        let more = NSButton(title: SchemeEditorSpec.moreInfo, target: self, action: #selector(moreInfoClicked(_:)))
+        more.bezelStyle = .inline
+        more.toolTip = SchemeEditorSpec.overrideArchitecturesHelp
+        more.setAccessibilityIdentifier("BuildAction.moreInfo")
+        pane.addArrangedSubview(fixedEnabled("Override Architectures", NSStackView(views: [boundPopUp(.overrideArchitectures, element: "BuildAction"), more])))
+        if showsArchitecturesHelp {
+            let help = NSTextField(wrappingLabelWithString: SchemeEditorSpec.overrideArchitecturesHelp)
+            help.textColor = .secondaryLabelColor
+            help.preferredMaxLayoutWidth = 520
+            pane.addArrangedSubview(fixed("", help))
+        }
         pane.addArrangedSubview(fixed("Build Debugging", check("Task Backtraces", false)))
         pane.addArrangedSubview(fixed("", check("Modules Report", false)))
         // Targets | Analyze | Test | Run | Profile | Archive, with +/−
         // and a filter (reference-ui-5.md §11.3, P11).
-        let order: [Scheme.Action] = [.analyzing, .testing, .running, .profiling, .archiving]
+        let order = SchemeEditorSpec.buildColumnActions
         let entries = scheme.buildEntries.filter { buildTargetsFilter.isEmpty || $0.reference.blueprintName.localizedCaseInsensitiveContains(buildTargetsFilter) }
         let rows = entries.map { e -> [NSView] in
             var r: [NSView] = [NSTextField(labelWithString: e.reference.blueprintName)]
@@ -419,8 +514,8 @@ public final class SchemeEditorController: NSViewController, NSTableViewDataSour
             }
             return r
         }
-        let t = SchemeTable(columns: ["Targets", "Analyze", "Test", "Run", "Profile", "Archive"], rows: rows, ids: entries.map(\.reference.blueprintIdentifier),
-                            filter: buildTargetsFilter, empty: "No Targets")
+        let t = SchemeTable(columns: SchemeEditorSpec.buildColumns, rows: rows, ids: entries.map(\.reference.blueprintIdentifier),
+                            filter: buildTargetsFilter, empty: "No Targets", rowHeight: SchemeEditorSpec.buildRowHeight)
         t.onPlus = { [weak self] b in self?.buildTargetsPlus(b) }
         t.onMinus = { [weak self] id in self?.removeBuildTarget(id) }
         t.onFilter = { [weak self] f in self?.buildTargetsFilter = f; self?.reloadPane() }
@@ -447,13 +542,19 @@ public final class SchemeEditorController: NSViewController, NSTableViewDataSour
 
     /// Debug executable, Debug Process As and LLDB Init File of the Run
     /// and Test actions (P-109).
-    private func debuggerRows(_ element: String, label: String = "") {
+    func debuggerRows(_ element: String, label: String = "") {
         let debug = SchemeOptionButton.checkbox("Debug executable", on: scheme.debugsExecutable(element)) { [weak self] on in
             self?.scheme.setDebugsExecutable(on, action: element)
         }
         debug.setAccessibilityIdentifier("\(element).debugExecutable")
         pane.addArrangedSubview(fixedEnabled(label, debug))
-        pane.addArrangedSubview(fixedEnabled("Debug Process As", boundRadios(.debugProcessAs(user: NSUserName()), element: element)))
+        // Test ▸ Info shows Debug Process As disabled (workflows-observed.md §1).
+        let processAs = boundRadios(.debugProcessAs(user: NSUserName()), element: element)
+        if element == "TestAction" {
+            pane.addArrangedSubview(fixed("Debug Process As", processAs))
+        } else {
+            pane.addArrangedSubview(fixedEnabled("Debug Process As", processAs))
+        }
         let lldb = SchemeOptionField(scheme.attribute("customLLDBInitFile", of: element) ?? "", placeholder: "$(SRCROOT)/LLDBInitFile") { [weak self] v in
             self?.scheme.setAttribute("customLLDBInitFile", v.isEmpty ? nil : v, of: element)
         }
@@ -527,6 +628,7 @@ public final class SchemeEditorController: NSViewController, NSTableViewDataSour
     }
 
     private func argumentsPane() {
+        argumentsElement = "LaunchAction"
         arguments.rows = scheme.launchArguments.map { .init(enabled: $0.isEnabled, fields: [$0.value]) }
         environment.rows = scheme.launchEnvironment.map { .init(enabled: $0.isEnabled, fields: [$0.key, $0.value]) }
         for v in [arguments, environment] {
@@ -538,7 +640,7 @@ public final class SchemeEditorController: NSViewController, NSTableViewDataSour
 
     /// Run ▸ Arguments ▸ Expand Variables Based On: the `MacroExpansion`
     /// target (none: the runnable).
-    private func expandVariablesPopUp() -> NSPopUpButton {
+    func expandVariablesPopUp() -> NSPopUpButton {
         var refs: [Scheme.BuildableReference] = []
         for r in scheme.buildEntries.map(\.reference) + availableTargets where !refs.contains(where: { $0.blueprintIdentifier == r.blueprintIdentifier }) {
             refs.append(r)
@@ -554,18 +656,9 @@ public final class SchemeEditorController: NSViewController, NSTableViewDataSour
 
     /// Run ▸ Options rows with their defaults; rows with a binding
     /// (`SchemeOptionBinding`) and the working directory edit the scheme.
-    public static let runOptionRows: [(String, String)] = [
-        ("Core Location", "Allow Location Simulation"), ("App Data", "None"), ("Routing App Coverage File", "None"),
-        ("GameKit Configuration", "Enable Debug Mode"), ("StoreKit Configuration", "None"), ("GPU Frame Capture", "Automatically"),
-        ("Persistent State", "Launch app without state restoration"), ("Document Versions", "Allow debugging when browsing versions"),
-        ("Working Directory", ""), ("Background Asset Packs", "None"), ("Localization Debugging", "Show non-localized strings"),
-        ("App Language", "System Language"), ("App Region", "System Region"), ("Distribution", "App Store"),
-        ("Simulated Apple Foundation Models Availability", "Off"), ("XPC Services", "Debug XPC services used by app"),
-        ("Queue Debugging", "Enable backtrace recording"), ("Console", "Ycode (with Standard Input)"),
-    ]
-    static let checkedByDefault: Set<String> = ["Allow Location Simulation", "Allow debugging when browsing versions", "Debug XPC services used by app"]
-    static let checkboxRows: Set<String> = ["Core Location", "GameKit Configuration", "Persistent State", "Document Versions",
-                                            "Localization Debugging", "XPC Services", "Queue Debugging"]
+    public static let runOptionRows: [(String, String)] = SchemeEditorSpec.runOptionRows.map { ($0.label, $0.value) }
+    static let checkedByDefault = SchemeEditorSpec.checkedByDefault
+    static let checkboxRows = SchemeEditorSpec.checkboxRows
 
     private func runOptionsPane() {
         let scroll = NSScrollView()
@@ -599,16 +692,9 @@ public final class SchemeEditorController: NSViewController, NSTableViewDataSour
         stack.widthAnchor.constraint(equalTo: scroll.contentView.widthAnchor).isActive = true
     }
 
-    private func fixedEnabled(_ label: String, _ control: NSView) -> NSView {
-        let l = NSTextField(labelWithString: label)
-        l.alignment = .right
-        l.widthAnchor.constraint(equalToConstant: 170).isActive = true
-        let r = NSStackView(views: [l, control])
-        r.alignment = .firstBaseline
-        return r
-    }
+    func fixedEnabled(_ label: String, _ control: NSView) -> NSView { labeled(label, control) }
 
-    private func workingDirectoryControls() -> (NSButton, NSTextField) {
+    func workingDirectoryControls() -> (NSButton, NSTextField) {
         let check = NSButton(checkboxWithTitle: "Use custom working directory:", target: self, action: #selector(workingDirToggled(_:)))
         check.state = scheme.customWorkingDirectory != nil ? .on : .off
         let field = NSTextField(string: scheme.customWorkingDirectory ?? "")
@@ -629,19 +715,7 @@ public final class SchemeEditorController: NSViewController, NSTableViewDataSour
     /// sanitizer rows edit the action's attributes (`SchemeDiagnostics`,
     /// schemes.md §Diagnostics); the other rows have no scheme attribute in
     /// Ycode's specs and are shown disabled.
-    public static let diagnosticRows: [(section: String, title: String, on: Bool, indent: Bool)] = [
-        ("Runtime Sanitization", "Address Sanitizer", false, false), ("", "Detect use of stack after return", false, true),
-        ("", "Thread Sanitizer", false, false), ("", "Undefined Behavior Sanitizer", false, false),
-        ("Runtime API Checking", "Main Thread Checker", true, false), ("", "Thread Performance Checker", true, false),
-        ("Memory Management", "Hardware Memory Tagging", false, false), ("", "Fall back to Guard Malloc", false, true),
-        ("", "Malloc Scribble", false, false), ("", "Malloc Guard Edges", false, false), ("", "Zombie Objects", false, false),
-        ("", "Malloc Stack Logging", false, false), ("", "Memory Graph on Resource Exception", false, false),
-        ("Metal", "API Validation", true, false), ("", "Include load and store actions", false, true), ("", "Log non-fatal actions", false, true),
-        ("", "Shader Validation", false, false), ("", "Raise Runtime Issues on Error", true, true), ("", "Abort on Error", false, true),
-        ("", "Log allocation stack traces", true, true), ("", "Detect GPU stack overflow", true, true),
-        ("", "Metal Performance HUD", false, false), ("", "Log Graphics Overview", false, false),
-        ("Core AI", "Include Model Debug Information", false, false),
-    ]
+    public static let diagnosticRows = SchemeEditorSpec.diagnosticRows
 
     /// The editable sanitizer rows and the attribute each one sets.
     public static let sanitizerRows: [String: WritableKeyPath<SchemeDiagnostics, Bool>] = [
@@ -650,7 +724,7 @@ public final class SchemeEditorController: NSViewController, NSTableViewDataSour
     ]
 
     /// A sanitizer checkbox of `element`'s Diagnostics.
-    private func sanitizerCheck(_ title: String, indent: Bool, element: String) -> NSButton {
+    func sanitizerCheck(_ title: String, indent: Bool, element: String) -> NSButton {
         let key = Self.sanitizerRows[title]!
         let d = scheme.diagnostics(for: element)
         let b = SanitizerBox(checkboxWithTitle: (indent ? "    " : "") + title, target: self, action: #selector(sanitizerToggled(_:)))
@@ -676,11 +750,21 @@ public final class SchemeEditorController: NSViewController, NSTableViewDataSour
         select(action: selectedAction, tab: selectedRunTab)
     }
 
-    private func diagnosticsPane() {
-        for r in Self.diagnosticRows {
-            let bound = SchemeOptionBinding.checkboxes[r.title]
-            let c = Self.sanitizerRows[r.title] != nil ? sanitizerCheck(r.title, indent: r.indent, element: "LaunchAction")
-                : bound.map { boundCheck((r.indent ? "    " : "") + r.title, $0, element: "LaunchAction") } ?? check((r.indent ? "    " : "") + r.title, r.on)
+    private func diagnosticsPane() { diagnosticsRows(element: "LaunchAction") }
+
+    /// The Diagnostics rows of the Run or Test action. The Test action has
+    /// the sanitizers and Main Thread Checker of its own (the attributes
+    /// XcodeProj lists on `TestAction`); its other rows show their defaults.
+    func diagnosticsRows(element: String) {
+        let testOwn: Set<String> = ["Main Thread Checker"]
+        for r in SchemeEditorSpec.diagnosticRows(for: element) {
+            if r.title == SchemeEditorSpec.metalValidationRow {
+                pane.addArrangedSubview(metalValidationGroup(element: element))
+                continue
+            }
+            let bound = SchemeOptionBinding.checkboxes[r.title].flatMap { element == "LaunchAction" || testOwn.contains(r.title) ? $0 : nil }
+            let c = Self.sanitizerRows[r.title] != nil ? sanitizerCheck(r.title, indent: r.indent, element: element)
+                : bound.map { boundCheck((r.indent ? "    " : "") + r.title, $0, element: element) } ?? check((r.indent ? "    " : "") + r.title, r.on)
             if r.section == "Runtime Sanitization" {
                 let sub = NSTextField(labelWithString: "Requires recompilation")
                 sub.font = .systemFont(ofSize: 10)
@@ -697,12 +781,16 @@ public final class SchemeEditorController: NSViewController, NSTableViewDataSour
         }
     }
 
+    /// Test ▸ Info (P-115): configuration and debugger, then the test
+    /// plans when the scheme uses them, else its test targets and tests
+    /// with Included (`SchemeEditorController+Test.swift`). The sanitizers
+    /// are on the Diagnostics tab.
     private func testPane(_ element: String) {
         pane.addArrangedSubview(configurationRow(element))
         debuggerRows(element, label: "Debugger")
-        // The test action's own sanitizers (schemes.md §Diagnostics).
-        for (n, r) in Self.diagnosticRows.prefix(4).enumerated() {
-            pane.addArrangedSubview(fixedEnabled(n == 0 ? "Diagnostics" : "", sanitizerCheck(r.title, indent: r.indent, element: element)))
+        if scheme.testPlans.isEmpty {
+            testablesRows()
+            return
         }
         // Test Plans | Default, rows with a subtitle and a go-to arrow,
         // +/− and a filter (§11.3).
@@ -717,10 +805,6 @@ public final class SchemeEditorController: NSViewController, NSTableViewDataSour
             rows.append([testPlanCell(name, subtitle: Self.testPlanSubtitle(p.reference), reference: p.reference), r])
             ids.append(p.reference)
         }
-        if scheme.testPlans.isEmpty, !scheme.testables.isEmpty {
-            rows.append([testPlanCell("\(scheme.name) (Autocreated)", subtitle: Self.autocreatedSubtitle(scheme.testables.count), reference: nil), NSView()])
-            ids.append("")
-        }
         let t = SchemeTable(columns: ["Test Plans", "Default"], rows: rows, ids: ids, filter: testPlansFilter, empty: "No Test Plans", rowHeight: 34)
         t.onPlus = { [weak self] _ in self?.testPlanPlus() }
         t.onMinus = { [weak self] ref in if !ref.isEmpty { self?.removeTestPlan(ref) } }
@@ -730,7 +814,7 @@ public final class SchemeEditorController: NSViewController, NSTableViewDataSour
         t.widthAnchor.constraint(equalTo: pane.widthAnchor, constant: -32).isActive = true
     }
 
-    private func configurationRow(_ element: String) -> NSView {
+    func configurationRow(_ element: String) -> NSView {
         let popup = NSPopUpButton(frame: .zero, pullsDown: false)
         popup.addItems(withTitles: configurations)
         let current = scheme.configuration(for: element)
@@ -739,10 +823,7 @@ public final class SchemeEditorController: NSViewController, NSTableViewDataSour
         popup.identifier = .init(element)
         popup.target = self
         popup.action = #selector(configurationChosen(_:))
-        let label = NSTextField(labelWithString: "Build Configuration")
-        label.alignment = .right
-        label.widthAnchor.constraint(equalToConstant: 140).isActive = true
-        return NSStackView(views: [label, popup])
+        return labeled("Build Configuration", popup)
     }
 
     /// Sets an action's build configuration (the pop-up's action).
@@ -779,9 +860,29 @@ public final class SchemeEditorController: NSViewController, NSTableViewDataSour
     }
     @objc private func manage() { onManage?() }
 
+    /// The scheme pop-up: writes this scheme, then asks for the other one.
+    @objc func schemeChosen(_ p: NSPopUpButton) {
+        guard let name = p.titleOfSelectedItem, name != scheme.name else { return }
+        switchScheme(to: name)
+    }
+
+    public func switchScheme(to name: String) {
+        writeScheme(force: false)
+        onClose?(scheme)
+        onSwitchScheme?(name)
+    }
+
+    @objc func moreInfoClicked(_ b: NSButton) {
+        showsArchitecturesHelp.toggle()
+        reloadPane()
+    }
+
     /// Close writes the scheme if it changed, then dismisses. An
     /// autocreated scheme is written only when it was changed.
     @objc public func closeSheet() {
+        // Close keeps the rows, the empty ones and the one in editing too.
+        arguments.commitEditing()
+        environment.commitEditing()
         writeScheme(force: false)
         onClose?(scheme)
         if presentingViewController != nil { dismiss(nil) }
@@ -869,14 +970,15 @@ public final class SchemeEditorController: NSViewController, NSTableViewDataSour
         let a = Self.actions[r.action]
         switch r {
         case .action:
-            let cell = SchemeActionCell(symbol: a.symbol, title: a.title, detail: subtitle(forAction: r.action))
+            let cell = SchemeActionCell(symbol: a.symbol, title: a.title, detail: subtitle(forAction: r.action), tint: SchemeEditorColors.tint(r.action))
             cell.disclosure.state = expandedActions.contains(r.action) ? .on : .off
             cell.disclosure.tag = r.action
             cell.disclosure.target = self
             cell.disclosure.action = #selector(disclosureToggled(_:))
             return cell
         case .main:
-            return SchemeActionCell(symbol: a.symbol, title: a.title, detail: subtitle(forAction: r.action), indent: true)
+            return SchemeActionCell(symbol: a.symbol, title: a.title, detail: subtitle(forAction: r.action), indent: true,
+                                    tint: SchemeEditorColors.tint(r.action))
         case .preActions, .postActions:
             return SchemeActionCell(symbol: "doc.text", title: title(of: r), detail: "", indent: true)
         }
@@ -884,7 +986,7 @@ public final class SchemeEditorController: NSViewController, NSTableViewDataSour
 
     public func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? { SchemeActionRowView() }
 
-    public func tableView(_ tableView: NSTableView, heightOfRow row: Int) -> CGFloat { 34 }
+    public func tableView(_ tableView: NSTableView, heightOfRow row: Int) -> CGFloat { CGFloat(SchemeEditorLayout.actionRowHeight) }
 
     public func tableViewSelectionDidChange(_ n: Notification) {
         let i = actionList.selectedRow
@@ -894,105 +996,19 @@ public final class SchemeEditorController: NSViewController, NSTableViewDataSour
     }
 }
 
-/// Manage Schemes: name, container and the Shared checkbox.
-@MainActor
-public final class ManageSchemesController: NSViewController, NSTableViewDataSource, NSTableViewDelegate {
-    public private(set) var schemes: [Scheme]
-    private let table = NSTableView()
-    public var onClose: (() -> Void)?
-
-    public init(schemes: [Scheme]) {
-        self.schemes = schemes
-        super.init(nibName: nil, bundle: nil)
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) { fatalError() }
-
-    public override func loadView() {
-        let root = PanelBackgroundView(frame: NSRect(x: 0, y: 0, width: 560, height: 300))
-        for (id, title, width) in [("name", "Name", 220.0), ("container", "Container", 220.0), ("shared", "Shared", 60.0)] {
-            let c = NSTableColumn(identifier: .init(id))
-            c.title = title
-            c.width = width
-            table.addTableColumn(c)
-        }
-        table.dataSource = self
-        table.delegate = self
-        table.usesAlternatingRowBackgroundColors = true
-        let scroll = NSScrollView()
-        scroll.documentView = table
-        scroll.borderType = .bezelBorder
-        let close = NSButton(title: "Close", target: self, action: #selector(closeSheet))
-        close.keyEquivalent = "\r"
-        for v in [scroll, close] as [NSView] {
-            v.translatesAutoresizingMaskIntoConstraints = false
-            root.addSubview(v)
-        }
-        NSLayoutConstraint.activate([
-            scroll.topAnchor.constraint(equalTo: root.topAnchor, constant: 16),
-            scroll.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 16),
-            scroll.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -16),
-            scroll.bottomAnchor.constraint(equalTo: close.topAnchor, constant: -12),
-            close.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -16),
-            close.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: -12),
-        ])
-        view = root
-    }
-
-    /// The Shared checkbox: moves the file between shared and user data
-    /// (an autocreated scheme is written first, P-108).
-    public func setShared(_ shared: Bool, at index: Int, user: String = NSUserName()) throws {
-        if let url = schemes[index].url, !FileManager.default.fileExists(atPath: url.path) { try schemes[index].save() }
-        try schemes[index].setShared(shared, user: user)
-        if isViewLoaded { table.reloadData() }
-    }
-
-    @objc private func sharedToggled(_ b: NSButton) {
-        do { try setShared(b.state == .on, at: b.tag) } catch { presentError(error) }
-    }
-
-    @objc private func closeSheet() {
-        onClose?()
-        if presentingViewController != nil { dismiss(nil) }
-    }
-
-    public func numberOfRows(in tableView: NSTableView) -> Int { schemes.count }
-
-    public func tableView(_ tableView: NSTableView, viewFor c: NSTableColumn?, row: Int) -> NSView? {
-        let s = schemes[row]
-        switch c?.identifier.rawValue {
-        case "shared":
-            let b = NSButton(checkboxWithTitle: "", target: self, action: #selector(sharedToggled(_:)))
-            b.state = s.isShared ? .on : .off
-            b.tag = row
-            return b
-        case "container":
-            // …/<Container>.xcodeproj/xcshareddata/xcschemes/X.xcscheme
-            let comps = s.url?.pathComponents ?? []
-            let container = comps.last { $0.hasSuffix(".xcodeproj") || $0.hasSuffix(".xcworkspace") } ?? ""
-            return NSTextField(labelWithString: container)
-        default:
-            return NSTextField(labelWithString: s.name)
-        }
-    }
-}
-
-/// A row of the scheme editor's action list. Draws the source-list
-/// selection itself (accent color when the list is focused, the
-/// unemphasized selection color otherwise) so it never falls back to a
-/// dark bar, and tells its cell to use contrasting text.
+/// A row of the scheme editor's action list. The selected row is filled
+/// #007AFF over its full height with white text (workflows-observed.md §1),
+/// drawn here so it never falls back to a dark bar offscreen.
 @MainActor
 final class SchemeActionRowView: NSTableRowView {
     override func drawSelection(in dirtyRect: NSRect) {
         guard selectionHighlightStyle != .none else { return }
-        (isEmphasized ? NSColor.selectedContentBackgroundColor : NSColor.unemphasizedSelectedContentBackgroundColor).setFill()
-        NSBezierPath(roundedRect: bounds.insetBy(dx: 6, dy: 1), xRadius: 5, yRadius: 5).fill()
+        let c = SchemeEditorLayout.selectionFill
+        NSColor(srgbRed: CGFloat(c.r) / 255, green: CGFloat(c.g) / 255, blue: CGFloat(c.b) / 255, alpha: 1).setFill()
+        bounds.fill()
     }
 
-    override var interiorBackgroundStyle: NSView.BackgroundStyle {
-        isSelected && isEmphasized ? .emphasized : .normal
-    }
+    override var interiorBackgroundStyle: NSView.BackgroundStyle { isSelected ? .emphasized : .normal }
 }
 
 /// Icon, bold title and configuration subtitle; colors follow the row's
@@ -1003,8 +1019,11 @@ final class SchemeActionCell: NSTableCellView {
     let title = NSTextField(labelWithString: "")
     let detail = NSTextField(labelWithString: "")
     let disclosure = NSButton(title: "", target: nil, action: nil)
+    /// The glyph's colour (P-114: coloured glyphs).
+    var tint: NSColor = .secondaryLabelColor
 
-    init(symbol: String, title t: String, detail d: String, indent: Bool = false) {
+    init(symbol: String, title t: String, detail d: String, indent: Bool = false, tint: NSColor = .secondaryLabelColor) {
+        self.tint = tint
         super.init(frame: .zero)
         disclosure.bezelStyle = .disclosure
         disclosure.setButtonType(.pushOnPushOff)
@@ -1012,9 +1031,9 @@ final class SchemeActionCell: NSTableCellView {
         disclosure.isHidden = indent
         icon.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
         title.stringValue = t
-        title.font = .boldSystemFont(ofSize: 12)
+        title.font = .boldSystemFont(ofSize: CGFloat(SchemeEditorLayout.fontSize))
         detail.stringValue = d
-        detail.font = .systemFont(ofSize: 10)
+        detail.font = .systemFont(ofSize: CGFloat(SchemeEditorLayout.fontSize) - 1)
         detail.isHidden = d.isEmpty
         let text = NSStackView(views: [title, detail])
         text.orientation = .vertical
@@ -1043,7 +1062,7 @@ final class SchemeActionCell: NSTableCellView {
         let selected = backgroundStyle == .emphasized
         title.textColor = selected ? .alternateSelectedControlTextColor : .labelColor
         detail.textColor = selected ? NSColor.alternateSelectedControlTextColor.withAlphaComponent(0.8) : .secondaryLabelColor
-        icon.contentTintColor = selected ? .alternateSelectedControlTextColor : .secondaryLabelColor
+        icon.contentTintColor = selected ? .alternateSelectedControlTextColor : tint
     }
 }
 

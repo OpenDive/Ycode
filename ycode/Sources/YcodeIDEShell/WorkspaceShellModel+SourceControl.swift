@@ -10,6 +10,7 @@ extension WorkspaceShellModel {
         scm.saveEditors = { [weak self] in _ = self?.saveAll() }
         scm.openFile = { [weak self] path in self?.open(path) }
         scm.onSnapshot = { [weak self] read in self?.session.noteConflicts(read) }   // row 188
+        scm.showNavigatorPane = { [weak self] in self?.showNavigator(.sourceControl) }   // commit mode (P-133)
         scm.refresh()
     }
 

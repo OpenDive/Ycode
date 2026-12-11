@@ -1,4 +1,5 @@
 import AppKit
+import YcodeIDECore
 
 /// Building blocks of the project editor's tabs (reference-ui-3.md §1):
 /// collapsible sections with a disclosure triangle, and small tables with
@@ -65,7 +66,7 @@ final class StaticTable: NSObject, NSTableViewDataSource, NSTableViewDelegate {
     var itemIDs: [String] = []
 
     init(columns: [String], rows: [[NSView]], emptyText: String? = nil, plusMinus: (target: AnyObject, plus: Selector?, minus: Selector?)? = nil,
-         width: CGFloat = 520, rowHeight: CGFloat = 22) {
+         width: CGFloat = 520, rowHeight: CGFloat = 22, boxed: Bool = true, barExtras: [NSView] = []) {
         self.columns = columns
         self.rows = rows
         emptyLabel = emptyText.map { NSTextField(labelWithString: $0) }
@@ -77,12 +78,14 @@ final class StaticTable: NSObject, NSTableViewDataSource, NSTableViewDelegate {
             table.addTableColumn(col)
         }
         table.rowHeight = rowHeight
-        table.usesAlternatingRowBackgroundColors = true
+        // Build Phases' tables are unboxed and plain (P-104).
+        table.usesAlternatingRowBackgroundColors = boxed
         table.dataSource = self
         table.delegate = self
         let scroll = NSScrollView()
         scroll.documentView = table
-        scroll.borderType = .bezelBorder
+        scroll.borderType = boxed ? .bezelBorder : .noBorder
+        scroll.drawsBackground = boxed
         scroll.hasVerticalScroller = false
         scroll.translatesAutoresizingMaskIntoConstraints = false
         let header = max(table.headerView?.frame.height ?? 0, 24)
@@ -127,8 +130,15 @@ final class StaticTable: NSObject, NSTableViewDataSource, NSTableViewDelegate {
             let minus = NSButton(image: NSImage(systemSymbolName: "minus", accessibilityDescription: "Remove")!, target: pm.target, action: pm.minus)
             plusButton = plus
             minusButton = minus
-            for b in [plus, minus] { b.bezelStyle = .smallSquare; b.isEnabled = (b === plus ? pm.plus : pm.minus) != nil }
-            container.addArrangedSubview(NSStackView(views: [plus, minus]))
+            for b in [plus, minus] {
+                b.bezelStyle = .smallSquare
+                // P-102: borderless glyph buttons.
+                b.isBordered = ProjectEditorChrome.tableButtonsBordered
+                b.isEnabled = (b === plus ? pm.plus : pm.minus) != nil
+            }
+            let bar = NSStackView(views: [plus, minus] + barExtras)
+            bar.spacing = 4
+            container.addArrangedSubview(bar)
         }
     }
 

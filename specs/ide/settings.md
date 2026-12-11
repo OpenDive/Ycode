@@ -16,8 +16,7 @@ Notifications, Editing, Shortcuts, Source Control, Components, Locations
 (the reference's twelve, in its order). Simulators (Ycode's own
 simulator-host page) is reached from the Simulator Host row at the end of
 Components' "Other Components" (R5.5, "Ycode implementation (round 5)").
-Accounts is
-informational only. Coding Assistant (the reference's Intelligence
+Accounts lists App Store Connect API keys. Coding Assistant (the reference's Intelligence
 position, in Ycode's own words) holds the assistant's back ends, the
 OpenAI sign-in or API key, agent-tool paths, context options and the
 privacy note (`coding-assistant.md` §6); its secrets are in the keychain,
@@ -37,25 +36,43 @@ and defaults, is `reference-ui-5.md` §9.1.
   Issue navigator; build issues always show).
 
 ## Accounts
-An empty account list and +. Ycode does not sign in: + shows a sheet
-explaining that signing uses identities already in the keychain and that
-Ycode never asks for or stores passwords. Nothing is stored.
+A list of App Store Connect API keys (Apple's public REST API;
+signing.md §8) and Apple Accounts (`apple-account.md`), + and −. Ycode
+never stores passwords.
 
 Layout (both IDEs, the card style of R3.3): one 240-point card holding the
 account list, "No Accounts" centred in it while it is empty, and, under a
 separator, a 28-point bar with + at its leading edge (10 inside the
-card). The sheet's title is "Accounts Are Not
-Supported"; its text is "Ycode does not sign in to accounts. Signing uses
-identities already in your keychain; Ycode never asks for or stores
-passwords." On Linux, where there is no keychain, "identities Ycode finds
-on this computer" replaces "identities already in your keychain". The
-texts are shared (`YcodeIDECore`'s `AccountsPage`).
+card) and − 4 points after it. A row reads "App Store Connect API Key"
+and the key ID; clicking a row selects it, and − (enabled while a row is
+selected) removes that key from the list. The `.p8` file is left where
+it is.
 
-The list's rows will be App Store Connect API keys (Apple's public REST
-API; signing.md §8): the `.p8` file stays where the user keeps it, Ycode
-records only its path, key ID and issuer ID, and any secret goes to the
-keychain or the Secret Service. Until that work lands the list reads an
-`AppStoreConnectKeyStore` that has no keys, and nothing is stored.
++ first asks for the kind of account (`apple-account.md` §1); for an
+API key it shows a sheet titled "Add App Store Connect API Key". Its text is "An API key
+does not sign in to an account. Signing uses identities already in your
+keychain; Ycode never stores passwords." (on Linux, where
+there is no keychain, "identities Ycode finds on this computer" replaces
+"identities already in your keychain"), then what a key is for: "An App
+Store Connect API key lets Ycode download your team's provisioning
+profiles. Ycode records the key ID, the issuer ID and where the .p8 file
+is, and reads the file only when it signs a request." Under it are three
+rows: Issuer ID (a text field), Key ID (a text field) and Private Key (the
+chosen file's name, "No file chosen" until there is one, and Choose…,
+which opens a file chooser). Choosing a file named `AuthKey_<key ID>.p8`,
+the name App Store Connect downloads it under, fills an empty Key ID.
+Buttons: Cancel and Add (the default). Add checks the values and, if one
+is wrong, keeps the sheet open with the reason in red: the issuer ID must
+be a UUID, the key ID 10 letters and digits, and the file readable and a
+PEM private key. Whether the key is a P-256 key is checked when it first
+signs a request. The texts and the checks are shared (`YcodeIDECore`'s
+`AccountsPage`).
+
+Storage: `Application Support/Ycode/AppStoreConnectKeys.json` in the
+user's data (on Linux, Foundation's equivalent under `~/.local/share`),
+a JSON array of `{keyID, issuerID, keyFile}`. Adding a key with a key ID
+that is already listed replaces it. The private key is never copied; it
+is read from the `.p8` file each time a token is made (signing.md §8).
 
 ## Behaviors
 A list of categories (Build, Testing, Running, Search, Localization
@@ -1107,3 +1124,8 @@ Both IDEs draw rows 182–185 from `SettingsAppearanceR7`,
   recorded at X10 (roles, frames, values, order); the thumbnails' parts
   from enlarged crops, described in words (level 3). The meanings of
   the switches and the slider are inferred from labels and looks only.
+- Accounts' key list, the add sheet and its checks (B7-SIGNING, issue
+  #43): Ycode's own design for Ycode-only UI; the key ID, issuer ID and
+  `.p8` file are what App Store Connect's public "Creating API Keys for
+  App Store Connect API" and "Generating Tokens for API Requests" pages
+  describe (level 1).

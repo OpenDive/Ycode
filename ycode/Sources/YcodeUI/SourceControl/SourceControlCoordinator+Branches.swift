@@ -77,7 +77,12 @@ extension SourceControlCoordinator {
             perform { try $0.removeRemote(r) }
         case .resolveConflicts(let p): showConflictEditor(path: p)
         case .markResolved(let p): perform { try $0.markResolved([p]) }
-        case .mergeInto, .newHostedRemote: NSSound.beep()
+        case .mergeInto, .newHostedRemote, .currentLocation: NSSound.beep()
+        case .mergeFromBranch, .mergeIntoBranch:
+            // P-136: the merge alert with a pop-up of the other local branches.
+            let branches = mergeableBranches
+            guard let first = branches.first else { NSSound.beep(); return }
+            presentMergeAlert(branch: first, choices: branches, into: action == .mergeIntoBranch)
         case .viewOnHost(let b):
             if let url = SourceControlRowMenu.hostURL(branch: b, remoteURLs: snapshot.remotes.map(\.url)) { NSWorkspace.shared.open(url) }
         case .exportStash(let ref): exportStash(ref)
@@ -137,6 +142,12 @@ extension SourceControlCoordinator {
 
     public func merge(_ revision: String, style: GitRepository.MergeStyle = .fastForwardIfPossible) {
         integrate { try $0.merge(revision, style: style) }
+    }
+
+    /// Merge into Branch… (P-136): checks out `target`, then merges the
+    /// branch that was current into it.
+    public func mergeCurrent(into target: String) {
+        integrate { try $0.mergeCurrent(into: target) }
     }
 
     public func rebase(onto revision: String) { integrate { try $0.rebase(onto: revision) } }

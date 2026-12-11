@@ -2,11 +2,12 @@ import Foundation
 import SwiftUI
 import YcodeIDECore
 import YcodeIDEShell
+import YcodeSyntax
 
 /// Texts of the commit editor (`reference-ui-4.md` §2.3).
 enum SourceControlEditorText {
-    static let placeholder = "Commit message (required)"
-    static let scopes = ["All Changes", "Unstaged", "Staged"]
+    static let placeholder = CommitMode.placeholder
+    static let scopes = CommitMode.scopes   // P-133
     /// Lines a card shows before "N more lines".
     static let cardLineLimit = 400
 }
@@ -98,15 +99,22 @@ struct CommitEditorView: View {
                 .frame(width: 270)
                 Spacer()
                 Text(verbatim: summary).font(ShellFonts.small).foregroundStyle(c.secondaryLabel)
-                Button("Stage All") { scm.stageAll() }
-                    .disabled(!scm.snapshot.changes.contains(where: \.isUnstaged) || scm.busy != nil)
-                    .shellTarget("scm stage all")
+                // P-133: Stage All, or Unstage All once everything is staged.
+                let unstaged = scm.snapshot.changes.contains(where: \.isUnstaged), staged = scm.snapshot.changes.contains(where: \.isStaged)
+                Button(CommitMode.stageButtonTitle(unstaged: unstaged, staged: staged)) {
+                    if CommitMode.stageButtonUnstages(unstaged: unstaged, staged: staged) { scm.unstageAll() } else { scm.stageAll() }
+                }
+                .disabled(!(unstaged || staged) || scm.busy != nil)
+                .shellTarget("scm stage all")
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 10)
             Hairline(color: c.separator)
-            if scm.cards.isEmpty {
-                Text(verbatim: scm.snapshot.changes.isEmpty ? "No Changes" : "No \(SourceControlEditorText.scopes[scm.scope.rawValue]) Changes")
+            if !scm.showsCommitCards {
+                // P-133: the cards come at the entrance's last step.
+                Color.clear.frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if scm.cards.isEmpty {
+                Text(verbatim: scm.snapshot.changes.isEmpty || scm.scope == .all ? "No Changes" : "No \(SourceControlEditorText.scopes[scm.scope.rawValue]) Changes")
                     .font(Font.system(size: 15)).foregroundStyle(c.secondaryLabel)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
@@ -148,13 +156,14 @@ struct CommitEditorView: View {
                 .frame(width: 32, height: 32)
                 .background { Circle().fill(c.secondaryLabel) }
             VStack(alignment: .leading, spacing: 1) {
-                Text(verbatim: name.isEmpty ? "No Author" : name).font(ShellFonts.rowBold).foregroundStyle(c.label).lineLimit(1)
-                Text(verbatim: scm.author?.email ?? "Set user.name and user.email in git's configuration.").font(ShellFonts.small).foregroundStyle(c.secondaryLabel).lineLimit(1)
+                // P-133: the committer git will record (`CommitMode.committer`); nothing is made up.
+                Text(verbatim: name).font(ShellFonts.rowBold).foregroundStyle(c.label).lineLimit(1)
+                Text(verbatim: scm.author?.email ?? "").font(ShellFonts.small).foregroundStyle(c.secondaryLabel).lineLimit(1)
             }
             .shellTarget("scm author")
             Spacer()
             HStack(spacing: 8) {
-                Text(verbatim: scm.snapshot.head.map { "Amend \u{201C}\($0.prefix(7))\u{201D}" } ?? "Amend").font(ShellFonts.small)
+                Text(verbatim: CommitMode.amendLabel(head: scm.snapshot.head)).font(ShellFonts.small)
                     .foregroundStyle(scm.snapshot.head == nil ? c.tertiaryLabel : c.label)
                 Toggle("", isOn: Binding(get: { scm.amend }, set: { scm.amend = $0 }))
                     .toggleStyle(.switch)
@@ -166,7 +175,7 @@ struct CommitEditorView: View {
             .padding(.trailing, 6)
             HStack(spacing: 0) {
                 Button { scm.commit() } label: {
-                    Text("Commit").font(ShellFonts.row.weight(.semibold)).foregroundStyle(scm.canCommit ? Color.white : c.tertiaryLabel)
+                    Text(verbatim: CommitMode.commitTitle(amend: scm.amend)).font(ShellFonts.row.weight(.semibold)).foregroundStyle(scm.canCommit ? Color.white : c.tertiaryLabel)
                         .padding(.horizontal, 12).frame(height: 24)
                 }
                 .buttonStyle(.plain)
@@ -179,11 +188,12 @@ struct CommitEditorView: View {
                     Button("Commit and Push") { scm.commit(andPush: true) }.disabled(!scm.canCommit || !scm.hasRemote)
                 } label: {
                     Image(systemName: "chevron.down").font(.system(size: 9, weight: .semibold))
-                        .foregroundStyle(scm.canCommit ? Color.white : c.tertiaryLabel)
+                        .foregroundStyle(CommitMode.splitArrowEnabled && scm.canCommit ? Color.white : c.tertiaryLabel)
                         .frame(width: 22, height: 24)
                 }
                 .menuStyle(.borderlessButton)
                 .fixedSize()
+                .disabled(!CommitMode.splitArrowEnabled)   // P-133: disabled in every state seen
                 .shellTarget("scm commit menu")
             }
             .background { Capsule(style: .continuous).fill(scm.canCommit ? c.accent : c.popUpFill) }
@@ -204,12 +214,20 @@ struct CommitEditorView: View {
                         .padding(.leading, 5).padding(.top, 1).allowsHitTesting(false)
                 }
             }
+            // P-133: Tab leaves the field instead of typing a tab; commit
+            // mode puts the keyboard here.
+            .onKeyPress(.tab) {
+                messageFocused = false
+                return .handled
+            }
+            .task(id: scm.messageFocusRequests) {
+                if scm.messageFocusRequests > 0 { messageFocused = true }
+            }
             .shellTarget("scm message")
     }
 
     static func initials(_ name: String) -> String {
-        let s = String(name.split(separator: " ").prefix(2).compactMap(\.first)).uppercased()
-        return s.isEmpty ? "?" : s
+        String(name.split(separator: " ").prefix(2).compactMap(\.first)).uppercased()
     }
 }
 
@@ -257,7 +275,7 @@ struct ChangeCardView: View {
             .onTapGesture { toggle() }
             if open {
                 Hairline(color: c.separator)
-                DiffLinesView(lines: card.lines, colors: c)
+                DiffLinesView(lines: card.lines, colors: c, fileName: card.path)
                     .padding(.vertical, 4)
             }
         }
@@ -283,8 +301,16 @@ struct ChangeCardView: View {
 /// A diff's lines: old and new numbers, a bar for added and removed lines
 /// on a tinted band, a separator line for each hunk.
 struct DiffLinesView: View {
+    static func hex(_ v: UInt32) -> Color {
+        Color(.sRGB, red: Double((v >> 16) & 0xFF) / 255, green: Double((v >> 8) & 0xFF) / 255, blue: Double(v & 0xFF) / 255, opacity: 1)
+    }
+
     var lines: [UnifiedDiffLines.Line]
     var colors: ShellColors
+    /// The file's name: the code is drawn in the editor's syntax colours
+    /// (P-133), each side coloured as a whole file (`DiffSyntaxSides`).
+    var fileName = ""
+    @Environment(\.colorScheme) private var scheme
 
     var body: some View {
         let c = colors
@@ -294,8 +320,10 @@ struct DiffLinesView: View {
                 Text("No differences to show (a binary or empty file).").font(ShellFonts.small).foregroundStyle(c.secondaryLabel)
                     .padding(.horizontal, 12).padding(.vertical, 6)
             }
+            let runs = DiffSyntaxSides(Array(shown)).runs(fileName: fileName)
+            let palette = SourcePalette.forAppearance(dark: scheme == .dark, theme: Preferences.shared.theme)
             ForEach(Array(shown.enumerated()), id: \.offset) { pair in
-                row(pair.element, c)
+                row(pair.element, runs.indices.contains(pair.offset) ? runs[pair.offset] : [], palette, c)
             }
             if lines.count > shown.count {
                 Text(verbatim: "\(lines.count - shown.count) more lines").font(ShellFonts.small).foregroundStyle(c.secondaryLabel)
@@ -304,18 +332,17 @@ struct DiffLinesView: View {
         }
     }
 
-    func row(_ l: UnifiedDiffLines.Line, _ c: ShellColors) -> some View {
-        let mono = Font.system(size: 11, design: .monospaced)
+    func row(_ l: UnifiedDiffLines.Line, _ runs: [(text: String, role: SyntaxTokenKind.Role?)], _ palette: SourcePalette,
+             _ c: ShellColors) -> some View {
+        let mono = Font.system(size: CGFloat(CommitMode.cardFontSize), design: .monospaced)
+        // P-133: inserted #254231 and deleted #4E2825 rows (light #D7FAE3,
+        // #FDF1F0); the change gutter's solid #1B558A bars.
         let tint: Color = switch l.kind {
-        case .added: Color.green.opacity(0.14)
-        case .removed: Color.red.opacity(0.14)
+        case .added: Self.hex(CommitMode.insertedRow(dark: c.dark))
+        case .removed: Self.hex(CommitMode.deletedRow(dark: c.dark))
         default: Color.clear
         }
-        let bar: Color = switch l.kind {
-        case .added: Color.green
-        case .removed: Color.red
-        default: Color.clear
-        }
+        let bar: Color = l.kind == .added || l.kind == .removed ? Self.hex(CommitMode.barFill) : Color.clear
         return HStack(spacing: 0) {
             if l.kind == .hunk {
                 Text(verbatim: "\u{2504}  " + l.text).font(mono).foregroundStyle(c.tertiaryLabel).lineLimit(1)
@@ -323,12 +350,22 @@ struct DiffLinesView: View {
             } else {
                 Text(verbatim: l.old.map(String.init) ?? "").font(mono).foregroundStyle(c.tertiaryLabel).frame(width: 40, alignment: .trailing)
                 Text(verbatim: l.new.map(String.init) ?? "").font(mono).foregroundStyle(c.tertiaryLabel).frame(width: 40, alignment: .trailing)
-                Rectangle().fill(bar).frame(width: 3).padding(.leading, 8).padding(.trailing, 8)
-                Text(verbatim: l.text.replacingOccurrences(of: "\t", with: "    ")).font(mono).foregroundStyle(c.label).lineLimit(1)
+                Rectangle().fill(bar).frame(width: CGFloat(CommitMode.barWidth)).padding(.leading, 8).padding(.trailing, 8)
+                if runs.isEmpty {
+                    Text(verbatim: l.text.replacingOccurrences(of: "\t", with: "    ")).font(mono).foregroundStyle(c.label).lineLimit(1)
+                } else {
+                    // One Text: separate views lost the runs of spaces
+                    // (a whitespace run measured zero wide).
+                    runs.reduce(Text(verbatim: "")) { t, r in
+                        t + Text(verbatim: r.text.replacingOccurrences(of: "\t", with: "    "))
+                            .foregroundStyle(r.role == nil ? c.label : palette.color(r.role).color)
+                    }
+                    .font(mono).lineLimit(1)
+                }
             }
             Spacer(minLength: 0)
         }
-        .frame(height: 16)
+        .frame(height: CGFloat(CommitMode.cardLineHeight))
         .background(tint)
     }
 }
@@ -391,7 +428,7 @@ struct BranchHistoryView: View {
             if let d = scm.commitDetail {
                 Hairline(color: c.separator)
                 CommitDetailView(detail: d, scm: scm, model: model, colors: c)
-                    .frame(height: 230)
+                    .frame(height: d.diffs.isEmpty ? 230 : 460)   // the header, then the diffs (P-134)
             }
         }
     }
@@ -406,18 +443,20 @@ struct CommitRowView: View {
 
     var body: some View {
         let c = colors
-        HStack(alignment: .top, spacing: 10) {
+        // As the AppKit history's rows (P-134, L-240): 36 points, a
+        // 22-point avatar, the subject on one line.
+        HStack(alignment: .center, spacing: 8) {
             Text(verbatim: CommitEditorView.initials(commit.authorName))
-                .font(Font.system(size: 11, weight: .semibold)).foregroundStyle(Color.white)
-                .frame(width: 26, height: 26)
+                .font(Font.system(size: 10, weight: .semibold)).foregroundStyle(Color.white)
+                .frame(width: 22, height: 22)
                 .background { Circle().fill(c.secondaryLabel) }
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: 1) {
                 HStack(spacing: 6) {
                     Text(verbatim: commit.authorName).font(ShellFonts.rowBold).foregroundStyle(c.label).lineLimit(1)
                     ForEach(commit.branches, id: \.self) { b in badge(b, symbol: "arrow.triangle.branch", c) }
                     ForEach(commit.tags, id: \.self) { t in badge(t, symbol: "tag", c) }
                 }
-                Text(verbatim: commit.subject).font(ShellFonts.row).foregroundStyle(c.label).lineLimit(2)
+                Text(verbatim: commit.subject).font(ShellFonts.row).foregroundStyle(c.label).lineLimit(1)
             }
             Spacer(minLength: 8)
             VStack(alignment: .trailing, spacing: 2) {
@@ -426,7 +465,7 @@ struct CommitRowView: View {
             }
         }
         .padding(.horizontal, 16)
-        .padding(.vertical, 7)
+        .frame(height: CGFloat(CommitDiffsLayout.rowHeight))
         .background {
             if isSelected { RoundedRectangle(cornerRadius: 6, style: .continuous).fill(c.rowSelection).padding(.horizontal, 6) }
         }
@@ -508,6 +547,8 @@ struct CommitDetailView: View {
                 .frame(width: 240)
             }
             .padding(12)
+            .frame(height: detail.diffs.isEmpty ? nil : 150)
+            if !detail.diffs.isEmpty { CommitDiffsList(detail: detail, scm: scm, colors: c) }   // P-134
         }
         .shellTarget("scm commit detail")
     }
@@ -526,6 +567,8 @@ struct CommitDetailView: View {
 struct FileHistoryInspector: View {
     var model: WorkspaceShellModel
     @Environment(\.colorScheme) private var scheme
+    /// The clicked row's commit (P-093: selected).
+    @State private var selected: String?
 
     var body: some View {
         let c = ShellColors(scheme)
@@ -544,18 +587,15 @@ struct FileHistoryInspector: View {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 0) {
                         ForEach(scm.fileHistory, id: \.hash) { commit in
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(verbatim: commit.subject).font(ShellFonts.small.weight(.semibold)).foregroundStyle(c.label).lineLimit(2)
-                                HStack(spacing: 6) {
-                                    Text(verbatim: commit.authorName).font(ShellFonts.small).foregroundStyle(c.secondaryLabel).lineLimit(1)
-                                    Spacer(minLength: 4)
-                                    Text(verbatim: commit.shortHash).font(Font.system(size: 10, design: .monospaced)).foregroundStyle(c.secondaryLabel)
-                                }
-                                Text(verbatim: GitDates.detail(commit.date)).font(ShellFonts.mini).foregroundStyle(c.tertiaryLabel)
+                            FileHistoryRow(commit: commit, colors: c, isSelected: selected == commit.hash) {
+                                selected = commit.hash
+                                model.openHistoryRowDetails(commit)   // the commit details popover
                             }
-                            .padding(.horizontal, CGFloat(WorkspaceChrome.inspectorContentInset))
-                            .padding(.vertical, 7)
-                            Hairline(color: c.separator).padding(.horizontal, 8)
+                            .popover(isPresented: Binding(get: { scm.commitDetails?.anchor == .historyRow(commit.hash) },
+                                                          set: { if !$0 { model.closeCommitDetails() } }),
+                                     arrowEdge: .leading) {
+                                if let d = scm.commitDetails { CommitDetailsPopoverView(model: model, details: d) }
+                            }
                         }
                     }
                 }
@@ -563,6 +603,58 @@ struct FileHistoryInspector: View {
         }
         .task(id: model.document?.path) { scm.showFileHistory(for: model.document?.path) }
         .shellTarget("file history")
+    }
+}
+
+/// One History inspector row (P-093, `HistoryInspectorLook`; the AppKit
+/// `HistoryInspectorRow`): 41 points with a 1-point separator; the author
+/// in bold over the message on the left, the short id in a badge over the
+/// short date on the right; no hover highlight; selected after a click
+/// (#203955 with #007AFF lines), which opens the commit details popover
+/// to its left (`CommitDetailsPopoverView`).
+struct FileHistoryRow: View {
+    let commit: GitRepository.Commit
+    let colors: ShellColors
+    var isSelected = false
+    let action: () -> Void
+
+    private func hex(_ v: UInt32) -> Color {
+        Color(.sRGB, red: Double((v >> 16) & 0xFF) / 255, green: Double((v >> 8) & 0xFF) / 255, blue: Double(v & 0xFF) / 255, opacity: 1)
+    }
+
+    var body: some View {
+        let c = colors
+        let dark = c.dark
+        let L = HistoryInspectorLook.self
+        let badge = dark ? hex(isSelected ? L.selectedBadge : L.badgeFill) : c.label.opacity(isSelected ? 0.12 : 0.06)
+        let edge = dark ? hex(L.selectedEdge) : c.accent
+        Button(action: action) {
+            HStack(alignment: .center, spacing: 8) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(verbatim: commit.authorName).font(Font.system(size: 11, weight: .bold)).foregroundStyle(c.label).lineLimit(1)
+                    Text(verbatim: commit.subject).font(Font.system(size: 11)).foregroundStyle(c.label).lineLimit(1)
+                }
+                Spacer(minLength: 4)
+                VStack(alignment: .trailing, spacing: 2) {
+                    Text(verbatim: commit.shortHash).font(Font.system(size: 10, design: .monospaced)).foregroundStyle(c.secondaryLabel)
+                        .lineLimit(1).fixedSize()
+                        .padding(.horizontal, 3)
+                        .background(RoundedRectangle(cornerRadius: CGFloat(L.capsuleRadius)).fill(badge))
+                    Text(verbatim: HistoryInspectorLook.date(commit.date)).font(Font.system(size: 10))
+                        .foregroundStyle(dark ? hex(L.dateColor) : c.secondaryLabel)
+                        .lineLimit(1).fixedSize()
+                }
+            }
+            .padding(.horizontal, 4)
+            .frame(maxWidth: .infinity, minHeight: CGFloat(L.rowHeight), maxHeight: CGFloat(L.rowHeight))
+            .background(isSelected ? (dark ? hex(L.selectedFill) : c.accent.opacity(0.2)) : Color.clear)
+            .overlay(alignment: .top) { if isSelected { Hairline(color: edge) } }
+            .overlay(alignment: .bottom) { Hairline(color: isSelected ? edge : (dark ? hex(L.separator) : c.separator)) }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .padding(.horizontal, CGFloat(WorkspaceChrome.inspectorContentInset) - 4)
+        .shellTarget("history row \(commit.shortHash)")
     }
 }
 
@@ -656,5 +748,63 @@ struct SourceControlInspector: View {
 
     func keyed(_ title: String, _ c: ShellColors) -> some View {
         Text(verbatim: title).font(ShellFonts.small).foregroundStyle(c.secondaryLabel).padding(.top, 8).padding(.bottom, 2)
+    }
+}
+
+/// The history's row pitch, as the AppKit table's (P-134).
+enum CommitDiffsLayout {
+    static let rowHeight = 36.0
+}
+
+/// A commit's file diffs under its header (P-134, `CommitDiffs`): Expand
+/// All / Collapse All, then a card per file with its diff.
+struct CommitDiffsList: View {
+    var detail: CommitDetail
+    var scm: SourceControlShellModel
+    var colors: ShellColors
+
+    var body: some View {
+        let c = colors
+        VStack(alignment: .leading, spacing: 0) {
+            Hairline(color: c.separator)
+            HStack {
+                Text(verbatim: "\(detail.diffs.count) \(detail.diffs.count == 1 ? "file" : "files")").font(ShellFonts.small).foregroundStyle(c.secondaryLabel)
+                Spacer()
+                Button(scm.commitDiffsToggleTitle) { scm.toggleAllCommitDiffs() }
+                    .controlSize(.small)
+                    .shellTarget("scm commit expand all")
+            }
+            .padding(.horizontal, 12)
+            .frame(height: 28)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 8) {
+                    ForEach(detail.diffs, id: \.path) { f in
+                        let open = !scm.collapsedCommitDiffs.contains(f.path)
+                        VStack(alignment: .leading, spacing: 0) {
+                            HStack(spacing: 6) {
+                                Image(systemName: open ? "chevron.down" : "chevron.right").font(.system(size: 9, weight: .semibold)).foregroundStyle(c.chevron)
+                                    .frame(width: 14, height: 20)
+                                Image(systemName: WorkspaceChrome.fileSymbol(f.path)).font(.system(size: 12)).foregroundStyle(c.accent)
+                                Text(verbatim: (f.path as NSString).lastPathComponent).font(ShellFonts.rowBold).foregroundStyle(c.label).lineLimit(1)
+                                Spacer(minLength: 6)
+                                StatusLetter(letter: f.status.rawValue, boxed: true, colors: c)
+                            }
+                            .padding(.horizontal, 10)
+                            .frame(height: 30)
+                            .contentShape(Rectangle())
+                            .onTapGesture { scm.toggleCommitDiff(f.path) }
+                            if open {
+                                Hairline(color: c.separator)
+                                DiffLinesView(lines: UnifiedDiffLines.parse(f.diff), colors: c, fileName: f.path)
+                            }
+                        }
+                        .background { RoundedRectangle(cornerRadius: 6, style: .continuous).stroke(c.separator, lineWidth: 1) }
+                        .shellTarget("scm commit diff \((f.path as NSString).lastPathComponent)")
+                    }
+                }
+                .padding(.horizontal, 12)
+                .padding(.bottom, 12)
+            }
+        }
     }
 }

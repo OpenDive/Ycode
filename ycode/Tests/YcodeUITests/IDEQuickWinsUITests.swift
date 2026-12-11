@@ -141,7 +141,7 @@ struct ProductEngine: BuildEngine {
         check("Thread Sanitizer")?.performClick(nil)   // TSan turns ASan off
         #expect(check("Address Sanitizer")?.state == .off && check("Thread Sanitizer")?.state == .on)
         editor.setSanitizer(\.undefinedBehaviorSanitizer, true)
-        editor.select(action: 2)
+        editor.select(action: 2, tab: 3)   // Test ▸ Diagnostics
         let testUB = try #require(check("Undefined Behavior Sanitizer", "TestAction"))
         #expect(testUB.state == .off)
         testUB.performClick(nil)
@@ -277,19 +277,17 @@ struct ProductEngine: BuildEngine {
         #expect(session.repetitionCancelled)
 
         let wc = window(session)
-        let (alert, read) = wc.repetitionSheet(title: "testBroken")
-        #expect(alert.messageText == "Run \u{201C}testBroken\u{201D} Repeatedly" && alert.buttons.map(\.title) == ["Run", "Cancel"])
-        #expect(read() == TestRepetition(.fixed, maximum: TestRepetition.defaultMaximum))
-        func find<T: NSView>(_ v: NSView?, _ id: String) -> T? {
-            guard let v else { return nil }
-            if let t = v as? T, v.accessibilityIdentifier() == id { return t }
-            return v.subviews.lazy.compactMap { find($0, id) }.first
-        }
-        let mode: NSPopUpButton? = find(alert.accessoryView, "repetitionMode")
-        let max: NSTextField? = find(alert.accessoryView, "repetitionMaximum")
-        mode?.selectItem(at: 2)
-        max?.stringValue = "7"
-        #expect(read() == TestRepetition(.retryOnFailure, maximum: 7))
+        let (sheet, form) = wc.repetitionSheet(title: "testBroken")
+        #expect(form.titleLabel.stringValue == "Run \u{2018}testBroken\u{2019} Repeatedly")
+        #expect(form.cancelButton.title == "Cancel" && form.runButton.title == "Run" && form.runButton.keyEquivalent == "\r")
+        #expect(sheet.contentRect(forFrameRect: sheet.frame).size == NSSize(width: 482, height: 265))
+        #expect(form.choice.repetition == TestRepetition(.untilFailure, maximum: 100))
+        #expect(form.choice.pausesOnFailure && !form.choice.relaunchesEachRepetition)
+        form.chooseStopAfter(1)
+        form.maximumField.stringValue = "7"
+        #expect(form.choice.repetition == TestRepetition(.retryOnFailure, maximum: 7))
+        form.chooseStopAfter(2)
+        #expect(form.choice.repetition.mode == .fixed)
         // The Test navigator has a row menu filled by the window.
         #expect(wc.navigator.testRowMenu != nil)
         wc.navigator.select(5)

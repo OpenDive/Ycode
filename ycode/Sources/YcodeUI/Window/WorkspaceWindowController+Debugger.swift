@@ -1,5 +1,6 @@
 import AppKit
 import YcodeDebug
+import YcodeIDECore
 
 /// Debugger chrome (specs/ide/reference-ui-4.md §1.2, §5, §6): the Debug
 /// navigator on a stop, the debug bar's path and branch, the stop
@@ -11,12 +12,22 @@ extension WorkspaceWindowController {
         navigator.onToggleBreakpointEnabled = { [weak self] file, line in
             self?.session.breakpoints.edit(file: file, line: line) { $0.isEnabled.toggle() }
         }
+        navigator.breakpointRowMenu = { [weak self] refs in self?.breakpointMenuItems(for: refs) ?? [] }   // P-125
+        // P-127: the console's history area reads the rows' entries.
+        debugArea.consoleRowsProvider = { [weak self] in
+            guard let self else { return [] }
+            return ConsoleRows.rows(self.session.consoleEntries.filter { self.debugArea.consoleFilter.includes($0.kind) })
+        }
         // The branch menu lists the branches of the last source-control
         // snapshot (no git call while the menu opens).
         debugArea.branchesProvider = { [weak self] in
             guard let self, self.sourceControl.snapshot.repository != nil else { return [] }
             return self.sourceControl.snapshot.branches.map { ($0.name, $0.isCurrent) }
         }
+        // P-129: the path's thread and frame pop-ups.
+        debugArea.onSelectPathThread = { [weak self] id in Task { await self?.session.selectThread(id) } }
+        debugArea.onSelectPathFrame = { [weak self] id in Task { await self?.session.selectFrame(id) } }
+        debugArea.onSelectPathThreadFrame = { [weak self] t, f in Task { await self?.session.selectThreadFrame(thread: t, frame: f) } }
         debugArea.onSwitchBranch = { [weak self] name in
             guard let self else { return }
             self.sourceControl.enqueue { [weak self] in _ = await self?.switchBranch(name) }
@@ -66,12 +77,19 @@ extension WorkspaceWindowController {
     /// After any debugger change: the Debug navigator once per stop, the
     /// process row, the debug bar's path, the variables' badges and spinner.
     func refreshDebugChrome() {
+        var newStop = false
         if session.stoppedThread != nil, session.stopCount > session.autoSelectedStop {
             session.autoSelectedStop = session.stopCount
             if navigator.selectedIndex != 6 { navigator.select(6) }
+            newStop = true
         }
         navigator.setDebugProcess(session.debugProcessInfo)
+        // P-128: the top frame's row is selected at a stop.
+        if DebugNavigatorLayout.selectsTopFrameOnStop, newStop || (session.stoppedThread != nil && navigator.selectedFrameID == nil) {
+            navigator.selectTopFrame()
+        }
         debugArea.setPath(session.debugBarPath)
+        debugArea.setPathMenus(session.debugBarPathMenus)
         debugArea.setVariableBadges(session.variableBadges)
         debugArea.setLoadingVariables(session.isLoadingVariables)
         applyStopAnnotation(path: editor.fileURL?.standardizedFileURL.path)
@@ -86,16 +104,14 @@ extension WorkspaceWindowController {
 
     /// Breakpoint navigator ▸ + ▸ Runtime Issue / Constraint Error / Test
     /// Failure: symbolic breakpoints on the public hooks those reports
-    /// call (sanitizer report hooks; UIKit's unsatisfiable-constraints
-    /// symbol named in its console message; XCTest's XCTFail).
+    /// call (`BreakpointAddKind.hookSymbols`, one table for both IDEs).
     func addSpecialBreakpoint(_ kind: NavigatorAreaController.NewBreakpointKind) {
-        let names: [String]
-        switch kind {
-        case .runtimeIssue: names = ["__asan_on_error", "__tsan_on_report", "__ubsan_on_report", "__main_thread_checker_on_report"]
-        case .constraintError: names = ["UIViewAlertForUnsatisfiableConstraints"]
-        case .testFailure: names = ["XCTFail"]
-        default: return
+        let k: BreakpointAddKind? = switch kind {
+        case .runtimeIssue: .runtimeIssue
+        case .constraintError: .constraintError
+        case .testFailure: .testFailure
+        default: nil
         }
-        for n in names { addSymbolicBreakpoint(name: n) }
+        for n in k?.hookSymbols ?? [] { addSymbolicBreakpoint(name: n) }
     }
 }

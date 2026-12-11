@@ -1,10 +1,10 @@
 import AppKit
 import YcodeIDECore
 
-/// Editor ▸ Authors (⌃⇧⌘A): the gutter's blame column
-/// (`specs/ide/source-control.md`, "Ycode implementation"). The blame is
-/// read in the background on open, save and after an edit's pause; a read
-/// that a later one replaced is dropped.
+/// Editor ▸ Authors (⌃⇧⌘A): the blame column on the right of the text
+/// (P-073, AuthorsColumnView.swift; `specs/ide/source-control.md`, "Ycode
+/// implementation"). The blame is read in the background on open, save
+/// and after an edit's pause; a read that a later one replaced is dropped.
 extension SourceEditorController {
     /// Whether this editor shows the Authors column.
     public var showsAuthors: Bool {
@@ -13,6 +13,9 @@ extension SourceEditorController {
             guard newValue != gutter.showsAuthors else { return }
             gutter.showsAuthors = newValue
             refreshBlame()
+            // The text re-wraps to make room (P-073).
+            updateTextContainerWidth()
+            layoutAuthorsColumn()
         }
     }
 
@@ -25,6 +28,7 @@ extension SourceEditorController {
         guard gutter.showsAuthors, let url = fileURL, let load = blameLoader else {
             blameLoading = nil
             gutter.authorBlocks = []
+            layoutAuthorsColumn()
             return
         }
         let generation = blameGeneration
@@ -35,6 +39,7 @@ extension SourceEditorController {
             self.blameLoading = nil
             guard self.fileURL == url else { return }
             self.gutter.authorBlocks = commits.map(GitBlame.blocks) ?? []
+            self.layoutAuthorsColumn()
         }
     }
 

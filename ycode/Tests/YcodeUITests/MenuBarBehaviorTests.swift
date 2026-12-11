@@ -115,7 +115,8 @@ private let ycodeDir = URL(fileURLWithPath: #filePath).deletingLastPathComponent
         DynamicMenus.fillDeveloperTools(tools, tools: found)
         // Ycode's own Device Hub follows the tools found (device-hub.md "Ycode implementation").
         // Ycode's own Compare Files… follows Device Hub (comparison.md "Ycode implementation").
-        #expect(visible(tools) == ["Instruments", "FileMerge", "Device Hub", "Compare Files…", "—", "More Developer Tools…"])
+        // Gauge, Ycode's profiler, before Device Hub (B7-FIX-WIRING; b7-debug-gauge.md).
+        #expect(visible(tools) == ["Instruments", "FileMerge", "Gauge", "Device Hub", "Accessibility Inspector", "Compare Files…", "—", "More Developer Tools…"])
         #expect(tools.items.first?.target === AppCommands.shared)
         // View ▸ Inspectors follows the focused editor's tabs.
         let insp = try #require(bar.item(withTitle: "View")?.submenu?.item(withTitle: "Inspectors")?.submenu)

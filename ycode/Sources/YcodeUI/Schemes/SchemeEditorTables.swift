@@ -1,4 +1,5 @@
 import AppKit
+import YcodeIDECore
 import YcodeProject
 import YcodeWorkspace
 
@@ -27,7 +28,7 @@ final class SchemeTable: NSView, NSTableViewDataSource, NSTableViewDelegate {
         for (i, c) in columns.enumerated() {
             let col = NSTableColumn(identifier: .init("c\(i)"))
             col.title = c
-            col.width = i == 0 ? 220 : 60
+            col.width = SchemeEditorSpec.columnWidth(c).map { CGFloat($0) } ?? (i == 0 ? 220 : 60)
             table.addTableColumn(col)
         }
         table.rowHeight = rowHeight
@@ -105,17 +106,7 @@ extension SchemeEditorController {
 
     /// The project targets a scheme can add (from the workspace's projects).
     public static func buildableTargets(projects: [String: PBXProj], container: URL) -> [Scheme.BuildableReference] {
-        projects.keys.sorted().flatMap { path -> [Scheme.BuildableReference] in
-            guard let proj = projects[path] else { return [] }
-            let u = URL(fileURLWithPath: path)
-            let base = container.pathExtension == "xcworkspace" ? container.deletingLastPathComponent() : u.deletingLastPathComponent()
-            let rel = u.path.hasPrefix(base.path + "/") ? String(u.path.dropFirst(base.path.count + 1)) : u.lastPathComponent
-            return proj.targets.map { t in
-                Scheme.BuildableReference(blueprintIdentifier: t.id,
-                                          buildableName: t.string("productReference").flatMap { proj[$0]?.string("path") } ?? t.string("name") ?? "",
-                                          blueprintName: t.string("name") ?? "", referencedContainer: "container:" + rel)
-            }
-        }
+        SchemeEditorSpec.buildableTargets(projects: projects, container: container)
     }
 
     /// Targets "+" can add: the available ones not in the scheme.

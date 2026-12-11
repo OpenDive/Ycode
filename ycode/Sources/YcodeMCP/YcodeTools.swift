@@ -50,7 +50,7 @@ extension YcodeMCPHost {
         server.instructions = Self.instructions
         server.resources = YcodeResources(host: self)
         server.prompts = Self.prompts
-        server.tools = workspaceTools + buildTools + runTools + contentTools + completionTools
+        server.tools = workspaceTools + buildTools + runTools + contentTools + completionTools + simAgentTools + shareTools + netTools  // B7-SIMAGENT, B7-SHARE, B7-NETINSPECT
     }
 
     /// A tool whose handler runs on the main actor.

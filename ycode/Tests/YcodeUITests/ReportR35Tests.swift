@@ -31,6 +31,9 @@ import YcodeBuild
         let v = TestReportView(report: report(), page: .tests)
         #expect(v.filterPopUps.map(\.title) == ["Failed Tests (1)", "Failed Runs (1)", "iPhone 17", "Test Scheme Action", "Untagged Tests"])
         #expect(v.filterPopUps.allSatisfy { $0.itemArray.dropFirst().allSatisfy { $0.action != nil && $0.target === v } })
+        // P-119: with a failure the report opens on Failed Tests.
+        #expect(v.failedOnly && tests(v) == ["squareArea()"])
+        v.pickFilter(menu: 0, item: 0)
         #expect(tests(v) == ["circleArea()", "squareArea()"])
         // Failed Tests.
         v.pickFilter(menu: 0, item: 1)

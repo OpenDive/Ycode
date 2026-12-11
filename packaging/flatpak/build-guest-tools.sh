@@ -23,15 +23,17 @@ OUT="$tmp/stage7" sh "$ycode/SimShim/guest-tests/build-stage7.sh"
 OUT="$tmp/agents" sh "$ycode/SimGuestAgents/build.sh"
 OUT="$tmp/agents" sh "$ycode/SimGuestAgents/build-camera.sh"
 OUT="$tmp/agents" sh "$ycode/SimGuestAgents/build-health.sh"
+OUT="$tmp/agents" sh "$ycode/SimGuestAgents/build-uiagent.sh"  # B7-SIMAGENT: the UI agent (libYcodeUIAgent.dylib)
 
 # Objects and the health agent's test app stay behind.
 rm -rf "$tmp/agents"/obj-* "$tmp/agents/HealthCheck.app"
 cp "$tmp/stage7/ylaunch" "$out/"
+mkdir -p "$out/tvos" && cp "$tmp/stage7/tvos/ylaunch" "$out/tvos/"  # an Apple TV's own (b7-tvos)
 cp -R "$tmp/agents/." "$out/"
 
 # What a run needs: ylaunch, and the agents ycode-simd stages into a device.
-for f in ylaunch ycode-settings-agent ycode-pairing-agent watchos/ycode-pairing-agent libYcodeEnvironmentOverrides.dylib \
-         libYcodeGauge.dylib libYcodeCamera.dylib YcodeHealth.app/YcodeHealth watchos/YcodeHealth.app/YcodeHealth; do
+for f in ylaunch tvos/ylaunch ycode-settings-agent ycode-pairing-agent watchos/ycode-pairing-agent libYcodeEnvironmentOverrides.dylib \
+         libYcodeGauge.dylib libYcodeCamera.dylib libYcodeUIAgent.dylib YcodeHealth.app/YcodeHealth watchos/YcodeHealth.app/YcodeHealth; do
     [ -s "$out/$f" ] || { echo "build-guest-tools: $f is missing" >&2; exit 1; }
 done
 find "$out" -type f ! -name MANIFEST.txt | sed "s|^$out/||" | LC_ALL=C sort > "$out/MANIFEST.txt"

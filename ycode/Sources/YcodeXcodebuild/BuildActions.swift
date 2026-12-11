@@ -35,6 +35,7 @@ enum BuildActions {
         let quiet = inv.quiet
         for (index, action) in plan.actions.enumerated() {
             let started = Date()
+            try XcodebuildProvisioning.preflight(inv, plan: plan, action: action, context: ctx)
             // The run destination is chosen again (with its warning) for
             // each further action.
             if index > 0, plan.scheme != nil {
@@ -79,6 +80,7 @@ enum BuildActions {
                     }
                 }
                 bundle?.record(entry(build, tests: outcome, testPlan: name, testRequested: true), quiet: quiet, console: ctx.console, announceWritten: false)
+                JUnitReport.write(outcome, name: plan.scheme?.name ?? projectName, environment: ctx.environment, console: ctx.console)
                 if !TestActions.report(outcome, action: action, resultBundle: bundle?.displayPath, quiet: quiet, console: ctx.console) { return ExitCode.dataError }
             case .buildForTesting:
                 let b = try runOne(action, inv: inv, plan: plan, helper: helper, context: ctx, successBanner: false) { b in
@@ -186,6 +188,7 @@ enum BuildActions {
         // YCODE_ASSET_COMPILER=ycode: swift-build runs `ycode assets compile` for actool.
         buildParameters.synthesized += AssetCompilerHook.overrides(settings: plan.overrides, directory: work)
             + StringsCompilerHook.overrides(settings: plan.overrides, environment: ctx.environment)
+            + CodesignHook.overrides(settings: plan.overrides, directory: work.appendingPathComponent("YcodeCodesign"), environment: ctx.environment)
         buildParameters.synthesized += TestActions.testFrameworkCopying(action: action,
                                                                         sdk: plan.runDestination?.sdk ?? plan.overrides.last { $0.0 == "SDKROOT" }?.1)
         let parameters = buildParameters.json
@@ -243,6 +246,7 @@ enum BuildActions {
         p.environment = StringsCompilerHook.environment(settings: plan.overrides, directory: work.appendingPathComponent("YcodeStringsCompiler"),
                                                         base: ctx.environment)
         let out: SpawnPipe, err: SpawnPipe
+        let exited = ProcessExit(of: p)
         do {
             out = try SpawnPipe(childReads: false)
             err = try SpawnPipe(childReads: false)
@@ -266,7 +270,7 @@ enum BuildActions {
             }
         }
         let errText = String(decoding: err.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
-        p.waitUntilExit()
+        exited.wait()
         if p.terminationStatus == 2 {
             log.internalError(errText.trimmingCharacters(in: .whitespacesAndNewlines))
         }

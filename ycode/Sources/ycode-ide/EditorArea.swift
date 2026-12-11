@@ -61,6 +61,8 @@ struct JumpBar: View {
     var body: some View {
         let c = ShellColors(scheme)
         let palette = SourcePalette.forAppearance(dark: scheme == .dark, theme: Preferences.shared.theme)
+        // The disassembly's one item, "<frame> (disassembly)" (P-130).
+        let disassembly = isFocusedPane ? model.debug.disassemblyJumpPath : nil
         HStack(spacing: 2) {
             if closable, let pane {
                 // +14 to +25: the pane's close button; Related Items at +36,
@@ -78,7 +80,7 @@ struct JumpBar: View {
             RelatedItemsButton(model: model, trigger: triggers.relatedItems)
                 .padding(.leading, closable ? CGFloat(JumpBarPaneLayout.gridX - JumpBarPaneLayout.closeX - JumpBarPaneLayout.closeWidth) - 2
                     : CGFloat(JumpBarLeading.gridX) - 6)
-            if !closable, path != nil {
+            if !closable, path != nil || disassembly != nil {
                 // With a file: the 1 × 12 divider at 35, the path's ink from 49.
                 JumpBarDividerLine()
                     .padding(.leading, CGFloat(JumpBarLeading.dividerX - JumpBarLeading.gridX - JumpBarLeading.gridSide) - 2)
@@ -89,7 +91,11 @@ struct JumpBar: View {
                     .padding(.leading, CGFloat(JumpBarPaneLayout.dividerX - JumpBarPaneLayout.gridX - JumpBarLeading.gridSide) - 2)
                     .padding(.trailing, CGFloat(JumpBarPaneLayout.pathX - JumpBarPaneLayout.dividerX - 1) - 2)
             }
-            if path != nil {
+            if let disassembly {
+                JumpBarPathView(components: disassembly, isActive: isActive, edited: false, background: palette.background.color,
+                                last: { EmptyView() }, hasLast: false)
+                    .shellTarget("jump bar disassembly")
+            } else if path != nil {
                 // The path, spaced and collapsed by the shared model
                 // (JumpBarPath.swift; H.4, rows 143–145): the last item is
                 // the declaration at the insertion point (its menu lists the
@@ -134,7 +140,7 @@ struct JumpBar: View {
                 }
                 Spacer(minLength: 0)
             }
-            if isFocusedPane, let path, StructuredEditor.hasSourceView(path) { OpenAsSwitch(model: model) }
+            if isFocusedPane, disassembly == nil, let path, StructuredEditor.hasSourceView(path) { OpenAsSwitch(model: model) }
             // The issue stepper whenever the workspace has issues (G.8, row 139).
             IssueStepperView(model: model)
         }
@@ -167,21 +173,17 @@ struct DebugBar: View {
             Hairline(color: c.separator)
             HStack(spacing: 10) {
                 DebugBarItems(model: model)
+                CodeReviewBarView(model: model)   // only in Code Review (P-135, CodeReviewViews.swift)
                 Spacer()
                 // "Line: N  Col: N", the branch, then the debug-area toggle
                 // (grey in both states), as the AppKit bar (parity §6).
-                if let editor = model.editor, model.sourceControl.pane == nil {
+                // Not over the project editor: the branch alone (P-102, ProjectEditorChrome).
+                if let editor = model.editor, model.sourceControl.pane == nil, model.shownProjectEditor == nil || ProjectEditorChrome.statusBarShowsPosition {
                     CaretPositionLabel(controller: SourceEditorController.of(editor), color: c.label)
                         .shellTarget("caret position")
                 }
                 if let branch = model.currentBranch {
-                    HStack(spacing: 4) {
-                        Image(systemName: "arrow.triangle.branch").font(.system(size: 11))
-                        Text(verbatim: branch).font(ShellFonts.small).tracking(ShellFonts.smallTracking).lineLimit(1)
-                    }
-                    .foregroundStyle(c.barIcon)
-                    .help("The current branch")
-                    .shellTarget("debug bar branch")
+                    DebugBarBranchMenu(model: model, branch: branch, color: c.barIcon)   // DebugBarExtras.swift (P-127, L-166)
                 }
                 Button { model.perform(.toggleDebugArea) } label: {
                     Image(systemName: "rectangle.bottomthird.inset.filled").font(.system(size: 13))
@@ -195,7 +197,8 @@ struct DebugBar: View {
             .padding(.trailing, 10)
             .frame(height: CGFloat(WorkspaceChrome.debugBarHeight) - 1)
         }
-        .background(c.content)
+        // §8: #252525 in dark during a session (DebugAreaLook, B7-DEBUG-ALIGN).
+        .background(model.debug.isDebugging && c.dark ? DebugGutter.color(DebugAreaLook.debugBarFillDark) : c.content)
         .shellTarget("debug bar")
     }
 }

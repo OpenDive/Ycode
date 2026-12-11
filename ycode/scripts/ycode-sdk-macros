@@ -1,0 +1,38 @@
+#!/bin/bash
+# ycode-sdk-macros: prints the Swift compiler flags that load Ycode's plug-in
+# for the SDK macros whose plug-ins come with Xcode for macOS only
+# (Tools/ycode-sdk-macros: SwiftUI's @State and @Entry, #Preview,
+# SwiftData's @Model…) and its relay for Foundation's #Predicate and
+# #Expression (ycode-foundation-macros, next to it), building them first
+# when needed. Prints nothing (and says why on standard error) when there is
+# no plug-in.
+#
+#   YCODE_SDK_MACROS  the plug-in executable (default: bin/ycode-sdk-macros of a
+#                     release or the Flatpak, else built once from Tools/ycode-sdk-macros
+#                     into ${XDG_CACHE_HOME:-~/.cache}/ycode/sdk-macros)
+#
+# Used by scripts/ycode-ios-build-linux; any other build of an iOS target on
+# Linux adds the same flags to OTHER_SWIFT_FLAGS (or to swiftc).
+set -eu
+here=$(cd "$(dirname "$0")" && pwd); pkg=$(cd "$here/.." && pwd)
+modules=SwiftUIMacros,PreviewsMacros,SwiftDataMacros
+plugin=${YCODE_SDK_MACROS:-}
+[ -n "$plugin" ] || { [ -x "$pkg/bin/ycode-sdk-macros" ] && plugin=$pkg/bin/ycode-sdk-macros; }
+if [ -z "$plugin" ] && [ -f "$pkg/Tools/ycode-sdk-macros/Package.swift" ]; then
+  cache=${XDG_CACHE_HOME:-$HOME/.cache}/ycode/sdk-macros
+  plugin=$cache/release/ycode-sdk-macros
+  if [ ! -x "$plugin" ] || [ -n "$(find "$pkg/Tools/ycode-sdk-macros" -newer "$plugin" \( -name '*.swift' -o -name Package.resolved \) 2>/dev/null | head -1)" ]; then
+    echo "ycode-sdk-macros: building Ycode's SDK macro plug-in (once; a few minutes)" >&2
+    swift build -c release --package-path "$pkg/Tools/ycode-sdk-macros" --scratch-path "$cache" >&2 || plugin=
+  fi
+fi
+if [ -n "$plugin" ] && [ -x "$plugin" ]; then
+  relay=$(dirname "$plugin")/ycode-foundation-macros
+  if [ -x "$relay" ]; then
+    echo "-load-plugin-executable $plugin#$modules -load-plugin-executable $relay#FoundationMacros"
+  else
+    echo "-load-plugin-executable $plugin#$modules"
+  fi
+else
+  echo "ycode-sdk-macros: no plug-in for the SDK's macros; @State, @Entry, #Preview and @Model won't build" >&2
+fi

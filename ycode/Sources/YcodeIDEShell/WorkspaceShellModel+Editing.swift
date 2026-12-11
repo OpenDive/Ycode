@@ -8,9 +8,12 @@ import YcodeSyntax
 public struct EditorLineIssue: Equatable, Sendable {
     public var isError: Bool
     public var message: String
-    public init(isError: Bool, message: String) {
+    /// A failed test's line (P-118): its own band and annotation.
+    public var isTestFailure: Bool
+    public init(isError: Bool, message: String, isTestFailure: Bool = false) {
         self.isError = isError
         self.message = message
+        self.isTestFailure = isTestFailure
     }
 }
 

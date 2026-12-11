@@ -144,7 +144,7 @@ with `flatpak override --user --filesystem=<path> io.github.MarcoDotIO.Ycode`.
 
 Both: `ycode-ide`, `ycode`, `ycodebuild`, `ycode-bsp`, `ycode-swb`, `ycrun`,
 `SWBBuildServiceBundle`, swift-build's and the UI's resources, `ycode-sim-viewer`,
-`libYcodeGaugeAgent.so`, `scripts/ycode-ios-build-linux`, SDL 3, the Swift runtime
+`libYcodeGaugeAgent.so`, `scripts/ycode-ios-build-linux` (and `ycode-tvos-build-linux`), SDL 3, the Swift runtime
 libraries the tools load (unmodified from swift.org's toolchain), libxml2 2.13 and
 libcurl 8.23 for Foundation (the runtime's copies have another soname or no
 versioned symbols), 7-Zip 26.05's `7zz` (built from its own source without the RAR

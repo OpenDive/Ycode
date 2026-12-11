@@ -117,6 +117,12 @@ import YcodeAssistant
                         "build", "test", "clean", "build_log", "run", "run_output", "stop", "simulator_list", "simulator_boot",
                         "simulator_launch_app", "simulator_shutdown", "simulator_screenshot", "simulator_logs", "preview_list", "preview_render",
                         "strings_catalogs", "strings_list", "strings_set", "file_write", "file_edit", "complete"]
+            // B7-SIMAGENT: the simulator agent tools (YcodeTools+SimAgent.swift)
+            + ["ui_snapshot", "ui_find", "ui_tap", "ui_long_press", "ui_type", "ui_swipe", "ui_scroll", "ui_scroll_to", "ui_press",
+               "ui_perform", "ui_wait", "ui_expect", "device_launch_app", "device_terminate_app", "device_open_url", "device_push",
+               "device_logs", "device_crash_reports", "device_set_location", "device_set_appearance", "device_screenshot"]
+            + ["simulator_share"]   // B7-SHARE
+            + ["network_requests", "network_request", "network_capture", "network_mock_add", "network_mocks", "network_mock_remove", "network_har"]   // B7-NETINSPECT
         #expect(tools.map(\.name) == expected)
         for t in tools {
             let l = t.listing

@@ -1,4 +1,5 @@
 import Foundation
+import YcodeSubprocess
 
 /// The Swift toolchain that swift-build uses on a host without Xcode (Linux).
 /// swift-build's own search takes the real path of `swift` on `PATH` and
@@ -75,9 +76,10 @@ public enum SwiftToolchain {
         p.standardOutput = out
         p.standardError = FileHandle.nullDevice
         p.standardInput = FileHandle.nullDevice
+        let exited = ProcessExit(of: p)
         do { try p.run() } catch { return nil }
         let data = out.fileHandleForReading.readDataToEndOfFile()
-        p.waitUntilExit()
+        exited.wait()
         return p.terminationStatus == 0 ? data : nil
     }
 

@@ -26,9 +26,21 @@ public struct ArchiveEntry: Equatable, Sendable {
         }
     }
 
-    /// What the Status column says: `Archived`, or `Exported` once a
-    /// Distribute App export has succeeded this session.
+    /// What the Status column says: `Archived`, or `Exported`, `Uploaded`
+    /// or `Validated` after a Distribute App or Validate App run this session.
     public var status = "Archived"
+    /// The app's platform (`iphoneos`, `macosx`, …: `DTPlatformName`, else
+    /// `CFBundleSupportedPlatforms`, else the bundle layout); nil without an app.
+    public var platform: String?
+
+    /// The Type detail (`distribution.md` §3).
+    public var typeText: String {
+        guard hasApplication else { return "Generic Archive" }
+        return DistributionValues.archiveTypes[platform ?? "macosx"] ?? "macOS App Archive"
+    }
+
+    /// iOS, tvOS, watchOS and visionOS apps (Distribute App's iOS methods and Validate App).
+    public var isDeviceApp: Bool { hasApplication && platform.map { $0 != "macosx" } == true }
 }
 
 /// The Organizer's Archives list: finding, reading and grouping
@@ -48,12 +60,14 @@ public enum Organizer {
         let app = plist["ApplicationProperties"] as? [String: Any]
         let appPath = app?["ApplicationPath"] as? String
         let name = plist["Name"] as? String ?? url.deletingPathExtension().lastPathComponent
-        return ArchiveEntry(
+        var entry = ArchiveEntry(
             url: url, name: name, scheme: plist["SchemeName"] as? String, created: plist["CreationDate"] as? Date,
             appName: appPath.map { URL(fileURLWithPath: $0).deletingPathExtension().lastPathComponent } ?? name,
             version: app?["CFBundleShortVersionString"] as? String, build: app?["CFBundleVersion"] as? String,
             bundleIdentifier: app?["CFBundleIdentifier"] as? String, architectures: app?["Architectures"] as? [String] ?? [],
             comment: plist["Comment"] as? String ?? "", hasApplication: appPath != nil)
+        if appPath != nil { entry.platform = ArchiveContents.read(url)?.platform }
+        return entry
     }
 
     /// Every `.xcarchive` under the archives folder (its dated subfolders

@@ -52,6 +52,9 @@ public final class RemoteDeviceSession: @unchecked Sendable {
     /// item): a watch then keeps it instead of opening at Actual Size.
     public var scaleChosen = false
     public var bezels = true
+    /// An Apple TV's on-screen remote beside the picture (Show / Hide Remote) and its pointer state.
+    public var showsRemote = true
+    var remotePointer = TVRemotePointerState()
     /// Window size (units) and output pixels per unit, set by the front end.
     public var windowWidth: Double = 480, windowHeight: Double = 900, pixelDensity: Double = 1
     public var multiTouchHover: ViewPoint?
@@ -259,7 +262,7 @@ public final class RemoteDeviceSession: @unchecked Sendable {
     public var geometry: DeviceFrameGeometry {
         let posture: DevicePosture? = spec.isFoldable ? (panel.flatMap { DevicePosture(rawValue: $0.posture) } ?? .closed) : nil
         return DeviceFrameGeometry(spec: spec, panelIndex: panelIndex, clockwiseQuarterTurns: orientation.clockwiseQuarterTurns,
-                                   posture: posture, bezels: bezels)
+                                   posture: posture, bezels: bezels, remote: showsRemote)
     }
 
     /// The device frame the window was last sized for (nil: not yet).
@@ -402,6 +405,7 @@ public final class RemoteDeviceSession: @unchecked Sendable {
     /// Pro a pinch at the gaze (Alt: both hands; Ctrl: mouse-look).
     public func pointerDown(x: Double, y: Double, multiTouch: Bool, shift: Bool, control: Bool = false) {
         if isTakenOver { takeBack(); return }
+        if remotePointerDown(x: x, y: y) { return }
         syncMapper()
         let l = layout
         if isSpatial, l.screen.contains(x, y) {
@@ -426,6 +430,7 @@ public final class RemoteDeviceSession: @unchecked Sendable {
     }
 
     public func pointerMoved(x: Double, y: Double, multiTouch: Bool, shift: Bool = false) {
+        if remotePointerMoved(x: x, y: y) { return }
         syncMapper()
         if isSpatial {
             syncSpatial()
@@ -446,6 +451,7 @@ public final class RemoteDeviceSession: @unchecked Sendable {
     }
 
     public func pointerUp(x: Double, y: Double) {
+        if remotePointerUp(x: x, y: y) { return }
         if let b = heldButton {
             heldButton = nil
             client.sendInput { .button(sequence: $0, button: b, down: false) }
@@ -488,11 +494,13 @@ public final class RemoteDeviceSession: @unchecked Sendable {
 
     /// Ends a scroll after its idle time (call from the front end's loop).
     public func idle(now: Double) {
+        remoteIdle(now: now)
         if let c = mapper.endIdleScroll(now: now) { sendTouch(c, label: nil) }
     }
 
     /// The window lost focus: lift fingers and keys.
     public func cancelInput() {
+        remoteCancel()
         spatialLook = nil
         if isSpatial, let s = spatial.release() { sendSelection(s, label: nil) }
         if let c = mapper.cancel() { sendTouch(c, label: nil) }
@@ -502,6 +510,7 @@ public final class RemoteDeviceSession: @unchecked Sendable {
     }
 
     public func key(usage: UInt16, down: Bool) {
+        if remoteKey(usage: usage, down: down) { return }
         if down {
             guard !pressedKeys.contains(usage) else { return }
             pressedKeys.insert(usage)

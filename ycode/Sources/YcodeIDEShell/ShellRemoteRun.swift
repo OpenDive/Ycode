@@ -20,8 +20,8 @@ public enum ShellRemoteRun {
     public static func destination(host: String, device: LinkDeviceInfo) -> Destination {
         let os = URL(fileURLWithPath: device.runtime).deletingLastPathComponent().lastPathComponent
         let version = os.split(separator: "-").dropFirst().first.map(String.init)
-        return Destination(name: "\(device.name) (\(host))", specifier: "generic/platform=iOS Simulator", platform: "iOS", kind: .simulator,
-                           osVersion: version, identifier: prefix + host + "/" + device.name, deviceType: device.deviceType)
+        return withPlatform(Destination(name: "\(device.name) (\(host))", specifier: "generic/platform=iOS Simulator", platform: "iOS", kind: .simulator,
+                                        osVersion: version, identifier: prefix + host + "/" + device.name, deviceType: device.deviceType), of: device)   // b7-tvos: TVs are tvOS rows
     }
 
     /// (host, device) of a link destination.
@@ -83,9 +83,10 @@ public enum ShellRemoteRun {
         return cache.appendingPathComponent("ycode/remote-run")
     }
 
-    /// The built app: `<derived data>/Products/Debug-iphonesimulator/<one>.app`.
-    public static func builtApp(derivedData: String, scheme: String) -> URL? {
-        let dir = URL(fileURLWithPath: derivedData).appendingPathComponent("Products/Debug-iphonesimulator")
+    /// The built app: `<derived data>/Products/Debug-iphonesimulator/<one>.app`
+    /// (an Apple TV's: `Debug-appletvsimulator`, `buildRecipe(for:packageRoot:)`).
+    public static func builtApp(derivedData: String, scheme: String, productsFolder: String = "Debug-iphonesimulator") -> URL? {
+        let dir = URL(fileURLWithPath: derivedData).appendingPathComponent("Products/" + productsFolder)
         let apps = ((try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? []).filter { $0.hasSuffix(".app") }.sorted()
         let pick = apps.first { $0 == scheme + ".app" } ?? apps.first
         return pick.map { dir.appendingPathComponent($0) }
@@ -138,16 +139,16 @@ public enum ShellRemoteRun {
         guard !device.isEmpty else { throw Failure(description: offlineMessage(host: hostName)) }
         phase(.building)
         let derived = derivedDataRoot().appendingPathComponent(scheme).path
-        let script = ProcessInfo.processInfo.environment["YCODE_IOS_BUILD"] ?? packageRoot.appendingPathComponent("scripts/ycode-ios-build-linux").path
+        let recipe = buildRecipe(for: destination, packageRoot: packageRoot), script = recipe.script   // b7-tvos: an Apple TV's own script
         guard FileManager.default.isExecutableFile(atPath: script) else {
-            throw Failure(description: "the iOS Simulator build script was not found at \(script); set YCODE_IOS_BUILD to scripts/ycode-ios-build-linux of Ycode")
+            throw Failure(description: "the \(recipe.platformName) build script was not found at \(script); set \(recipe.variable) to scripts/\(recipe.scriptName) of Ycode")
         }
-        output("Building \(scheme) for the iOS Simulator…\n")
+        output("Building \(scheme) for the \(recipe.platformName)…\n")
         let status = try await runProcess(buildCommand(project: project, scheme: scheme, derivedData: derived, script: script), output: output,
                                           started: cancel.started)
         guard !cancel.isCancelled else { throw Failure(description: "stopped") }
         guard status == 0 else { throw Failure(description: "the build failed (status \(status))") }
-        guard let app = builtApp(derivedData: derived, scheme: scheme) else { throw Failure(description: "no .app in \(derived)") }
+        guard let app = builtApp(derivedData: derived, scheme: scheme, productsFolder: recipe.productsFolder) else { throw Failure(description: "no .app in \(derived)") }
         phase(.launching)
         let client = try LinkClient()
         let host = try client.host(named: hostName)

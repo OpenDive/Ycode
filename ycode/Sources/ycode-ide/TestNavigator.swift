@@ -45,6 +45,9 @@ struct TestNavigator: View {
             }
         }
         .task { t.discover() }
+        .sheet(isPresented: Binding(get: { t.repetitionRequest != nil }, set: { if !$0 { t.repetitionRequest = nil } })) {
+            RunRepeatedlySheet(model: model)
+        }
         .shellTarget("test navigator")
     }
 }
@@ -72,9 +75,16 @@ struct TestOutline: View {
                         .contentShape(Rectangle())
                         .onTapGesture { select(r) }
                         .contextMenu {
-                            Button("Run \u{201C}\(r.title)\u{201D}") { model.runTests(forRow: r.id) }.disabled(model.isBusy)
-                            if let loc = t.location(ofRow: r.id) {
-                                Button("Jump to Definition") { model.open(loc.file, line: loc.line) }
+                            // P-117: the macOS row menu (`TestRowMenu`).
+                            ForEach(Array(model.testRowMenu(r.id).enumerated()), id: \.offset) { pair in
+                                let item = pair.element
+                                if let cmd = item.command {
+                                    Button(item.title) { model.performTestRowCommand(cmd, row: r.id) }
+                                        .disabled(!item.isEnabled)
+                                        .shellTarget("test row menu \(cmd.rawValue)")
+                                } else {
+                                    Divider()
+                                }
                             }
                         }
                         .shellTarget("test row \(r.title)")
@@ -108,6 +118,96 @@ struct TestOutline: View {
             .disabled(model.isBusy)
             .help("Run \(r.title)")
             .shellTarget("test run \(r.title)")
+        }
+    }
+}
+
+/// Run ‘x’ Repeatedly (P-117; `RepeatTestsSheet`, 482 × 265), as macOS:
+/// Stop After, Maximum Repetitions with a stepper and Options, then Cancel
+/// and Run. Labels are right-aligned, the controls 6 pt to their right.
+struct RunRepeatedlySheet: View {
+    var model: WorkspaceShellModel
+    @Environment(\.colorScheme) private var colorScheme
+
+    static let labelWidth: CGFloat = 150
+
+    var body: some View {
+        let c = ShellColors(colorScheme)
+        let t = model.testing
+        let r = t.repetitionRequest
+        let choice = r?.choice ?? RepeatTestsSheet.Choice()
+        VStack(alignment: .leading, spacing: 0) {
+            Text(verbatim: r?.sheetTitle ?? "").font(.system(size: 13, weight: .bold))
+                .padding(.bottom, 16)
+            VStack(alignment: .leading, spacing: 12) {
+                row(RepeatTestsSheet.stopAfterLabel) {
+                    VStack(alignment: .leading, spacing: 6) {
+                        ForEach(RepeatTestsSheet.StopAfter.allCases, id: \.self) { s in
+                            Button { t.repetitionRequest?.choice.stopAfter = s } label: {
+                                HStack(spacing: 5) {
+                                    RadioMark(on: choice.stopAfter == s, colors: c)
+                                    Text(s.rawValue).foregroundStyle(c.label)
+                                }
+                            }
+                            .buttonStyle(.plain)
+                            .shellTarget("repetition stop after \(s.rawValue)")
+                        }
+                    }
+                }
+                row(RepeatTestsSheet.maximumLabel) {
+                    HStack(spacing: 2) {
+                        TextField("", text: Binding(get: { "\(choice.maximum)" },
+                                                    set: { if let n = Int($0), n >= 1 { t.repetitionRequest?.maximum = min(n, 10_000) } }))
+                            .textFieldStyle(.roundedBorder)
+                            .frame(width: 73)
+                            .shellTarget("repetition maximum")
+                        Stepper("", value: Binding(get: { choice.maximum }, set: { t.repetitionRequest?.maximum = $0 }), in: 1...10_000)
+                            .labelsHidden()
+                            .shellTarget("repetition stepper")
+                    }
+                }
+                row(RepeatTestsSheet.optionsLabel) {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Toggle(RepeatTestsSheet.pauseOnFailureTitle, isOn: Binding(get: { choice.pausesOnFailure },
+                                                                                  set: { t.repetitionRequest?.choice.pausesOnFailure = $0 }))
+                            .toggleStyle(.checkbox)
+                            .shellTarget("repetition pause on failure")
+                        Toggle(RepeatTestsSheet.relaunchTitle, isOn: Binding(get: { choice.relaunchesEachRepetition },
+                                                                            set: { t.repetitionRequest?.choice.relaunchesEachRepetition = $0 }))
+                            .toggleStyle(.checkbox)
+                            .shellTarget("repetition relaunch")
+                    }
+                }
+            }
+            .font(.system(size: 11))
+            .frame(maxWidth: .infinity)
+            Spacer(minLength: 0)
+            Rectangle().fill(c.separator).frame(height: 1).padding(.horizontal, -20)
+            HStack(spacing: 12) {
+                Spacer()
+                Button("Cancel") { t.repetitionRequest = nil }
+                    .keyboardShortcut(.cancelAction)
+                    .buttonStyle(.bordered)
+                    .frame(width: 100)
+                    .shellTarget("repetition cancel")
+                Button("Run") { if let r { Task { await model.runRepeatedly(r) } } }
+                    .keyboardShortcut(.defaultAction)
+                    .buttonStyle(.borderedProminent)
+                    .frame(width: 100)
+                    .shellTarget("repetition run")
+            }
+            .padding(.top, 12)
+        }
+        .padding(EdgeInsets(top: 20, leading: 20, bottom: 12, trailing: 20))
+        .frame(width: CGFloat(RepeatTestsSheet.size.width), height: CGFloat(RepeatTestsSheet.size.height))
+        .shellTarget("repetition sheet")
+    }
+
+    func row(_ label: String, @ViewBuilder _ content: () -> some View) -> some View {
+        HStack(alignment: .top, spacing: 6) {
+            Text(label).frame(width: Self.labelWidth, alignment: .trailing)
+            content()
+            Spacer(minLength: 0)
         }
     }
 }
@@ -161,12 +261,16 @@ struct ReportPaneView: View {
         VStack(spacing: 0) {
             if let r = t.report, let shown = t.shownReport {
                 HStack(spacing: 4) {
+                    if r.kind != .test, shown.page == "Log" {
+                        BuildLogJumpBar(report: r, colors: c)   // BuildLogView.swift (P-122)
+                    } else {
                     Image(systemName: r.kind == .test ? "checkmark.diamond" : "hammer").font(.system(size: 11)).foregroundStyle(c.secondaryLabel)
                     Text(verbatim: r.schemeName).font(ShellFonts.small.weight(.medium)).foregroundStyle(c.label)
                     Image(systemName: "chevron.right").font(.system(size: 7, weight: .semibold)).foregroundStyle(c.tertiaryLabel)
                     Text(verbatim: r.title).font(ShellFonts.small.weight(.medium)).foregroundStyle(c.label)
                     Image(systemName: "chevron.right").font(.system(size: 7, weight: .semibold)).foregroundStyle(c.tertiaryLabel)
                     Text(verbatim: shown.page).font(ShellFonts.small.weight(.medium)).foregroundStyle(c.label)
+                    }
                     Spacer(minLength: 0)
                 }
                 .padding(.horizontal, 8)
@@ -177,7 +281,7 @@ struct ReportPaneView: View {
                     if shown.page == "Tests" {
                         TestReportView(report: r, model: model, colors: c)
                     } else {
-                        ReportLogView(lines: r.log, colors: c)
+                        BuildLogView(report: r, colors: c).id("\(shown.index) \(r.date.timeIntervalSince1970)")   // P-122, BuildLogView.swift
                     }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -192,41 +296,85 @@ struct ReportPaneView: View {
     }
 }
 
-/// A test run's Tests page: the result, the counts, then each test.
+/// A test run's Tests page, one to one with the macOS page (P-119): the
+/// plan, "1 failed and 1 passed · …", the filter pop-ups (Failed Tests on
+/// when a test failed, so only the failing tests list), the text filter,
+/// then the rows from target to test with their failures.
 struct TestReportView: View {
     var report: BuildReport
     var model: WorkspaceShellModel
     var colors: ShellColors
+    /// nil: the default (on when a test failed).
+    @State private var failedOnlyChoice: Bool?
+    @State private var filters = TestReportFilters()
+    @State private var text = ""
+
+    var failedOnly: Bool { failedOnlyChoice ?? report.context.tests.contains { $0.status == .failed } }
+
+    func selectedItem(_ i: Int) -> Int {
+        switch i {
+        case 0: failedOnly ? 1 : 0
+        case 1: filters.failedRunsOnly ? 1 : 0
+        case 2: filters.device == nil ? 0 : 1
+        case 3: filters.configuration == nil ? 0 : 1
+        default: filters.tag == nil ? 0 : 1
+        }
+    }
+
+    func pick(menu: Int, item: Int, _ menus: [(title: String, items: [String])]) {
+        let on = item == 1
+        switch menu {
+        case 0: failedOnlyChoice = on
+        case 1: filters.failedRunsOnly = on
+        case 2: filters.device = on ? menus[menu].items[1] : nil
+        case 3: filters.configuration = on ? menus[menu].items[1] : nil
+        default: filters.tag = on ? menus[menu].items[1] : nil
+        }
+    }
 
     var body: some View {
         let c = colors
-        let outcomes = TestShellModel.reportTests(report)
+        let menus = TestReportFilters.menus(report)
+        let rows = filters.rows(report, failedOnly: failedOnly, text: text)
         VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 10) {
-                let d = TestShellModel.diamond(report.succeeded ? .passed : .failed)
-                Image(systemName: d.symbol).font(.system(size: 22)).foregroundStyle(c.tint(d.tint))
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(verbatim: report.succeeded ? "Test Succeeded" : "Test Failed").font(Font.system(size: 15, weight: .semibold)).foregroundStyle(c.label)
-                    Text(verbatim: "\(TestShellModel.summary(report)) • \(ReportFormat.dayAndTime(report.date))").font(ShellFonts.small)
-                        .foregroundStyle(c.secondaryLabel)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(verbatim: TestReportModel.testsTitle(report)).font(Font.system(size: CGFloat(TestReportModel.testsTitleSize), weight: .bold)).foregroundStyle(c.label)
+                Text(verbatim: TestReportModel.testsHeader(report)).font(ShellFonts.small).foregroundStyle(c.secondaryLabel)
+                HStack(spacing: 6) {
+                    ForEach(Array(menus.enumerated()), id: \.offset) { m in
+                        Menu {
+                            ForEach(Array(m.element.items.enumerated()), id: \.offset) { it in
+                                Button { pick(menu: m.offset, item: it.offset, menus) } label: {
+                                    if selectedItem(m.offset) == it.offset { Label(it.element, systemImage: "checkmark") } else { Text(verbatim: it.element) }
+                                }
+                            }
+                        } label: {
+                            Text(verbatim: m.element.title).font(ShellFonts.small)
+                        }
+                        .menuStyle(.borderlessButton)
+                        .fixedSize()
+                        .shellTarget("test report filter \(m.offset)")
+                    }
+                    SchemeTextField(value: text, placeholder: "Filter", live: true) { text = $0 }
+                        .frame(width: 180)
+                        .shellTarget("test report text filter")
+                    Spacer(minLength: 0)
                 }
-                Spacer()
+                .padding(.top, 6)
             }
             .padding(16)
             Hairline(color: c.separator)
             HStack(spacing: 0) {
                 Text("Test").frame(maxWidth: .infinity, alignment: .leading)
-                Text("Suite").frame(width: 200, alignment: .leading)
-                Text("Duration").frame(width: 80, alignment: .trailing)
+                Text("Duration").frame(width: 90, alignment: .trailing)
             }
             .font(ShellFonts.small.weight(.semibold)).foregroundStyle(c.secondaryLabel)
             .padding(.horizontal, 16).frame(height: 24)
             Hairline(color: c.separator)
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
-                    ForEach(Array(outcomes.enumerated()), id: \.offset) { pair in
+                    ForEach(Array(rows.enumerated()), id: \.offset) { pair in
                         row(pair.element, c)
-                        Hairline(color: c.separator).padding(.leading, 16)
                     }
                 }
             }
@@ -234,51 +382,25 @@ struct TestReportView: View {
         }
     }
 
-    func row(_ o: TestOutcome, _ c: ShellColors) -> some View {
-        let d = TestShellModel.diamond(o.status)
-        return VStack(alignment: .leading, spacing: 3) {
-            HStack(spacing: 8) {
-                Image(systemName: d.symbol).font(.system(size: 12)).foregroundStyle(c.tint(d.tint))
-                Text(verbatim: "\(o.name)()").font(ShellFonts.row).foregroundStyle(c.label).lineLimit(1)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                Text(verbatim: o.suite ?? "—").font(ShellFonts.small).foregroundStyle(c.secondaryLabel).lineLimit(1)
-                    .frame(width: 200, alignment: .leading)
-                Text(verbatim: o.duration.map { String(format: "%.3f s", $0) } ?? "—").font(ShellFonts.small.monospacedDigit())
-                    .foregroundStyle(c.secondaryLabel).frame(width: 80, alignment: .trailing)
+    func row(_ r: TestReportModel.TestRow, _ c: ShellColors) -> some View {
+        HStack(spacing: 6) {
+            if let st = r.status, r.kind == .test {
+                let d = TestShellModel.diamond(st)
+                Image(systemName: d.symbol).font(.system(size: 11)).foregroundStyle(c.tint(d.tint))
+            } else if r.kind == .failure {
+                Image(systemName: "xmark.circle.fill").font(.system(size: 10)).foregroundStyle(c.error)
             }
-            ForEach(Array(o.failures.enumerated()), id: \.offset) { f in
-                let issue = f.element
-                HStack(alignment: .top, spacing: 6) {
-                    Image(systemName: "xmark.circle.fill").font(.system(size: 10)).foregroundStyle(c.error)
-                    Text(verbatim: issue.message).font(ShellFonts.small).foregroundStyle(c.label).lineLimit(3)
-                    if let loc = issue.location {
-                        Spacer(minLength: 6)
-                        Text(verbatim: "\((loc.file as NSString).lastPathComponent):\(loc.line)").font(ShellFonts.small).foregroundStyle(c.accent)
-                            .onTapGesture { if loc.file.hasPrefix("/") { model.open(loc.file, line: loc.line) } }
-                    }
-                }
-                .padding(.leading, 20)
-            }
+            Text(verbatim: r.title)
+                .font(r.kind == .expansion ? ShellFonts.small.monospaced() : (r.kind == .target ? ShellFonts.row.weight(.semibold) : ShellFonts.row))
+                .foregroundStyle(r.kind == .expansion ? c.secondaryLabel : c.label)
+                .lineLimit(r.kind == .failure ? 3 : 1)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            Text(verbatim: r.duration ?? "").font(ShellFonts.small.monospacedDigit()).foregroundStyle(c.secondaryLabel)
+                .frame(width: 90, alignment: .trailing)
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 6)
-    }
-}
-
-/// A run's log, line by line.
-struct ReportLogView: View {
-    var lines: [String]
-    var colors: ShellColors
-
-    var body: some View {
-        ScrollView {
-            LazyVStack(alignment: .leading, spacing: 0) {
-                ForEach(Array(lines.suffix(2000).enumerated()), id: \.offset) { pair in
-                    Text(verbatim: pair.element).font(Font.system(size: 11, design: .monospaced)).foregroundStyle(colors.label).lineLimit(1)
-                        .frame(height: 15)
-                }
-            }
-            .padding(12)
-        }
+        .padding(.leading, 16 + CGFloat(r.depth) * 16)
+        .padding(.trailing, 16)
+        .frame(minHeight: 22)
+        .shellTarget("test report row \(r.title)")
     }
 }

@@ -62,6 +62,9 @@ public struct ProvisioningProfile: Equatable, Sendable {
     public var provisionsAllDevices: Bool
     /// SHA-1 of each certificate in `DeveloperCertificates`.
     public var certificateHashes: [String]
+    /// The certificates themselves (DER), to match a signing identity
+    /// loaded from a file by its certificate.
+    public var certificates: [Data]
     public var isXcodeManaged: Bool
     /// Where it was read from.
     public var path: String?
@@ -69,7 +72,7 @@ public struct ProvisioningProfile: Equatable, Sendable {
     public init(uuid: String, name: String, teamIdentifiers: [String], teamName: String? = nil, appIDName: String? = nil,
                 applicationIdentifierPrefixes: [String] = [], platforms: [String], creationDate: Date? = nil, expirationDate: Date? = nil,
                 entitlements: Entitlements, provisionedDevices: [String] = [], provisionsAllDevices: Bool = false,
-                certificateHashes: [String], isXcodeManaged: Bool = false, path: String? = nil) {
+                certificateHashes: [String], certificates: [Data] = [], isXcodeManaged: Bool = false, path: String? = nil) {
         self.uuid = uuid
         self.name = name
         self.teamIdentifiers = teamIdentifiers
@@ -83,6 +86,7 @@ public struct ProvisioningProfile: Equatable, Sendable {
         self.provisionedDevices = provisionedDevices
         self.provisionsAllDevices = provisionsAllDevices
         self.certificateHashes = certificateHashes.map { $0.uppercased() }
+        self.certificates = certificates
         self.isXcodeManaged = isXcodeManaged
         self.path = path
     }
@@ -113,6 +117,7 @@ public struct ProvisioningProfile: Equatable, Sendable {
                   provisionedDevices: d["ProvisionedDevices"]?.strings ?? [],
                   provisionsAllDevices: d["ProvisionsAllDevices"]?.boolValue ?? false,
                   certificateHashes: (d["DeveloperCertificates"]?.arrayValue ?? []).compactMap(\.dataValue).map { SHA1.hex([UInt8]($0)) },
+                  certificates: (d["DeveloperCertificates"]?.arrayValue ?? []).compactMap(\.dataValue),
                   isXcodeManaged: d["IsXcodeManaged"]?.boolValue ?? false,
                   path: path)
     }
@@ -174,10 +179,11 @@ public enum ProfileStore {
 
     /// The property list inside a profile file: plain property lists (as
     /// tests write them) are used as they are; CMS envelopes are opened
-    /// with `security cms -D` on macOS.
+    /// with Ycode's own reader (macOS and Linux), then with
+    /// `security cms -D` on macOS if that fails.
     public static func contents(ofFile path: String, runner: CommandRunner = .system) -> Data? {
         guard let data = FileManager.default.contents(atPath: path) else { return nil }
-        if data.starts(with: Array("<?xml".utf8)) || data.starts(with: Array("bplist".utf8)) { return data }
+        if let content = CMSSignedData.profileContent(data) { return content }
         guard FileManager.default.isExecutableFile(atPath: Keychain.security) else { return nil }
         let r = runner.run(Keychain.security, ["cms", "-D", "-i", path])
         return r.status == 0 ? r.output : nil

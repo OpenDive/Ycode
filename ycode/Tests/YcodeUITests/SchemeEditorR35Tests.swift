@@ -1,6 +1,7 @@
 import AppKit
 import Foundation
 import Testing
+import YcodeIDECore
 import YcodeWorkspace
 @testable import YcodeUI
 
@@ -59,12 +60,13 @@ private let ycodeDir = URL(fileURLWithPath: #filePath).deletingLastPathComponent
     @Test func testPlansTableWithSubtitleArrowAndDefault() throws {
         let e = try editor()
         e.select(action: 2)
-        // No plans yet: the autocreated row with its subtitle.
-        let t = try #require(e.testPlansTable)
-        #expect(t.titles == ["App (Autocreated)"] && t.table.tableColumns.map(\.title) == ["Test Plans", "Default"])
+        // No plans yet: the test targets table (P-115, beta 7) in place of
+        // the autocreated plan row.
+        #expect(e.testPlansTable == nil)
+        let targets = try #require(e.testablesTable)
+        #expect(targets.table.tableColumns.map(\.title) == SchemeEditorSpec.testColumns)
         func all(_ v: NSView) -> [NSView] { [v] + v.subviews.flatMap(all) }
         func cells(_ t: SchemeTable) -> [NSView] { t.rows.flatMap { $0 }.flatMap(all) }
-        #expect(cells(t).contains { ($0 as? NSTextField)?.stringValue == "1 test target \u{2014} from the scheme" })
         let dir = try #require(e.containerDirectory)
         e.addTestPlan(file: dir.appendingPathComponent("App/App.xctestplan"))
         e.addTestPlan(file: dir.appendingPathComponent("Smoke.xctestplan"))

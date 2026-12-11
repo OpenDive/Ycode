@@ -63,7 +63,7 @@ struct DeviceHubCanvas: View {
 
     /// A stopped device: its picture, and Start (or a spinner while it starts or stops).
     func stopped(_ d: DeviceHubDevice, size: CGSize, dark: Bool) -> some View {
-        let geometry = DeviceFrameGeometry(spec: d.spec, bezels: true)
+        let geometry = DeviceFrameGeometry(spec: d.spec, bezels: true, remote: model.showsRemote)
         let layout = ViewerLayout(geometry: geometry, mode: .fit, windowWidth: Double(size.width), windowHeight: Double(size.height),
                                   pixelDensity: Double(displayScale), hubFit: true, foldable: d.spec.isFoldable)
         let busy = model.busy.contains(d.id) || d.state == "booting" || d.state == "stopping"
@@ -121,7 +121,8 @@ struct DeviceHubLiveDevice: View {
         let picture = screen.picture
         let layout = screen.layout
         ZStack(alignment: .topLeading) {
-            DeviceHubFrameDrawing(layout: layout, picture: picture, problem: screen.picture == nil ? screen.problem : nil)
+            DeviceHubFrameDrawing(layout: layout, picture: picture, problem: screen.picture == nil ? screen.problem : nil,
+                                  remotePressed: screen.remotePressed)
                 .frame(width: size.width, height: size.height)
                 .contentShape(Rectangle())
                 .gesture(DragGesture(minimumDistance: 0, coordinateSpace: .local)
@@ -139,6 +140,7 @@ struct DeviceHubLiveDevice: View {
                         screen.pointerUp(x: Double(v.location.x), y: Double(v.location.y))
                     })
                 .shellTarget("hub screen")
+                .modifier(DeviceHubTVKeys(screen: screen, isTV: device.spec.family == .tv))
             DeviceHubControls(model: model, device: device, live: screen.isLive, canRotate: screen.canRotate, size: size, dark: dark)
             if screen.isTakenOver {
                 takenOver
@@ -180,7 +182,7 @@ struct DeviceHubControls: View {
         let spec = device.spec
         // The poses of a foldable are the macOS hub's (fold over the stream: beta 9).
         return DeviceControlsLayout.groups(.init(showsHome: spec.family != .watch, rotates: spec.rotates, foldable: false,
-                                                 spatial: spec.family == .vision, watch: spec.family == .watch))
+                                                 spatial: spec.family == .vision, watch: spec.family == .watch, tv: spec.family == .tv))
     }
 
     var body: some View {
@@ -251,6 +253,7 @@ struct DeviceHubControlGlyph: View {
                 switch command {
                 case .home: ChromeGlyph.drawShared(DeviceControlGlyphs.home, in: &ctx, centre: c, scale: 1, color: color)
                 case .rotateLeft, .rotateRight: ChromeGlyph.drawShared(DeviceControlGlyphs.rotate, in: &ctx, centre: c, scale: 1, color: color)
+                case _ where command.remoteControl != nil: ChromeGlyph.drawShared(DeviceControlGlyphs.remote(command: command)!, in: &ctx, centre: c, scale: 1, color: color)
                 case .recordScreen:
                     ctx.stroke(Path(ellipseIn: CGRect(x: c.x - 8, y: c.y - 8, width: 16, height: 16)), with: .color(color), lineWidth: 1.4)
                     ctx.fill(Path(ellipseIn: CGRect(x: c.x - 4.5, y: c.y - 4.5, width: 9, height: 9)), with: .color(color))
@@ -270,6 +273,9 @@ struct DeviceHubFrameDrawing: View {
     var layout: ViewerLayout
     var picture: DeviceScreenPicture?
     var problem: String?
+    /// An Apple TV's remote: the control drawn pressed (DeviceHubTVRemote.swift).
+    var remotePressed: TVRemoteControl?
+    @Environment(\.colorScheme) private var scheme
 
     static func color(_ hex: UInt32) -> Color { Color(chromeHex: hex) }
 
@@ -320,6 +326,7 @@ struct DeviceHubFrameDrawing: View {
                     let r = l.window(shade)
                     ctx.fill(Path(CGRect(x: r.x, y: r.y, width: r.width, height: r.height)), with: .color(Color.black.opacity(0.35)))
                 }
+                DeviceHubTVRemote.draw(in: &ctx, layout: l, pressed: remotePressed, dark: scheme == .dark)
             }
             if let problem {
                 let s = layout.screen

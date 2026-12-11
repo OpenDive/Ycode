@@ -136,9 +136,13 @@ private let ycodeDir = URL(fileURLWithPath: #filePath).deletingLastPathComponent
                                               failures: [Diagnostic(severity: .error, message: "Expectation failed", location: .init(file: "/x/ShapeTests.swift", line: 9))])]
             wc.navigator.setReports([test, build])
             let group = try #require(wc.navigator.rows(8).first)
-            #expect(group.title == "Demo" && group.children.map(\.title) == ["Demo/Demo (Autocreated)", "Build"])
-            #expect(group.children[0].children.map(\.title) == ["Insights", "Coverage", "Tests", "Log", "Build"])
-            #expect(group.children[1].badge == "1" && group.children[1].detail?.contains(",") == true)
+            // "<project>/<scheme>" without " (Autocreated)" (workflows-observed.md §6, P-119).
+            #expect(group.title == "Demo" && group.children.map(\.title) == ["Demo/Demo", "Build"])
+            // Insights, Tests, Log, Build: no Coverage row without coverage (§6, P-119).
+            #expect(group.children[0].children.map(\.title) == ["Insights", "Tests", "Log", "Build"])
+            // A failed build ends in the red error image, not a count badge (§7, P-122).
+            #expect(group.children[1].badge == nil && group.children[1].trailingSymbol == "xmark.octagon.fill"
+                    && group.children[1].detail?.contains(",") == true)
             let log = BuildLogView(report: build)
             #expect(log.sectionTitle == "Build target Demo" && log.sectionSubtitle.hasPrefix("Package Demo | Configuration Debug"))
             #expect(log.shownSections.flatMap(\.steps).first?.issues.count == 2) // All Issues by default
@@ -146,7 +150,7 @@ private let ycodeDir = URL(fileURLWithPath: #filePath).deletingLastPathComponent
             #expect(log.shownSections.flatMap(\.steps).first?.issues.map(\.message) == ["broken"])
             #expect(log.footerLines.0.hasPrefix("Build failed ") && log.footerLines.0.hasSuffix("2.0 seconds") && log.footerLines.1 == "1 error, 1 warning")
             let summary = TestReportView(report: test, page: .summary)
-            #expect(summary.lines.contains("Demo/Demo (Autocreated)") && summary.lines.contains("2 Tests"))
+            #expect(summary.lines.contains("Demo/Demo") && summary.lines.contains("2 Tests"))
             #expect(summary.lines.contains("Test Failures  1 total failure"))
             let tests = TestReportView(report: test, page: .tests)
             #expect(tests.lines.contains("1 failed and 1 passed · Test plan with 1 test target"))
@@ -188,8 +192,8 @@ private let ycodeDir = URL(fileURLWithPath: #filePath).deletingLastPathComponent
         #expect(SchemeEditorController.tabs(forAction: 3) == ["Info", "Arguments", "Options"] && SchemeEditorController.tabs(forAction: 4).isEmpty)
         #expect(e.subtitle(forAction: 0).hasSuffix("target") || e.subtitle(forAction: 0).hasSuffix("targets"))
         for a in 0..<6 { for t in 0..<max(1, SchemeEditorController.tabs(forAction: a).count) { e.select(action: a, tab: t) } }
-        #expect(SchemeEditorController.runOptionRows.count == 18 && SchemeEditorController.diagnosticRows.first?.title == "Address Sanitizer")
-        #expect(SchemeEditorController.diagnosticRows.contains { $0.title == "Log allocation stack traces" && $0.on && $0.indent })
+        #expect(SchemeEditorController.runOptionRows.count == 19 && SchemeEditorController.diagnosticRows.first?.title == "Address Sanitizer")
+        #expect(SchemeEditorController.diagnosticRows.contains { $0.title == "Log allocation stack traces" && $0.on && !$0.indent })
         // Build ▸ Targets checkboxes and Find Implicit Dependencies write the scheme.
         if let entry = scheme.buildEntries.first {
             scheme.setBuild(.archiving, false, blueprintIdentifier: entry.reference.blueprintIdentifier)

@@ -13,7 +13,7 @@ extension WorkspaceWindowController {
             guard let self, Preferences.shared.sourceControlEnabled, let repo = self.repository else { return [] }
             return await Task.detached { repo.history(ofFile: url.path) }.value
         }
-        inspector.onSelectHistoryCommit = { [weak self] url, commit in self?.showHistoryCommit(commit, of: url) }
+        inspector.onSelectHistoryCommit = { [weak self] url, commit in self?.showHistoryCommitDetails(commit, of: url) }
         inspector.onSearchDocumentation = { [weak self] in self?.searchDocumentationForSelection(nil) }
     }
 
@@ -48,8 +48,15 @@ extension WorkspaceWindowController {
         return true
     }
 
-    /// A History inspector row: the commit in Code Review against the
-    /// working copy (§7.4).
+    /// A History inspector row's click: the commit details popover to the
+    /// left of the inspector, pointing at the row (P-093, §10); its Open in
+    /// Code Review is `showHistoryCommit`.
+    public func showHistoryCommitDetails(_ commit: GitRepository.Commit, of url: URL) {
+        guard let row = inspector.selectedHistoryRowView else { showHistoryCommit(commit, of: url); return }
+        sourceControl.showCommitDetails(commit, file: url, relativeTo: row.bounds, of: row)
+    }
+
+    /// The commit in Code Review against the working copy (§7.4).
     public func showHistoryCommit(_ commit: GitRepository.Commit, of url: URL) {
         if editor.fileURL?.standardizedFileURL != url.standardizedFileURL { open(path: url.path, line: nil) }
         endEditorModes(except: .codeReview)

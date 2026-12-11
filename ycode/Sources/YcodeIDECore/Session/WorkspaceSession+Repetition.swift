@@ -14,9 +14,10 @@ extension WorkspaceSession {
     }
 
     /// Runs `only` (empty = all tests) as `repetition` says. Stop (⌘.)
-    /// between iterations ends the series.
+    /// between iterations ends the series. `withoutBuilding`: Run
+    /// Repeatedly Without Building… (P-117).
     @discardableResult
-    public func runTestsRepeatedly(only: [DiscoveredTest] = [], repetition: TestRepetition) async -> RepetitionResult {
+    public func runTestsRepeatedly(only: [DiscoveredTest] = [], repetition: TestRepetition, withoutBuilding: Bool = false) async -> RepetitionResult {
         var result = RepetitionResult(iterations: [], failedIterations: 0)
         var next: [DiscoveredTest]? = only
         repetitionCancelled = false
@@ -24,7 +25,7 @@ extension WorkspaceSession {
             result.iterations.append(tests)
             // Only the outcomes of the tests asked for count (a runner's
             // filter may report others).
-            let all = await runTests(only: tests)
+            let all = await runTests(only: tests, withoutBuilding: withoutBuilding)
             let outcomes = tests.isEmpty ? all : all.filter { o in tests.contains { $0.matches(o) } }
             if outcomes.contains(where: { $0.status == .failed }) { result.failedIterations += 1 }
             next = repetition.next(after: result.iterations.count, outcomes: outcomes, selection: tests, discovered: self.tests)

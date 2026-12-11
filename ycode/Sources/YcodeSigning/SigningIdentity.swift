@@ -1,4 +1,5 @@
 import Foundation
+import YcodeSubprocess
 
 /// A code-signing identity (a certificate with its private key) in the
 /// user's keychain. Ycode reads identities only; it never creates, imports
@@ -77,9 +78,10 @@ public struct CommandRunner: Sendable {
         p.standardOutput = out
         p.standardError = FileHandle.nullDevice
         p.standardInput = FileHandle.nullDevice
+        let exited = ProcessExit(of: p)
         do { try p.run() } catch { return (-1, Data()) }
         let data = out.fileHandleForReading.readDataToEndOfFile()
-        p.waitUntilExit()
+        exited.wait()
         return (p.terminationStatus, data)
     }
 }

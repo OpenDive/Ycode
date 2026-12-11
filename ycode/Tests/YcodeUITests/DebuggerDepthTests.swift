@@ -2,6 +2,7 @@ import AppKit
 import Foundation
 import Testing
 import YcodeDebug
+import YcodeSubprocess
 @testable import YcodeIDECore
 @testable import YcodeUI
 
@@ -40,8 +41,9 @@ int main(int argc, char **argv) {
         let cc = Process()
         cc.executableURL = URL(fileURLWithPath: "/usr/bin/xcrun")
         cc.arguments = ["clang", "-g", "-O0", "-o", exe, src.path]
+        let ccExit = ProcessExit(of: cc)
         try cc.run()
-        cc.waitUntilExit()
+        ccExit.wait()
         return cc.terminationStatus == 0 ? (dir, exe, src.path) : nil
     }
 

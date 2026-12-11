@@ -375,6 +375,7 @@ public struct PackageGraphLoader: Sendable {
         guard let out = try? SpawnPipe(childReads: false), let err = try? SpawnPipe(childReads: false) else { return (-1, Data(), "cannot run \(tool)") }
         p.standardOutput = out.childEnd
         p.standardError = err.childEnd
+        let exited = ProcessExit(of: p)
         guard (try? p.runWithSignalsUnblocked(closingChildEndsOf: out, err)) != nil else { return (-1, Data(), "cannot run \(tool)") }
         // stderr is read on another thread so that neither pipe fills up.
         final class Box: @unchecked Sendable { var data = Data() }
@@ -386,7 +387,7 @@ public struct PackageGraphLoader: Sendable {
         Thread { box.data = errHandle.readDataToEndOfFile(); group.leave() }.start()
         let data = out.fileHandleForReading.readDataToEndOfFile()
         group.wait()
-        p.waitUntilExit()
+        exited.wait()
         return (p.terminationStatus, data, String(decoding: box.data, as: UTF8.self))
     }
 }

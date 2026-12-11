@@ -236,9 +236,10 @@ public enum Coverage {
         p.standardOutput = out.childEnd
         p.standardInput = try? FileHandle(forReadingFrom: input)
         p.standardError = FileHandle.nullDevice
+        let exited = ProcessExit(of: p)
         guard (try? p.runWithSignalsUnblocked(closingChildEndsOf: out)) != nil else { return [:] }
         let text = String(decoding: out.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
-        p.waitUntilExit()
+        exited.wait()
         let lines = text.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
         var map: [String: String] = [:]
         for (n, d) in zip(swiftNames, lines) where !d.isEmpty { map[n] = d }
