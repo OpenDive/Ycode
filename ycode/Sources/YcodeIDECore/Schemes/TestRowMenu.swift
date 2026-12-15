@@ -126,9 +126,7 @@ extension WorkspaceSession {
         } else {
             for t in tests { scheme.setTestSkipped(t.suite.map { "\($0)/\(t.name)()" } ?? "\(t.name)()", true, blueprintIdentifier: id) }
         }
-        guard (try? scheme.save()) != nil else { return false }
-        model.writeAutocreatedSiblings(of: scheme)
-        return true
+        return (try? scheme.save()) != nil
     }
 
     /// The shown issues less the last test run's failures, which the issue

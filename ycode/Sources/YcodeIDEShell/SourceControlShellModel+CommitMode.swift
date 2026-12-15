@@ -17,6 +17,12 @@ extension SourceControlShellModel {
         entranceLog = []
         let schedule = CommitMode.entranceSchedule(reduceMotion: reduceMotion)
         let start = ContinuousClock.now
+        // B7-F14: the cards are read from the command on (one git pass), so
+        // they are in by the cards step and the view settles in ~800 ms.
+        if !isInCommitMode {
+            loadCards()
+            cardsReadByEntrance = true
+        }
         guard schedule.contains(where: { $0.milliseconds > 0 }) else {
             for (step, _) in schedule { takeEntranceStep(step, at: start) }
             return
@@ -44,7 +50,7 @@ extension SourceControlShellModel {
             selection = "repository"
             entranceShown = .navigator
         case .header:
-            guard selection == "repository", mode == .changes else { entranceShown = .cards; return false }
+            guard selection == "repository", mode == .changes else { entranceShown = .cards; cardsReadByEntrance = false; return false }
             entranceShown = .header
             showCommitEditor(focus: nil)
             messageFocusRequests += 1

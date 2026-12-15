@@ -240,7 +240,7 @@ import Testing
         #expect(h.series("Memory").last == 1)
         #expect(h.series("Disk").allSatisfy { $0 == 0 })
         #expect(DebugNavigatorLayout.gaugeRowHeight == 33)
-        #expect(DebugNavigatorLayout.frameRowHeight == 22 && DebugNavigatorLayout.separatorRowHeight == 2)
+        #expect(DebugNavigatorLayout.frameRowHeight == 22 && DebugNavigatorLayout.separatorRowHeight == 22)   // B7-F14: a "…" row
         #expect(DebugNavigatorLayout.processViewHelp == "View process in different ways")
         #expect(DebugNavigatorLayout.gaugeToggleTitle(shown: true) == "Hide Debug Gauges")
         #expect(DebugNavigatorLayout.gaugeToggleTitle(shown: false) == "Show Debug Gauges")

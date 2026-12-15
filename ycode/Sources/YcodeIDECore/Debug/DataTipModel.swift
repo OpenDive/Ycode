@@ -89,7 +89,8 @@ public enum DataTipLayout {
     /// From the triangle to the text (OPEN).
     public static let disclosureGap = 4.0
     /// The body's padding around the rows: 10 at the sides (OPEN); 9.5
-    /// above and below, so one row and the arrow make the measured 48.
+    /// above and below (one row and an arrow made the measured 48; B7-F14
+    /// dropped the arrow and kept the body).
     public static let horizontalPadding = 10.0
     public static let verticalPadding = (48.0 - PopoverMetrics.arrowHeight - 18.0) / 2
     /// The body's width: the longest row, within these. 68 is the measured
@@ -107,15 +108,41 @@ public enum DataTipLayout {
     public static func contentHeight(rowCount count: Int) -> Double {
         2 * verticalPadding + Double(max(count, 1)) * rowHeight
     }
-    /// The body's corners: the anchored popover's (§11.1).
-    public static var cornerRadius: Double { PopoverMetrics.cornerRadius }
-    /// The glass as seen over the editor: about #434343 in dark (measured);
-    /// light is Quick Help's body (OPEN). The macOS IDE uses the system's
-    /// glass; the Linux IDE draws this colour.
+    /// The body's corners (B7-F14: a small opaque tip, not the anchored
+    /// popover's 17-point glass corners; Ycode's value, the HIG's
+    /// tooltip-like panels).
+    public static let cornerRadius = 6.0
+    /// B7-F14 (observed): the tip is opaque, not glass. The fill is the
+    /// glass's colour as it was seen over the editor (#434343 in dark,
+    /// measured); light is Quick Help's body (OPEN). Both IDEs draw this.
+    public static let isOpaque = true
     public static func bodyFill(dark: Bool) -> UInt32 { dark ? 0x434343 : PopoverMaterial.quickHelpBody(dark: false) }
-    /// Below the token, the arrow pointing up (measured); above only when
+    /// Its edge (a 1-point line, as a popover's) and shadow.
+    public static func bodyEdge(dark: Bool) -> UInt32 { PopoverMaterial.popoverEdge(dark: dark) }
+    /// B7-F14 (observed): anchored at the word itself, just below it (not
+    /// two lines lower), not covering the line; no arrow. Above only when
     /// the editor has no room below.
     public static let edge = PopoverEdge.below
+    public static let hasArrow = false
+    /// From the word's line box to the tip (Ycode's value: "just below").
+    public static let wordGap = 2.0
+    /// The tip's left edge: its first row's text starts under the word
+    /// (`textX`), within the editor's visible area less this margin.
+    public static let visibleMargin = 4.0
+
+    /// The tip's frame (y down) for the hovered word `word` and a body of
+    /// `body`, inside the editor's `visible` area: just below the word,
+    /// the first row's text under the word's first character; above the
+    /// word when there is no room below; never over the word's line.
+    public static func tipFrame(word: CGRect, body: CGSize, rows: [DataTipRow], visible: CGRect) -> (edge: PopoverEdge, frame: CGRect) {
+        let e = placement(symbol: word, visible: visible, height: Double(body.height))
+        let a = visible.insetBy(dx: CGFloat(visibleMargin), dy: 0)
+        let x0 = Double(word.minX) - textX(level: 0, in: rows)
+        let x = min(max(CGFloat(x0), a.minX), max(a.minX, a.maxX - body.width))
+        let gap = CGFloat(wordGap)
+        let y = e == .below ? word.maxY + gap : word.minY - gap - body.height
+        return (e, CGRect(x: x, y: y, width: body.width, height: body.height))
+    }
     /// Quick Look (eye) and Print Description ("i") at the end of a
     /// struct's root row (measured); their size and spacing (OPEN).
     public static let buttonSize = 16.0
@@ -123,9 +150,10 @@ public enum DataTipLayout {
     public static func showsValueButtons(_ row: DataTipRow) -> Bool { row.level == 0 && row.isExpandable }
     /// The buttons' width at the end of a row that has them.
     public static var buttonsWidth: Double { buttonGap + 2 * buttonSize + buttonGap }
-    /// A row's text: an aggregate's name alone (measured: "the name"), a
-    /// scalar's "name = value"; the type is not shown (OPEN).
-    public static let showsType = false
+    /// A row's text: the name, the type summary and the value (B7-F14,
+    /// observed: "name: Type = value"; an aggregate "name: Type" with its
+    /// triangle, and its summary when it says more than the type).
+    public static let showsType = true
     /// The type and " = " in the secondary colour, the name and value in
     /// the primary one, as the variables view.
     public static let typeIsSecondary = true
@@ -144,7 +172,7 @@ public enum DataTipLayout {
     /// (y down) and a body `height` tall: below when the body and its arrow
     /// fit there, else above when they fit there, else the side with more room.
     public static func placement(symbol: CGRect, visible: CGRect, height: Double) -> PopoverEdge {
-        let arrow = PopoverMetrics.arrowHeight + PopoverMetrics.textAnchorGap
+        let arrow = hasArrow ? PopoverMetrics.arrowHeight + PopoverMetrics.textAnchorGap : wordGap
         let below = Double(visible.maxY - symbol.maxY) - arrow, above = Double(symbol.minY - visible.minY) - arrow
         if below >= height { return .below }
         if above >= height { return .above }
@@ -171,10 +199,10 @@ public enum DataTipLayout {
     }
 
     /// The region (y down) in which the pointer keeps a shown tip open:
-    /// the word, and the gap between it and the popover's arrow, as wide
-    /// as the arrow (so the pointer can travel from the word into the tip).
+    /// the word, and the gap between it and the tip, as wide as an arrow
+    /// would be (so the pointer can travel from the word into the tip).
     public static func keepRect(word: CGRect, edge: PopoverEdge = edge) -> CGRect {
-        let reach = PopoverMetrics.textAnchorGap + PopoverMetrics.arrowHeight + 2
+        let reach = (hasArrow ? PopoverMetrics.textAnchorGap + PopoverMetrics.arrowHeight : wordGap) + 2
         let x = min(word.minX, word.midX - PopoverMetrics.arrowWidth / 2)
         let w = max(word.maxX, word.midX + PopoverMetrics.arrowWidth / 2) - x
         return edge == .above ? CGRect(x: x, y: word.minY - reach, width: w, height: word.height + reach)
@@ -329,8 +357,11 @@ public struct DataTipRow: Identifiable, Equatable, Sendable {
     public var reference: Int
     public var isExpanded: Bool
     public var isExpandable: Bool { reference != 0 }
+    /// An aggregate's members, once read (its summary, B7-F15).
+    public var members: [Variable]?
 
-    public init(id: String, level: Int, name: String, type: String?, value: String, reference: Int, isExpanded: Bool) {
+    public init(id: String, level: Int, name: String, type: String?, value: String, reference: Int, isExpanded: Bool,
+                members: [Variable]? = nil) {
         self.id = id
         self.level = level
         self.name = name
@@ -338,6 +369,7 @@ public struct DataTipRow: Identifiable, Equatable, Sendable {
         self.value = value
         self.reference = reference
         self.isExpanded = isExpanded
+        self.members = members
     }
 
     /// The type as shown (none for lldb's "<no-type>").
@@ -346,11 +378,19 @@ public struct DataTipRow: Identifiable, Equatable, Sendable {
         return t
     }
 
-    /// What the row shows: an aggregate's name alone, else "name = value"
-    /// ("name: Type = value" with `DataTipLayout.showsType`).
+    /// What the row shows (`DataTipLayout.showsType`, B7-F14): "name:
+    /// Type = value"; an aggregate "name: Type = summary" (B7-F15: the
+    /// debugger's summary when it says more than the type, else one made
+    /// from its members, `DataTipSummary`), next to its triangle.
     public var text: String { name + typePart + valuePart }
-    public var typePart: String { isExpandable || !DataTipLayout.showsType ? "" : type.map { ": \($0)" } ?? "" }
-    public var valuePart: String { isExpandable ? "" : " = " + value }
+    public var typePart: String { DataTipLayout.showsType ? Self.typeText(type).map { ": \($0)" } ?? "" : "" }
+    public var valuePart: String { valueText.map { " = " + $0 } ?? "" }
+    /// The text after " = ": the value, an aggregate's summary, or nil
+    /// when an aggregate has none (yet).
+    public var valueText: String? {
+        guard isExpandable else { return value }
+        return DataTipSummary.aggregateText(value: value, type: type, children: members)
+    }
 }
 
 /// Where a data tip's value came from.
@@ -575,6 +615,14 @@ public final class DataTipController {
                 self.close(.noValue)
                 return
             }
+            // B7-F15: an aggregate's summary is made from its members when
+            // the debugger's own says nothing; they are read before the
+            // tip shows (and kept: expanding the row reads them no more).
+            if DataTipSummary.needsChildren(v.variable) {
+                let kids = await self.fetchChildren(v.variable.variablesReference)
+                guard g == self.generation, self.phase == .lookingUp else { return }
+                self.children[v.variable.name] = kids
+            }
             self.value = v
             self.contentAt = self.now()
             self.phase = .shown
@@ -623,7 +671,7 @@ public final class DataTipController {
         func add(_ v: Variable, id: String, level: Int) {
             let open = expanded.contains(id) && v.variablesReference != 0
             out.append(DataTipRow(id: id, level: level, name: v.name, type: DataTipRow.typeText(v.type), value: v.value,
-                                  reference: v.variablesReference, isExpanded: open))
+                                  reference: v.variablesReference, isExpanded: open, members: children[id]))
             guard open, let kids = children[id] else { return }
             for k in kids { add(k, id: id + "/" + k.name, level: level + 1) }
         }
@@ -654,11 +702,25 @@ public final class DataTipController {
         }
         expanded.insert(id)
         onChange?()
-        guard children[id] == nil else { return }
         let g = generation
-        let kids = await fetchChildren(row.reference)
-        guard g == generation else { return }
-        children[id] = kids
-        onChange?()
+        let kids: [Variable]
+        if let known = children[id] {
+            kids = known
+        } else {
+            kids = await fetchChildren(row.reference)
+            guard g == generation else { return }
+            children[id] = kids
+            onChange?()
+        }
+        // The members' own summaries (B7-F15), for the aggregates among them.
+        for k in kids.prefix(Self.memberSummaryLimit) where DataTipSummary.needsChildren(k) && children[id + "/" + k.name] == nil {
+            let grand = await fetchChildren(k.variablesReference)
+            guard g == generation else { return }
+            children[id + "/" + k.name] = grand
+            onChange?()
+        }
     }
+
+    /// The members of an expanded row whose summaries are read (B7-F15).
+    public static let memberSummaryLimit = 16
 }

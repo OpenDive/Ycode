@@ -43,6 +43,8 @@ extension Scheme {
     public mutating func setRunnable(_ ref: BuildableReference?, action: String = "LaunchAction") {
         editAction(action) { launch in
             if let i = launch.children.firstIndex(where: { $0.name == "BuildableProductRunnable" }) {
+                // The same target again keeps the reference as written.
+                if let ref, launch.children[i].child("BuildableReference").map(BuildableReference.init) == ref { return }
                 if let ref { launch.children[i].children = [ref.node] } else { launch.children.remove(at: i) }
             } else if let ref {
                 let node = XMLNode("BuildableProductRunnable", attributes: [("runnableDebuggingMode", "0")], children: [ref.node])
@@ -60,6 +62,7 @@ extension Scheme {
     /// element after the runnable (nil removes it).
     public mutating func setMacroExpansion(_ ref: BuildableReference?, action: String = "LaunchAction") {
         editAction(action) { a in
+            if let ref, a.child("MacroExpansion")?.child("BuildableReference").map(BuildableReference.init) == ref { return }
             Self.replace(&a, element: "MacroExpansion", children: ref.map { [$0.node] } ?? [],
                          after: ["BuildableProductRunnable", "PathRunnable", "RemoteRunnable"])
         }

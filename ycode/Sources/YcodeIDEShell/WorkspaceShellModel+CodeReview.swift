@@ -81,11 +81,30 @@ extension WorkspaceShellModel {
         guard !changeBarItems(line: line).isEmpty else { return false }
         codeReview.menuLine = line
         codeReview.menuRequests += 1
+        codeReview.isChangeBarPopoverOpen = true
         return true
+    }
+
+    /// Closes the change bar's popover (a click outside, Escape, a command).
+    /// Closes the change bar's popover; false when none was open (Escape
+    /// then goes on to the editor's other uses).
+    @discardableResult
+    public func closeChangeBarPopover() -> Bool {
+        guard codeReview.isChangeBarPopoverOpen else { return false }
+        codeReview.isChangeBarPopoverOpen = false
+        return true
+    }
+
+    /// The region the open popover acts on (nil when it is closed).
+    public var changeBarPopoverRegion: SourceChangeRegion? {
+        guard codeReview.isChangeBarPopoverOpen, let line = codeReview.menuLine, let path = document?.path,
+              sourceControl.changeRegionsPath == path else { return nil }
+        return sourceControl.changeRegions.first { $0.contains(line: line) }
     }
 
     /// One of the menu's actions on the region at `line` of the open file.
     public func performChangeBarAction(_ action: ChangeBarMenu.Action, line: Int) {
+        closeChangeBarPopover()
         switch action {
         case .show: showChangeInCodeReview(line: line)
         case .stage: stageChange(line: line)

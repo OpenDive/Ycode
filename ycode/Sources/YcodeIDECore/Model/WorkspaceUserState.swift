@@ -29,6 +29,8 @@ public struct WorkspaceUserState: Codable, Equatable, Sendable {
     /// The Linux window's frame when it closed: x, y, width, height (x and y
     /// nil where the window system gives no position: Wayland). P-034.
     public var windowFrame: WindowFrame?
+    /// The Repositories navigator's expanded rows (B7-F14, `RepositoriesExpansion`); nil before any change.
+    public var sourceControlExpandedRows: [String]?
 
     /// A window's frame as the user data keeps it.
     public struct WindowFrame: Codable, Equatable, Sendable {

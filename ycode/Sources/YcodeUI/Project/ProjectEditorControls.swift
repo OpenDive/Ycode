@@ -120,46 +120,7 @@ extension ProjectEditorController {
 
     // MARK: Build Rules
 
-    func buildRulesView(_ t: String) -> NSView {
-        let plus = symbolButton("plus", "Add build rule", #selector(addBuildRuleClicked), id: "addBuildRule")
-        let scope = NSSegmentedControl(labels: ProjectEditorModel.buildRuleScopes, trackingMode: .selectOne, target: self,
-                                       action: #selector(buildRuleScopeChosen(_:)))
-        scope.selectedSegment = ProjectEditorModel.buildRuleScopes.firstIndex(of: buildRuleScope) ?? 0
-        scope.identifier = .init("buildRuleScope")
-        let bar = NSStackView(views: [plus, scope, filterField("buildRules", value: tabFilters["buildRules"] ?? "")])
-        bar.spacing = 10
-        var views: [NSView] = [bar]
-        // P-105: the target's own rules, then (scope All) the system rules
-        // for its platform and product type.
-        for r in model.buildRuleEntries(target: t, scope: buildRuleScope, filter: tabFilters["buildRules"] ?? "") {
-            let process = NSTextField(labelWithString: r.process)
-            process.font = .systemFont(ofSize: 11)
-            // workflows-observed.md §3: Process's accessibility value adds
-            // the file type and patterns; Using's help gives the tool's
-            // identifier.
-            if let detail = r.detail { process.setAccessibilityValueDescription(detail) }
-            let using = NSTextField(labelWithString: r.using)
-            using.font = .systemFont(ofSize: 11)
-            using.textColor = .secondaryLabelColor
-            using.toolTip = r.toolIdentifier
-            let copy = NSButton(title: BuildRuleEntry.copyTitle, target: self, action: #selector(copyRuleClicked(_:)))
-            copy.identifier = .init("copy:" + r.id)
-            copy.controlSize = .small
-            let body = NSStackView(views: [process, using, copy])
-            body.orientation = .vertical
-            body.alignment = .leading
-            var accessory: [NSView] = []
-            if r.isRemovable {
-                let trash = symbolButton("trash", "Delete build rule", #selector(removeRuleClicked(_:)), id: "remove:" + r.id)
-                trash.isBordered = false
-                accessory.append(trash)
-            }
-            let s = section(r.title, body, accessory: accessory)
-            s.identifier = .init(r.isSystem ? "systemRule:" + r.id.dropFirst("system:".count) : "rule:" + r.id)
-            views.append(s)
-        }
-        return page(views)
-    }
+    // The cards: ProjectEditorBuildRuleCards.swift (B7-F14-SETTINGS item 5).
 
     @objc func buildRuleScopeChosen(_ s: NSSegmentedControl) {
         buildRuleScope = ProjectEditorModel.buildRuleScopes[max(0, s.selectedSegment)]

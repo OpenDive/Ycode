@@ -35,6 +35,14 @@ public enum AppleIDSignInPage {
         + "a server you choose for it. The server is run by a third party, not by Apple or Ycode: it sees the device data of every request "
         + "Ycode sends to Apple for this account, and when. It never sees your password or the codes you type."
     public static let serverAcknowledgement = "I understand that this server is run by a third party and sees the device data of my requests."
+    /// Under the field when the typed server is on the list of Android-based servers (a warning only).
+    public static let serverWarning = "Two-factor authentication may fail with this server: it computes the device data with Android's "
+        + "libraries, which Apple refuses for two-factor steps. A macOS-based server such as \(AnisetteServers.recommendedHost) is suggested."
+    /// After a failure an Android-based server causes, under the problem.
+    public static let recommendedServerSuggestion = "Try \(AnisetteServers.recommendedHost), a macOS-based anisette server."
+    public static let useRecommendedServer = "Use \(AnisetteServers.recommendedHost)"
+    /// The code step after Apple refused the automatic text message with 403.
+    public static let textRefusedNote = "Apple refused to send a text message (403)."
 
     // Two-factor authentication.
     public static let codeTitle = "Two-Factor Authentication"
@@ -42,6 +50,9 @@ public enum AppleIDSignInPage {
         switch delivery {
         case .trustedDevice, .alreadySent: "Enter the verification code sent to your other devices."
         case .textMessage: "Enter the verification code sent to your trusted phone number."
+        case .notSent(let why): "Apple didn't send a code to your other devices (\(why)). "
+            + "Get a verification code on a device signed in to this Apple Account (in Settings, under Sign-In & Security), "
+            + "or send one by text message."
         }
     }
     public static let codePlaceholder = "6-digit code"
@@ -51,6 +62,7 @@ public enum AppleIDSignInPage {
     // Progress.
     public static let signingIn = "Signing in…"
     public static let verifying = "Verifying…"
+    public static let sendingText = "Sending a text message…"
     public static let readingTeams = "Reading your teams…"
 
     // The Accounts list and the details card.
@@ -86,6 +98,8 @@ public final class AppleIDSignInModel {
     public var serverAddress = ""
     public var serverAcknowledged = false
     public var problem: String?
+    /// The problem names the macOS-based server, with a button that fills the field.
+    public private(set) var suggestsRecommendedServer = false
     /// Set when a sign-in finished: the account now listed.
     public private(set) var account: AppleIDAccount?
 
@@ -93,17 +107,59 @@ public final class AppleIDSignInModel {
     @ObservationIgnored var session: AppleIDSignIn?
     /// Called on the main actor after each change the sheet must draw (AppKit).
     @ObservationIgnored public var changed: () -> Void = {}
+    /// Looks for an anisette server on this computer when the sign-in shows
+    /// (`AnisetteLocalServer.swift`); nil turns the suggestion off.
+    @ObservationIgnored public var localServerProbe: (@Sendable (URL) async -> Bool)?
+    /// The running suggestion, if any (tests wait for it).
+    @ObservationIgnored public private(set) var suggestion: Task<Void, Never>?
 
     public init(accounts: AppleIDAccounts) {
         self.accounts = accounts
+        localServerProbe = Self.defaultLocalServerProbe
         if let s = accounts.anisetteServer {
             serverAddress = s.address
             serverAcknowledged = s.acknowledged
+        } else {
+            // A macOS-based server to start with; nothing is sent until the box is ticked.
+            serverAddress = AnisetteServers.recommended
+            serverAcknowledged = false
         }
     }
 
     /// Whether this platform shows the anisette server fields.
     public var showsServer: Bool { AnisetteSetup.serverAllowed }
+
+    /// The warning under the server field, when the typed server is a known Android-based one.
+    public var serverWarning: String? {
+        showsServer && AnisetteServers.isAndroidBased(serverAddress) ? AppleIDSignInPage.serverWarning : nil
+    }
+
+    /// The suggestion can name the macOS-based server: the fields show a server and it
+    /// isn't that one already.
+    var canSuggestServer: Bool { showsServer && !AnisetteServers.isRecommended(serverAddress) }
+
+    /// Whether a failure is one an Android-based server causes and the field holds
+    /// another server than the suggested one.
+    func suggestsServer(for error: Error) -> Bool {
+        canSuggestServer && AppleIDErrorText.pointsToAnisetteServer(error)
+    }
+
+    /// The problem text, naming the suggested server when `suggest`.
+    func problemText(_ message: String, suggest: Bool) -> String {
+        suggest ? message + "\n" + AppleIDSignInPage.recommendedServerSuggestion : message
+    }
+
+    /// "Use mac-ani.jkcoxson.com": ends the sign-in, fills the field with the suggested
+    /// server and unticks the acknowledgement (a different third party).
+    public func useRecommendedServer() {
+        if let s = session { Task { await s.cancel() } }
+        session = nil
+        code = ""
+        password = ""
+        serverAddress = AnisetteServers.recommended
+        serverAcknowledged = false
+        set(.credentials)
+    }
 
     /// Why sign-in cannot start here at all (macOS today), or nil.
     public var unavailableReason: String? { AnisetteSetup.serverAllowed ? nil : AnisetteSetup.unavailable }
@@ -126,9 +182,10 @@ public final class AppleIDSignInModel {
 
     var isWorking: Bool { if case .working = stage { true } else { false } }
 
-    func set(_ s: Stage, problem p: String? = nil) {
+    func set(_ s: Stage, problem p: String? = nil, suggestServer: Bool = false) {
         stage = s
         problem = p
+        suggestsRecommendedServer = suggestServer
         changed()
     }
 
@@ -138,6 +195,7 @@ public final class AppleIDSignInModel {
     public func chooseKind() -> Bool {
         guard kind == .appleAccount else { return false }
         set(.credentials)
+        suggestion = Task { _ = await self.suggestLocalServer() }
         return true
     }
 
@@ -178,16 +236,32 @@ public final class AppleIDSignInModel {
         } catch GrandSlamError.incorrectCode {
             code = ""
             set(.code(delivery), problem: GrandSlamError.incorrectCode.description)
+        } catch GrandSlamError.notAccepted(let why) {
+            // Apple refused the code check itself (the sign-in is still open): stay on the code.
+            AppleIDLog.line("code not accepted: \(AnisetteCheck.redact(why))")
+            code = ""
+            set(.code(delivery), problem: why)
         } catch {
+            // After the code: one try, then a short message (no retry).
             fail(error)
         }
     }
 
-    /// "Send Code by Text Message".
+    /// "Send Code by Text Message". A refusal keeps the code step (a code from a
+    /// device still works) with Apple's reason under it.
     public func sendTextMessage() async {
         guard let s = session, !isWorking else { return }
-        set(.working(AppleIDSignInPage.signingIn))
-        await run { try await s.sendTextMessage() }
+        let back: AppleIDCodeDelivery = if case .code(let d) = stage { d } else { .trustedDevice }
+        set(.working(AppleIDSignInPage.sendingText))
+        do {
+            try await finish(try await s.sendTextMessage())
+        } catch {
+            AppleIDLog.line("text message failed: " + AppleIDErrorText.message(for: error).replacingOccurrences(of: "\n", with: " "))
+            code = ""
+            let refused = await s.textRefused
+            let suggest = suggestsServer(for: error) || (canSuggestServer && refused)
+            set(.code(back), problem: problemText(AppleIDErrorText.message(for: error), suggest: suggest), suggestServer: suggest)
+        }
     }
 
     /// Cancel: ends the sign-in and forgets everything typed.
@@ -207,7 +281,14 @@ public final class AppleIDSignInModel {
         switch step {
         case .needsCode(let d):
             code = ""
-            set(.code(d))
+            // Right after Sign In: the automatic text message was refused with 403 (the devices
+            // were asked instead).
+            if stage == .working(AppleIDSignInPage.signingIn), canSuggestServer, let s = session, await s.textRefused {
+                set(.code(d), problem: problemText(AppleIDSignInPage.textRefusedNote + "\n" + AppleIDErrorText.twoFactorRefusedHint, suggest: true),
+                    suggestServer: true)
+            } else {
+                set(.code(d))
+            }
         case .signedIn(let credentials):
             session = nil
             set(.working(AppleIDSignInPage.readingTeams))
@@ -221,9 +302,14 @@ public final class AppleIDSignInModel {
         }
     }
 
-    func fail(_ error: Error) {
+    /// Back to the sign-in fields with a short message. The log gets the same message
+    /// on one line; the failed request's own line above it has its URL and status.
+    public func fail(_ error: Error) {
+        let message = AppleIDErrorText.message(for: error)
+        AppleIDLog.line("sign-in failed: " + message.replacingOccurrences(of: "\n", with: " "))
         session = nil
         password = ""
-        set(.credentials, problem: "\(error)")
+        let suggest = suggestsServer(for: error)
+        set(.credentials, problem: problemText(message, suggest: suggest), suggestServer: suggest)
     }
 }

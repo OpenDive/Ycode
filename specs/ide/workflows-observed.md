@@ -366,6 +366,8 @@ Sizes are in points and colours are sRGB hex sampled at 2x. Translucent (glass) 
 
 Owner decision 14 is **still open**. The lists below are what the reference offers. They do not decide which capabilities Ycode lists.
 
+**Placement (owner decision, 2026-12-15):** in Ycode the library opens **inside the workspace window** (an in-window panel) on both macOS and Linux, not as a separate window. Its contents follow the window description above: filter field with the caret on open, first row selected with the rounded selection fill, detail pane with a centred bold title and a description, Return adds the selected capability.
+
 **macOS app target: 80 entries, in this order.**
 Account Creation Requires Phone Number; App Attest Opt-In; App Data; App Groups; App Sandbox; App Transport Security Exception; Apple Events; Apple Pay; Associated Domains; AutoFill Credential Provider; Bluetooth; Bluetooth (While In Use); Calendars; Calendars (Write Only); Camera; Claim USB Accessory; ClassKit; Communication Notifications; Contacts; Custom Network Protocol; Declared Age Range; Desktop Folder; Documents Folder; Downloads Folder; Driver Extension; DriverKit Allow Any UserClient (development); DriverKit Family MIDI (development); EnergyKit; EnergyKit LoadEvents; Enhanced Security; File Provider Domain; File Provider Presence; FileProvider Testing Mode; Focus Status; FSKit Module; FSKit Mounter; Game Center; Game Controllers; Group Activities; Hardened Runtime; Head Pose; iCloud; iCloud Extended Share Access; Keychain Sharing; Local Network; Location (Always); Location Push Service Extension; Managed App Installation UI; Maps; Matter Allow Setup Payload; MDM Managed Associated Domains; Media Extension Format Reader; Media Extension Video Decoder; Media Library; Messages Collaboration; Microphone; Motion; Nearby Interaction; Nearby Interaction Allow Once; Network Extensions; Network Topology Observation; Network Volumes; Personal VPN; Photo Library; Push Notifications; Reminders; Removable Volumes; Sensitive Content Analysis; Shared with You; Sign In with Apple; Spatial Audio Profile; Speech Recognition; Suggested Actions; Sustained Execution; System Administration; System Extension; Time Sensitive Notifications; Virtualization; VMNet; WeatherKit.
 
@@ -585,6 +587,7 @@ This is measured from the key to the first changed frame in the toolbar's status
   - Its frames are **22-pt** rows, and **frame 0 is selected**.
   - Compressed frames are separated by a 2-pt dotted separator row, and the last frame ("start") is dimmed.
   - The other threads are collapsed.
+  - **Ycode (owner decision, 2026-12-15):** Ycode shows the other threads **expanded**, unlike the reference.
 - **The filter bar**: "Show matching content based on filter string", with the checkboxes "Show compressed stack frames" (on), "Show only interesting content" (off) and "Show only running blocks" (on).
 - **After stopping**, the navigator shows the centred text **"No Debug Session"**.
 

@@ -102,9 +102,9 @@ private final class ChromeAdapter: DAPTransport, @unchecked Sendable {
         #expect(threads.map(\.title) == ["Thread 1  Queue: com.apple.main-thread (serial)", "Thread 2  Queue: com.apple.root.default-qos (concurrent)"])
         #expect(threads[0].middleTruncation)
         let frames = threads[0].children
-        // §8: user frames, a 2-pt dotted separator, then the outermost frame dimmed.
+        // §8: user frames, a "…" row for the left-out run (B7-F14), then the outermost frame dimmed.
         #expect(frames.map(\.title) == ["0 Shape.area(scale:)", "1 main", frames[2].title, "3 _pthread_start"], "\(frames.map(\.title))")
-        #expect(frames[2].isSeparator && frames[3].dimmed && frames[0].symbol == "person.fill")
+        #expect(frames[2].title == DebugNavigatorLayout.elidedFramesTitle && frames[3].dimmed && frames[0].symbol == "person.fill")
 
         // Debug bar: path, extra buttons, branch.
         #expect(wc.debugArea.shownPath == "Shapes › Thread 1 › 0 Shape.area(scale:)")

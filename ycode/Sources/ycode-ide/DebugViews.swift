@@ -154,7 +154,14 @@ struct DebugOutline<Accessory: View>: View {
             LazyVStack(alignment: .leading, spacing: 0) {
                 ForEach(rows) { r in
                     if r.kind == .separator {
-                        DottedSeparatorRow(height: CGFloat(r.height ?? DebugNavigatorLayout.separatorRowHeight), color: c.tertiaryLabel)
+                        // B7-F14: a run of left-out frames as one "…" row at the frames' indent.
+                        Text(r.title)
+                            .font(.system(size: 13))
+                            .foregroundStyle(c.tertiaryLabel)
+                            .padding(.leading, CGFloat(WorkspaceChrome.disclosureX + WorkspaceChrome.indentationPerLevel * Double(r.level)) + 13 + 16 + 4)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .frame(height: CGFloat(r.height ?? DebugNavigatorLayout.separatorRowHeight))
+                            .accessibilityLabel("Frames left out")
                             .shellTarget("row separator")
                     } else {
                     OutlineRowView(row: r.outline, isSelected: r.id == selection, colors: c, toggle: toggle)

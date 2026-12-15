@@ -127,11 +127,14 @@ public enum DebugNavigatorLayout {
     /// Frame rows are 22 points (§8).
     public static let frameRowHeight = 22.0
 
-    /// The compressed stack has a dotted separator row where frames are
-    /// left out (§8: frames 0, 1, a separator, then the last frame), 2
-    /// points tall.
+    /// The compressed stack has a row where frames are left out (§8:
+    /// frames 0, 1, the row, then the last frame). B7-F14 (observed): a
+    /// run of system frames between user frames shows as one "…" row, a
+    /// frame row's height, not a 2-point dotted line.
     public static let compressedSeparators = true
-    public static let separatorRowHeight = 2.0
+    public static let separatorRowHeight = frameRowHeight
+    /// The left-out run's row title.
+    public static let elidedFramesTitle = "…"
     /// The last frame ("start") is dimmed (§8).
     public static let dimsLastFrame = true
     /// Frames fetched per stop: enough to reach the outermost frame of an
@@ -139,8 +142,11 @@ public enum DebugNavigatorLayout {
     public static let stackTraceLevels = 1000
     /// The top frame's row is selected at a stop.
     public static let selectsTopFrameOnStop = true
-    /// Threads other than the stopped one are collapsed (§8).
-    public static let expandsOnlyStoppedThread = true
+    /// B7-F14 (observed): every thread of the paused process is listed with
+    /// its frames, not only the stopped thread (§8 had the others
+    /// collapsed). The other threads' stacks are those read at the stop
+    /// (`WorkspaceSession.threadStacks`).
+    public static let expandsOnlyStoppedThread = false
     /// After the session ends the navigator shows this, centred (§8).
     public static let noSession = "No Debug Session"
 

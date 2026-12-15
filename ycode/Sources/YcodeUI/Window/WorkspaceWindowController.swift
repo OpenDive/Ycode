@@ -229,6 +229,7 @@ public final class WorkspaceWindowController: NSWindowController, NSToolbarDeleg
             self?.session.language?.change(url, text: text)
             if let e { self?.noteDocumentEdited(e) }
         }
+        e.onReloadedFromDisk = { [weak self] url, text in self?.session.fileReloadedFromDisk(url.path, text: text) }   // B7-F14 bug 5
         e.completionProvider = { [weak self] url, p in await self?.session.completions(url, at: p) ?? [] }
         e.onSave = { [weak self] url in
             self?.documentWritten(url)   // +B6Tabs.swift (P-069)
@@ -1842,6 +1843,7 @@ public final class WorkspaceWindowController: NSWindowController, NSToolbarDeleg
                 lastShownLocation = nil
             } else if let loc = session.currentLocation { showDebugLocation(loc) }
             refreshEditorMarks()
+            refreshBreakpointEditorVariables()   // B7-F15 (Debug/BreakpointPopover.swift)
             if session.debugClient != nil { showDebugArea(true) }
         }
     }

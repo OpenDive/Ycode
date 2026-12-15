@@ -42,7 +42,17 @@ final class SourceTextView: NSTextView {
         if let s = window?.backingScaleFactor { Theme.noteDisplayScale(s) }
     }
 
-    var issues: [Int: [Diagnostic]] = [:] { didSet { needsDisplay = true } }
+    var issues: [Int: [Diagnostic]] = [:] { didSet { needsDisplay = true; if !issues.isEmpty { installAnnotationOverlay() } } }
+    /// The annotation boxes above the text (B7-F15, IssueAnnotationOverlay.swift).
+    weak var annotationOverlay: IssueAnnotationOverlay?
+    override var needsDisplay: Bool {
+        get { super.needsDisplay }
+        set { super.needsDisplay = newValue; if newValue { annotationOverlay?.needsDisplay = true } }
+    }
+    override func setNeedsDisplay(_ invalidRect: NSRect) {
+        super.setNeedsDisplay(invalidRect)
+        annotationOverlay?.setNeedsDisplay(invalidRect)
+    }
     /// The last test run's failure messages: their lines draw as failed
     /// tests (P-118).
     var testFailureMessages: Set<String> = [] { didSet { if oldValue != testFailureMessages { needsDisplay = true } } }
@@ -348,6 +358,7 @@ final class SourceTextView: NSTextView {
         if owner?.handleCompletionKey(event) == true { return }
         if owner?.handlePredictionKey(event) == true { return }
         if owner?.handlePlaceholderKey(event) == true { return }
+        if owner?.handleJumpBarMenuKey(event) == true { return }   // ⌃1–⌃6 never type (B7-F15, +JumpBarKeys.swift)
         super.keyDown(with: event)
     }
 
@@ -862,6 +873,8 @@ public final class SourceEditorController: NSViewController, NSTextViewDelegate,
     /// The editor stopped showing a file (it opened another one).
     public var onDocumentClosed: ((URL) -> Void)?
     public var onDocumentChanged: ((URL, String) -> Void)?
+    /// The text was replaced with the disk's (B7-F14, bug 5; +DiskChanges.swift).
+    public var onReloadedFromDisk: ((URL, String) -> Void)?
     public var completionProvider: ((URL, Position) async -> [CompletionItem])?
     /// Predictive completion (SourceEditorController+Prediction.swift): its
     /// state, the status for the window's activity view, the other open
@@ -1011,7 +1024,7 @@ public final class SourceEditorController: NSViewController, NSTextViewDelegate,
         textView.textLayoutManager?.textContentManager?.delegate = self
         textView.textLayoutManager?.delegate = self   // over-long words (+LineBreaks.swift)
 
-        findBar.onChange = { [weak self] in self?.findChanged() }
+        findBar.onChange = { [weak self] in self?.findChanged(selectingFirst: true) }   // B7-F15 item 6
         findBar.onStep = { [weak self] f in self?.findStep(forward: f) }
         findBar.onReplace = { [weak self] all in all ? self?.replaceAll() : self?.replaceCurrent() }
         findBar.onDone = { [weak self] in self?.hideFindBar() }
@@ -1236,7 +1249,7 @@ public final class SourceEditorController: NSViewController, NSTextViewDelegate,
         findBar.setReplace(replace)
         slideFindBar(to: CGFloat(FindBarMetrics.height(replace: replace)))   // +FindBarSlide.swift (P-079)
         view.window?.makeFirstResponder(findBar.queryField)
-        findChanged()
+        findChanged(selectingFirst: true)
     }
 
     public func hideFindBar() {
@@ -1253,15 +1266,19 @@ public final class SourceEditorController: NSViewController, NSTextViewDelegate,
         findBar.queryField.stringValue = query
         findBar.replaceField.stringValue = replacement
         findBar.options = options
-        findChanged()
+        findChanged(selectingFirst: true)
     }
 
-    func findChanged() {
+    /// The query or options changed. Typing in the bar (`selectingFirst`)
+    /// selects the first match at or after the insertion point and scrolls
+    /// to it, so the line number and the jump bar follow, while every match
+    /// is highlighted (B7-F15-EDITOR, item 6); the keyboard stays in the bar.
+    func findChanged(selectingFirst: Bool = false) {
         find.query = findBar.queryField.stringValue
         find.replacement = findBar.replaceField.stringValue
         find.options = findBar.options
         find.update(text: textView.string, from: textView.selectedRange().location)
-        showFindState(select: false)
+        showFindState(select: selectingFirst)
     }
 
     public func findStep(forward: Bool) {
@@ -1574,6 +1591,7 @@ public final class SourceEditorController: NSViewController, NSTextViewDelegate,
     public func textDidChange(_ notification: Notification) {
         symbolCache.symbols = nil
         isDirty = true
+        textView.annotationOverlay?.needsDisplay = true   // the boxes follow the text (B7-F15)
         if !isMirroringEdit { textChangedForUndo() }   // +TextUndo.swift
         reindex()
         caretLineAfterEdit()   // the line index is current now (+IssueLines.swift)

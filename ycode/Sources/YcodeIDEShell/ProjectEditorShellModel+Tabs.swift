@@ -628,6 +628,19 @@ extension ProjectEditorShellModel {
     }
 
     public func setRulePatterns(_ id: String, _ patterns: String) { setRuleAttribute(id, "filePatterns", patterns) }
+
+    /// A custom rule's Process pop-up: the file type chosen by its name
+    /// (B7-F14-SETTINGS item 5, as macOS).
+    public func setRuleProcess(_ id: String, title: String) {
+        guard let type = BuildRuleFileTypes.fileType(forTitle: title), model.buildRuleFileType(id) != type else { return }
+        model.setBuildRuleFileType(id, fileType: type)
+        commit()
+    }
+
+    /// The Process pop-up's title for a rule: the file type's name.
+    public func ruleProcessTitle(_ r: BuildRuleEntry) -> String {
+        (r.isSystem ? nil : model.buildRuleFileType(r.id)).map(BuildRuleFileTypes.name) ?? r.processTitle
+    }
     public func setRuleScript(_ id: String, _ script: String) { setRuleAttribute(id, "script", script) }
     /// "Run once per architecture": on is the default (the key goes).
     public func setRuleRunsOncePerArchitecture(_ id: String, _ on: Bool) { setRuleAttribute(id, "runOncePerArchitecture", on ? nil : "0") }

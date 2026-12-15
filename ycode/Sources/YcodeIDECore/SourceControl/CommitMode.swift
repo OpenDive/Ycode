@@ -40,12 +40,12 @@ public enum CommitMode {
     }
     /// Escape keeps commit mode (§10).
     public static let escapeLeaves = false
-    /// Selecting a file in the Project navigator keeps commit mode too
-    /// (§10): the file opens behind the commit view. Ycode's reading for
-    /// leaving it: opening a file any other way (macOS: a double-click in
-    /// the Project navigator, a row of another navigator; Linux: Open
-    /// Quickly, a tab, the jump bar) or choosing a branch's history.
-    public static let projectNavigatorSelectionLeaves = false
+    /// Selecting a file in the Project navigator (or opening one from any
+    /// view that is not the commit view) leaves commit mode and shows the
+    /// file in the editor (B7-F14, observed; it replaces §10's reading that
+    /// the file opened behind the commit view). Choosing a branch's history
+    /// leaves it too.
+    public static let projectNavigatorSelectionLeaves = true
 
     /// The split button's arrow stayed disabled in every state seen; its
     /// menu's items are unobserved.

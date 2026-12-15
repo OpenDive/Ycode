@@ -128,9 +128,28 @@ public enum ProjectEditorChrome {
 
     // MARK: Jump bar (P-102)
 
-    /// The jump bar over the project editor: the project's name alone (with
-    /// the project icon), not "<Project> › No Selection".
-    public static func jumpBarItems(projectName: String) -> [String] { [projectName] }
+    /// The jump bar over the project editor: the project's name, then the
+    /// item selected in the project and targets list (the project or a
+    /// target), never "No Selection" (B7-F14-SETTINGS item 8).
+    public static func jumpBarItems(projectName: String, selection: String? = nil) -> [String] { [projectName, selection ?? projectName] }
+
+    /// The tab shown after selecting another row of the project and
+    /// targets list (B7-F14-SETTINGS item 3): an explicit tab wins; between
+    /// targets the shown tab stays; from the project to a target or back,
+    /// a tab that means the same on both (Build Settings) stays, else the
+    /// tab last shown for that kind (General for a target, Info for the
+    /// project at first). The project's Info is not a target's Info, so it
+    /// never carries over. A tab the selection lacks falls back to its
+    /// first tab.
+    public static let tabsSharedByProjectAndTargets: Set<String> = ["Build Settings"]
+
+    public static func tabAfterSelecting(isTarget: Bool, wasTarget: Bool, current: String, lastTargetTab: String?, lastProjectTab: String?,
+                                         available: [String]) -> String {
+        let keeps = isTarget == wasTarget || tabsSharedByProjectAndTargets.contains(current)
+        let wanted = keeps ? current : (isTarget ? lastTargetTab : lastProjectTab)
+        if let wanted, available.contains(wanted) { return wanted }
+        return available.first ?? current
+    }
     /// The status bar over the project editor shows only the branch (no
     /// line and column).
     public static let statusBarShowsPosition = false

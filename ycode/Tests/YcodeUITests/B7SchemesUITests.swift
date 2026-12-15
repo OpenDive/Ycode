@@ -131,7 +131,7 @@ private let ycodeDir = URL(fileURLWithPath: #filePath).deletingLastPathComponent
         shot(e.view, "p115-profile-options.png")
         e.closeSheet()
         // Written once, and reading it back gives the same bytes.
-        let file = Scheme.fileURL(container: proj, name: e.scheme.name, shared: false)
+        let file = Scheme.fileURL(container: proj, name: e.scheme.name, shared: true)
         let text = try String(contentsOf: file, encoding: .utf8)
         #expect(try Scheme(parsing: text, name: e.scheme.name).serialized() == text)
     }
@@ -236,7 +236,7 @@ private let ycodeDir = URL(fileURLWithPath: #filePath).deletingLastPathComponent
         #expect(relaunched.selection.0 == 4 && relaunched.selection.1 == 0)
     }
 
-    @Test func plusAddsARowInEditingEscapeAndCloseKeepRows() throws {
+    @Test func plusAddsARowInEditingEscapeDropsItsEmptyRow() throws {
         let proj = try project("lists")
         let wc = try window(proj)
         let e = try #require(wc.editScheme(nil))
@@ -258,20 +258,21 @@ private let ycodeDir = URL(fileURLWithPath: #filePath).deletingLastPathComponent
         #expect(list.rows.map(\.fields) == [["-first"], [""]])
         #expect(list.table.selectedRow == 1 && list.editingField != nil)
         #expect(e.scheme.launchArguments.map(\.value) == ["-first", ""])
-        // Escape (and ⌘.) ends the edit first, discarding the typed text.
+        // Escape (and ⌘.) ends the edit first, discarding the typed text;
+        // the row "+" added, still empty, goes with it (B7-F15-SCHEME).
         list.editingField?.stringValue = "-dropped"
         e.escapePressed()
         #expect(list.editingField == nil)
-        #expect(list.rows.map(\.fields) == [["-first"], [""]])
+        #expect(list.rows.map(\.fields) == [["-first"]])
         let cmdPeriod = try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .command, timestamp: 0, windowNumber: 0,
                                                       context: nil, characters: ".", charactersIgnoringModifiers: ".", isARepeat: false, keyCode: 47))
         #expect(SchemeEditorEscapeView.isEscape(cmdPeriod))
-        // Then it closes as Close does: the empty row is written too.
+        // Then it closes as Close does.
         e.escapePressed()
-        let file = Scheme.fileURL(container: proj, name: e.scheme.name, shared: false)
+        let file = Scheme.fileURL(container: proj, name: e.scheme.name, shared: true)
         let text = try String(contentsOf: file, encoding: .utf8)
         let s = try Scheme(parsing: text, name: e.scheme.name)
-        #expect(s.launchArguments.map(\.value) == ["-first", ""])
+        #expect(s.launchArguments.map(\.value) == ["-first"])
         #expect(s.serialized() == text)
     }
 
@@ -285,7 +286,7 @@ private let ycodeDir = URL(fileURLWithPath: #filePath).deletingLastPathComponent
         e.environment.addButton.performClick(nil)
         e.environment.editingField?.stringValue = "MODE"
         e.closeSheet()
-        let file = Scheme.fileURL(container: proj, name: e.scheme.name, shared: false)
+        let file = Scheme.fileURL(container: proj, name: e.scheme.name, shared: true)
         let s = try Scheme(parsing: try String(contentsOf: file, encoding: .utf8), name: e.scheme.name)
         #expect(s.launchEnvironment.map(\.key) == ["MODE"])
     }

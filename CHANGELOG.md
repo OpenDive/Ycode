@@ -42,7 +42,9 @@ inspector, device pools, sharing by link and test runs.
   - Manage Certificates… imports a `.p12` (its password is asked for, never stored), creates Apple Development and Apple
     Distribution certificates, and removes them. Import Profiles… and Download Manual Profiles are there, too.
   - **Apple Account sign-in:** + ▸ Apple Account, then your password and a two-factor code. Your teams are listed and
-    automatic signing works through Apple's developer services. The password is never stored. This code is adapted from
+    automatic signing works through Apple's developer services. The password is never stored. On Linux, sign-in uses an
+    anisette server that you choose ([docs/APPLE-ACCOUNT-LINUX.md](docs/APPLE-ACCOUNT-LINUX.md)); the sheet suggests a
+    macOS-based one and warns about servers known to fail two-factor sign-in. This code is adapted from
     [xtool](https://github.com/xtool-org/xtool) (MIT), credited in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 - **Automatic signing with an API key:** in the IDE's build, in `ycodebuild -allowProvisioningUpdates` and in the new
   `ycode provision` (with `--dry-run`). Ycode registers the bundle ID, turns on capabilities, creates a certificate,
@@ -55,7 +57,7 @@ inspector, device pools, sharing by link and test runs.
   - `ycodebuild -exportArchive` writes an `.ipa` for iOS. Uploads to App Store Connect use an API key only, with
     `--dry-run`, and raise the build number when needed.
 - **The project editor on Linux:** the target list (+, −, Filter, Duplicate, Delete), every target tab, the project's
-  Info, Build Settings and Package Dependencies tabs, a New Target sheet, the capability library window and Signing's
+  Info, Build Settings and Package Dependencies tabs, a New Target sheet, the capability library and Signing's
   pop-ups. The File inspector edits the project document, and with several files selected shows "Multiple Values" and a
   Target Membership box per target.
 - **The project editor (both IDEs):**
@@ -64,14 +66,16 @@ inspector, device pools, sharing by link and test runs.
   - Build Rules lists the target's rules and the system rules, and Copy to Target makes a system rule your own.
   - A test bundle's General tab has a Testing section (Host Application). Localizations lists Base first, marks the
     default and has Set Default.
-  - The capability library is its own window, with search, keys and App Sandbox's options. It lists every capability
-    (owner decision 14); one that needs an Apple service writes its entitlements and says that Ycode can't register the
-    service.
+  - The capability library opens inside the workspace window on both IDEs, with a "Capabilities" filter (Return adds
+    the selection), the first row selected, a detail pane for each capability, keys and App Sandbox's options. It lists
+    every capability (owner decision 14); one that needs an Apple service writes its entitlements and says that Ycode
+    can't register the service.
   - The project document's File inspector edits Organization and Class Prefix and has the Compatibility pop-up.
 - **The scheme editor on Linux,** with Edit Scheme… and Manage Schemes… in the chooser and in Product ▸ Scheme.
 - **Schemes (both IDEs):** the Test action's Info, Arguments, Options and Diagnostics tabs; Run's API Validation and
   Shader Validation; Profile's Options. The editor reopens on the last section and tab. Manage Schemes has Show, Shared,
-  the order, +, −, Duplicate and Import…. The Test navigator's row menu has Run Repeatedly… and its sheet.
+  the order, +, −, Duplicate and Import…. Targets without a scheme get an automatic, shared scheme, written to disk only
+  when you change it (Manage Schemes ▸ Autocreate Schemes, on by default). The Test navigator's row menu has Run Repeatedly… and its sheet.
 - **Source control:** Integrate ▸ Commit… opens commit mode (All Changes, Unstaged, Staged and Amend). Selecting a
   commit in History shows its diffs inline. The change-bar menu has Show, Stage and Discard Change. A commit's details
   popover offers Show Commit, Open in Code Review and Email. The branch menu has Merge from Branch… and Merge into
@@ -130,7 +134,10 @@ inspector, device pools, sharing by link and test runs.
 - **The project editor:** the tabs are small text buttons, Build Phases starts collapsed, and the target list is 163 pt
   wide with a faster slide (none with Reduce Motion). Turning off Hardened Runtime writes NO.
 - **The debugger:** the paused line, the "(lldb)" prompt band, the Debug navigator's rows and the debug bar's buttons
-  follow Xcode. "Debug session ended" appears when the session ends.
+  follow Xcode. "Debug session ended" appears when the session ends. Every thread starts expanded at a stop (owner
+  decision); a thread you collapse stays collapsed while you step.
+- **Live errors:** an error that appears when a file opens, before any edit, is shown only after a second check confirms
+  it, and files outside the workspace (SDK headers) add no issues.
 - **The build log:** it opens on Recent; a failed build shows a red Error image in the Report navigator.
 - **Source control:** "No Changes" when there is nothing to commit; 5-pt rounded change bars; Code Review draws deleted
   lines inline; commit mode enters in three steps.
@@ -157,6 +164,19 @@ inspector, device pools, sharing by link and test runs.
   environment.
 - tvOS's home screen no longer crash-loops, tvOS apps install and launch, and `ycrun simctl list` has no duplicate rows.
 - A rare crash in the editor's structure header during a panel slide (macOS).
+- After the beta 7 review: the Build Settings layout no longer collapses; dragging a file sets its target membership;
+  errors left over after a revert clear; commit mode's side-by-side diffs and the Repositories menu work.
+- No false "No such module 'XCTest'" after ⌘B and no false error right after opening a project.
+- Issue annotations, Quick Help and the sticky header are drawn opaque over the code.
+- ⌃1–⌃6 open their jump-bar menus and never type a digit; the ⌃6 menu's filter field is fully visible.
+- Find selects the first match after the insertion point and scrolls to it.
+- Editing a shared scheme keeps it in `xcshareddata`; an empty new argument is removed on Escape; the + and − buttons
+  have accessibility labels; Test ▸ Info's columns fit.
+- The Debug navigator lists every thread at the first stop; no stray row text shows in its filter field; data tips show
+  a value or summary for every row; the breakpoint condition field completes the current stop's variables; History
+  wraps commit messages.
+- On Linux, Apple Account sign-in trusts Apple's root certificate only for Apple's hosts, provisions through Ycode's own
+  WebSocket client, keeps its buttons visible in a scrolling sheet and shows short error messages.
 
 ### Known limitations
 

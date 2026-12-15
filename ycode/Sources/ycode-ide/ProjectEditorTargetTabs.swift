@@ -272,7 +272,7 @@ struct ProjectEditorSigning: View {
                 PESection(cap.name, editor: editor,
                           accessories: AnyView(PEIconButton(symbol: "trash", help: "Delete capability", target: "pe remove capability \(cap.name)") {
                               editor.removeCapability(cap)
-                          })) {
+                          }), leading: AnyView(PECapabilityBadge(capability: cap, side: CapabilityBadge.cardSide))) {
                     VStack(alignment: .leading, spacing: 4) {
                         if cap.name == Capability.appSandbox.rawValue {
                             ForEach(CapabilityCatalog.appSandboxOptions, id: \.rawValue) { o in

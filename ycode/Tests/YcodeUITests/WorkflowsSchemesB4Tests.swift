@@ -55,13 +55,13 @@ private let ycodeDir = URL(fileURLWithPath: #filePath).deletingLastPathComponent
         editor.closeSheet()
         #expect(wc.session.model.loadSchemes().isEmpty)
 
-        // A change writes the user scheme (and its siblings), which then
-        // opens from its file.
+        // A change writes that scheme, shared as it was listed
+        // (B7-F15-SCHEME), which then opens from its file.
         let again = try #require(wc.editScheme(nil))
         _ = again.view
         again.setArguments([.init("-verbose", enabled: true)])
         again.closeSheet()
-        let file = Scheme.fileURL(container: proj, name: name, shared: false)
+        let file = Scheme.fileURL(container: proj, name: name, shared: true)
         #expect(FileManager.default.fileExists(atPath: file.path))
         let reopened = try #require(wc.editScheme(nil))
         #expect(!reopened.isAutocreated && reopened.scheme.launchArguments.map(\.value) == ["-verbose"])
@@ -135,6 +135,9 @@ private let ycodeDir = URL(fileURLWithPath: #filePath).deletingLastPathComponent
 
     @Test func runOptionsDiagnosticsBuildAndArchiveOptionsAreEditable() throws {
         let (e, _) = try editor("run-options")
+        // Hello is a macOS app, whose Run ▸ Options leave out Core Location
+        // (B7-F14-SCHEME item 7); the rows of an iOS scheme are checked here.
+        e.runPlatforms = ["iOS"]
         e.select(action: 1, tab: 2)
         let location = try #require(control(e, "LaunchAction.allowLocationSimulation", as: NSButton.self))
         #expect(location.isEnabled && location.state == .on)

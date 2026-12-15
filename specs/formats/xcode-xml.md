@@ -82,13 +82,47 @@ can appear in this order: `BuildAction`, `TestAction`, `LaunchAction`,
   On 10 corpus projects, Ycode matches `xcodebuild -list` exactly for 6. The
   other 4 differ only by local-package schemes.
 
+## Writing a scheme that was read from a file (B7-F14-SCHEME)
+
+The IDE keeps a scheme file's bytes wherever the user changed nothing
+(black-box, level 3: opening and closing the editor or Manage Schemes
+leaves every file byte for byte the same; a change rewrites only that
+part, also in files another tool wrote). Ycode's rule:
+
+- An element whose name, attributes and children are unchanged is copied
+  verbatim, with its own indentation, quotes, line breaks, comments and
+  self-closing form. Unknown elements and attributes are kept.
+- A changed attribute value is replaced in place, inside its original
+  quotes; the other attributes keep their order and spacing. A new
+  attribute goes after the last one, spaced as the element's other
+  attributes are.
+- New elements take the file's layout: its indent unit, attributes on
+  their own lines or on the element's line (` = ` or `=`), the quote
+  character, and self-closing empty elements when most of the file's
+  empty elements are self-closing. A file the IDE wrote itself therefore
+  gets exactly the canonical layout above.
+- An element moved to another depth is re-indented by the difference.
+- Setting a value to what it already is, or creating a container element
+  that would stay empty, writes nothing.
+
+Schemes Ycode builds in memory (autocreated, new) have no source and are
+written in the canonical layout. An autocreated scheme is written only
+when the user changes it, to `xcshareddata/xcschemes` (it is listed
+shared), and only that file (`specs/ide/schemes.md` §Autocreated
+schemes).
+
 ## Open questions
 
 - The exact attribute set and order of the schemes that Xcode autocreates.
   Ycode currently writes a minimal set.
-- The ordering and visibility state in `xcschememanagement.plist`.
+- The ordering and visibility state in `xcschememanagement.plist`
+  (partly settled: schemes list by `orderHint`, then by name, and
+  `isShown = false` hides one from the toolbar; `specs/ide/schemes.md`).
 
 ## Evidence
 
 - Format: level 2 (file-format study across 50 corpus files).
 - Discovery: level 3 (black-box comparison with `xcodebuild -list -json`).
+- Writing a scheme read from a file: level 3 (the beta 7 parity review's
+  observation that unchanged schemes keep their bytes and changes stay
+  local); the layout detection is Ycode's own design.

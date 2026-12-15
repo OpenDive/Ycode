@@ -50,8 +50,9 @@ struct AppleIDTestNoNetwork: AppleIDTransport, AppleIDWebSocketFactory {
         c.continueKind()
         #expect(c.model.stage == .credentials && c.shownTexts.contains(AppleIDSignInPage.signInTitle))
         #expect(c.appleIDField != nil && c.passwordField != nil && c.shownTexts.contains(AppleIDSignInPage.passwordNote))
-        // The anisette server (off by default) with its third-party disclosure and acknowledgement.
-        #expect(c.serverField?.stringValue == "" && c.acknowledgeBox?.state == .off && c.primaryButton?.isEnabled == true)
+        // The anisette server (the macOS-based one filled in, B7-F15; nothing sent until ticked) with
+        // its third-party disclosure and acknowledgement.
+        #expect(c.serverField?.stringValue == AnisetteServers.recommended && c.acknowledgeBox?.state == .off && c.primaryButton?.isEnabled == true)
         #expect(c.shownTexts.contains(AppleIDSignInPage.serverDisclosure) && c.shownTexts.contains(AppleIDSignInPage.serverAcknowledgement))
         c.serverField?.stringValue = "https://anisette.example.org"
         c.passwordField?.stringValue = "not a real password"
@@ -72,6 +73,83 @@ struct AppleIDTestNoNetwork: AppleIDTransport, AppleIDWebSocketFactory {
         c.model.password = "typed"
         c.cancel()
         #expect(c.model.stage == .chooseKind && c.model.password.isEmpty && c.model.problem == nil)
+    }
+
+    /// B7-F15: the sheet is as tall as its content on every step, with the longest
+    /// texts (the -29003 hint, a refused device code): Cancel and the primary button
+    /// are inside the panel's content, and the problem is a short message.
+    @Test func sheetFitsItsContent() throws {
+        try #require(YcodeOffscreenIsActive(), "the offscreen guard is not installed")
+        let (dir, _, accounts) = try Self.scratch()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let c = AppleIDSheetController(model: AppleIDSignInModel(accounts: accounts), pane: nil)
+        let problem = AppleIDErrorText.message(for: AnisetteError.provisioning(
+            "gsa.apple.com answered 401 (-29003: This action could not be completed due to possible environment mismatch.)"))
+        #expect(problem.hasSuffix("\n" + AppleIDErrorText.environmentMismatchHint))
+        let stages: [AppleIDSignInModel.Stage] = [.chooseKind, .credentials, .code(.trustedDevice), .code(.notSent("Apple answered 403: Could not connect to iCloud")),
+                                                  .working(AppleIDSignInPage.verifying)]
+        for stage in stages {
+            for p in [nil, problem] {
+                c.model.stage = stage
+                c.model.problem = p
+                c.render()
+                let content = try #require(c.window?.contentView)
+                content.layoutSubtreeIfNeeded()
+                let bounds = content.bounds
+                let buttons = content.allSubviewsAppleID.compactMap { $0 as? NSButton }.filter { [AppleIDSignInPage.cancelTitle, AppleIDSignInPage.signInButton,
+                                                                                         AppleIDSignInPage.continueTitle].contains($0.title) }
+                #expect(!buttons.isEmpty, "\(stage)")
+                for b in buttons {
+                    let f = b.convert(b.bounds, to: content)
+                    #expect(bounds.contains(f), "\(stage), problem \(p != nil): \(b.title) at \(f) outside \(bounds)")
+                }
+                if p != nil, let label = c.problemLabel {
+                    #expect(!label.isHidden && bounds.contains(label.convert(label.bounds, to: content)), "\(stage): the problem is shown whole")
+                }
+            }
+        }
+        // The raw NSURLError dump never reaches the sheet.
+        c.model.stage = .credentials
+        c.model.fail(URLError(.cannotFindHost, userInfo: [NSURLErrorFailingURLErrorKey: URL(string: "https://ani-example.io/v3/client_info")!]))
+        #expect(c.problemLabel?.stringValue == "Can't find the server ani-example.io. Check the address.")
+    }
+
+    /// B7-F15 owner decisions on the macOS sheet: the macOS-based server in the field (unticked),
+    /// the warning row for a known Android-based server (live while typing), and the one-click
+    /// suggestion after a -29003 that fills the field.
+    @Test func serverDefaultWarningAndSuggestion() throws {
+        try #require(YcodeOffscreenIsActive(), "the offscreen guard is not installed")
+        let (dir, _, accounts) = try Self.scratch()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let c = AppleIDSheetController(model: AppleIDSignInModel(accounts: accounts), pane: nil)
+        c.model.stage = .credentials
+        c.render()
+        #expect(c.serverField?.stringValue == "https://mac-ani.jkcoxson.com" && c.acknowledgeBox?.state == .off)
+        #expect(c.serverWarningLabel?.superview?.isHidden == true && !c.shownTexts.contains(AppleIDSignInPage.serverWarning))
+
+        c.serverField?.stringValue = "https://ani.sidestore.io"
+        c.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification, object: c.serverField))
+        #expect(c.model.serverWarning == AppleIDSignInPage.serverWarning)
+        #expect(c.serverWarningLabel?.superview?.isHidden == false && c.serverWarningLabel?.stringValue == AppleIDSignInPage.serverWarning)
+        let content = try #require(c.window?.contentView)
+        content.layoutSubtreeIfNeeded()
+        if let row = c.serverWarningLabel?.superview {
+            #expect(content.bounds.contains(row.convert(row.bounds, to: content)), "the warning is inside the panel")
+        }
+        c.serverField?.stringValue = "https://anisette.example.com"
+        c.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification, object: c.serverField))
+        #expect(c.serverWarningLabel?.superview?.isHidden == true)
+
+        c.model.fail(AnisetteError.provisioning("gsa.apple.com answered 401 (-29003: This action could not be completed due to possible environment mismatch.)"))
+        let use = try #require(c.useRecommendedButton)
+        #expect(use.title == "Use mac-ani.jkcoxson.com")
+        #expect(c.problemLabel?.stringValue.hasSuffix(AppleIDSignInPage.recommendedServerSuggestion) == true)
+        let after = try #require(c.window?.contentView)
+        after.layoutSubtreeIfNeeded()
+        #expect(after.bounds.contains(use.convert(use.bounds, to: after)), "the suggestion is inside the panel")
+        use.performClick(nil)
+        #expect(c.model.serverAddress == AnisetteServers.recommended && !c.model.serverAcknowledged && c.model.problem == nil)
+        #expect(c.serverField?.stringValue == AnisetteServers.recommended && c.useRecommendedButton == nil)
     }
 
     @Test func accountRowsTeamsAndRemove() async throws {
@@ -189,4 +267,9 @@ struct AppleIDTestNoNetwork: AppleIDTransport, AppleIDWebSocketFactory {
         let tiff = try #require(image.tiffRepresentation)
         try #require(NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:])).write(to: out.appendingPathComponent("\(name).png"))
     }
+}
+
+extension NSView {
+    /// This view and every view under it (B7-F15 sheet test).
+    var allSubviewsAppleID: [NSView] { [self] + subviews.flatMap(\.allSubviewsAppleID) }
 }

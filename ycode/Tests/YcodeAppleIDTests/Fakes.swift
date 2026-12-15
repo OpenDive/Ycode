@@ -14,6 +14,7 @@ struct SeenRequest {
     var url: URL
     var headers: HeaderFields
     var body: Data
+    var timeout: TimeInterval = 60
 }
 
 /// Header fields looked up without regard to case, as HTTP does (Linux's
@@ -34,12 +35,17 @@ final class FakeNetwork: AppleIDTransport, AppleIDWebSocketFactory, @unchecked S
     var grandSlam: FakeGrandSlam?
     var developer: FakeDeveloperServices?
     var anisetteServer: FakeAnisetteServer?
+    /// What `finishMachineProvisioning` answers instead (status and body), nil: as usual.
+    var provisioningRefusal: (Int, Data)?
 
     func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
-        let r = SeenRequest(method: request.httpMethod ?? "GET", url: request.url!, headers: HeaderFields(request.allHTTPHeaderFields ?? [:]), body: request.httpBody ?? Data())
+        let r = SeenRequest(method: request.httpMethod ?? "GET", url: request.url!, headers: HeaderFields(request.allHTTPHeaderFields ?? [:]), body: request.httpBody ?? Data(),
+                            timeout: request.timeoutInterval)
         lock.withLock { seen.append(r) }
         let (status, body): (Int, Data)
         switch r.url.host {
+        case "gsa.apple.com" where r.url.lastPathComponent == "finishMachineProvisioning" && provisioningRefusal != nil:
+            (status, body) = provisioningRefusal!
         case "gsa.apple.com": (status, body) = try FakeMidService.handle(r) ?? grandSlam!.handle(r)
         case "developerservices2.apple.com": (status, body) = try developer!.handle(r)
         case "anisette.test": (status, body) = try anisetteServer!.handle(r)
@@ -95,6 +101,21 @@ final class FakeGrandSlam: @unchecked Sendable {
     var verified = false
     var codesRequested: [String] = []
     var tokenExpiry = Date(timeIntervalSince1970: 1_900_000_000)
+    // B7-F15: how the second factor answers.
+    /// The decrypted answer's "url" (nil: the mode's name, `.alreadySent`: none).
+    var modeURL: String?
+    /// The trusted-device request's status and body.
+    var trustedDeviceAnswer: (Int, Data) = (200, Data())
+    /// The account's trusted phone numbers (`GET /auth` lists them; a text to another ID is a 412).
+    var phoneIDs = [1]
+    var listStatus = 201
+    /// A refused text message (status and body), instead of sending one.
+    var textRefusal: (Int, Data)?
+    /// What `/grandslam/GsService2` answers after the code was accepted (HTTP status), nil: as usual.
+    var afterCodeStatus: Int?
+    var textedID: Int?
+    /// Apple accepts the code but the password exchange after it still answers 409.
+    var asksAgainAfterCode = false
 
     init(appleID: String, password: String, proto: GrandSlamPasswordProtocol = .s2k, secondFactor: SecondFactor = .none) {
         self.appleID = appleID
@@ -128,6 +149,7 @@ final class FakeGrandSlam: @unchecked Sendable {
         case "/grandslam/GsService2/lookup":
             return (200, FakeNetwork.plist(["urls": Self.endpoints]))
         case "/grandslam/GsService2":
+            if verified, let afterCodeStatus { return (afterCodeStatus, Data("<html><center>Apple</center></html>".utf8)) }
             let root = try PropertyListSerialization.propertyList(from: r.body, format: nil) as! [String: Any]
             let req = root["Request"] as! [String: Any]
             let cpd = req["cpd"] as! [String: Any]
@@ -139,20 +161,33 @@ final class FakeGrandSlam: @unchecked Sendable {
             default: return (400, Data())
             }
         case "/auth/verify/trusteddevice":
+            precondition(r.method == "GET")
             codesRequested.append("trusted")
-            return (200, Data())
+            return trustedDeviceAnswer
         case "/grandslam/GsService2/validate":
             guard r.headers["security-code"] == code else {
                 return (200, FakeNetwork.plist(["Status": status(GrandSlamError.wrongVerificationCode, "Incorrect verification code")]))
             }
             verified = true
             return (200, FakeNetwork.plist(["Status": status()]))
+        case "/auth":
+            precondition(r.method == "GET" && r.headers["Accept"] == "application/json")
+            codesRequested.append("list")
+            return (listStatus, FakeNetwork.json(["trustedPhoneNumbers": phoneIDs.map { ["id": $0, "pushMode": "sms", "numberWithDialCode": "+1 (•••) •••-••\($0)\($0)"] }]))
         case "/auth/verify/phone":
             precondition(r.method == "PUT")
             codesRequested.append("sms")
-            return (200, FakeNetwork.json(["trustedPhoneNumber": ["id": 1]]))
+            if let textRefusal { return textRefusal }
+            let body = try JSONSerialization.jsonObject(with: r.body) as! [String: Any]
+            let id = (body["phoneNumber"] as? [String: Any])?["id"] as? Int ?? -1
+            guard phoneIDs.contains(id) else {
+                return (412, FakeNetwork.json(["success": 0, "mode": "sms", "trustedPhoneNumbers": phoneIDs.map { ["id": $0, "pushMode": "sms"] }]))
+            }
+            textedID = id
+            return (200, FakeNetwork.json(["trustedPhoneNumber": ["id": id]]))
         case "/auth/verify/phone/securitycode":
             let body = try JSONSerialization.jsonObject(with: r.body) as! [String: Any]
+            guard (body["phoneNumber"] as? [String: Any])?["id"] as? Int == textedID else { return (412, FakeNetwork.json([:])) }
             guard (body["securityCode"] as? [String: Any])?["code"] as? String == code else { return (400, FakeNetwork.json(["service_errors": []])) }
             verified = true
             return (200, FakeNetwork.json([:]))
@@ -181,13 +216,15 @@ final class FakeGrandSlam: @unchecked Sendable {
             return ["Status": status(GrandSlamError.wrongPasswordCode, "Your Apple Account or password was entered incorrectly.")]
         }
         var answer: [String: Any] = ["adsid": "000123-08-abcdef", "GsIdmsToken": "IDMS-TOKEN", "sk": sk, "c": Data("cookie-2".utf8)]
-        if !verified, secondFactor != .none {
+        var outer = status()
+        if !verified || asksAgainAfterCode, secondFactor != .none {
             answer["status-code"] = 409
             switch secondFactor {
-            case .trustedDevice: answer["url"] = "trustedDeviceSecondaryAuth"
-            case .textMessage: answer["url"] = "secondaryAuth"
+            case .trustedDevice: answer["url"] = modeURL ?? "trustedDeviceSecondaryAuth"
+            case .textMessage: answer["url"] = modeURL ?? "secondaryAuth"
             default: break
             }
+            outer["au"] = answer["url"]
         }
         let key = SymmetricKey(data: HMAC<SHA256>.authenticationCode(for: Data("extra data key:".utf8), using: SymmetricKey(data: K)))
         let iv = Array(HMAC<SHA256>.authenticationCode(for: Data("extra data iv:".utf8), using: SymmetricKey(data: K))).prefix(16)
@@ -199,7 +236,7 @@ final class FakeGrandSlam: @unchecked Sendable {
         let np = HMAC<SHA256>.authenticationCode(for: Data(SHA256.hash(data: t)),
                                                  using: SymmetricKey(data: HMAC<SHA256>.authenticationCode(for: Data("HMAC key:".utf8), using: SymmetricKey(data: K))))
         let m2 = Data(SHA256.hash(data: A.bytes + m1 + K))
-        return ["Status": status(), "M2": m2, "np": Data(np), "spd": spd]
+        return ["Status": outer, "M2": m2, "np": Data(np), "spd": spd]
     }
 
     func tokensAnswer(_ req: [String: Any]) throws -> [String: Any] {

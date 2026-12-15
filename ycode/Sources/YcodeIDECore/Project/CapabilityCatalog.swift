@@ -315,8 +315,10 @@ public enum CapabilityCatalog {
         }
     }
 
-    /// Names the reference lists that the catalog has no payload for: they
-    /// are listed with `notYetSupportedNote` and cannot be added.
+    /// Names the reference lists that `all` has no entry for. Each writes
+    /// its payload from `listedPayloads` (B7-F15-CAPLIB item 5); a name in
+    /// `payloadUnknown` is listed with `notYetSupportedNote` and cannot be
+    /// added.
     public static let listedOnly: [CapabilityDefinition] = {
         let known = Set(all.map(\.name))
         var seen = Set<String>()
@@ -324,7 +326,11 @@ public enum CapabilityCatalog {
             var p = Set<String>()
             if macOSNames.contains(name) { p.insert("macOS") }
             if iOSNames.contains(name) { p.insert("iOS") }
-            return CapabilityDefinition(name, "", p, symbol: "checkmark.seal", service: false, pending: false)
+            // Each with its own description and glyph (B7-F14-SETTINGS item 6).
+            let payload = listedPayloads[name] ?? Payload()
+            return CapabilityDefinition(name, listedOnlySummaries[name] ?? "", p, symbol: glyph(name.lowercased()),
+                                        entitlements: payload.entitlements, settings: payload.settings,
+                                        service: payload.entitlements.isEmpty ? false : nil, pending: true)
         }
     }()
 
@@ -368,10 +374,13 @@ public enum CapabilityCatalog {
 
     // MARK: Library look (P-099)
 
-    /// The library is a separate dialog window, 681 × 504, about centred
-    /// over the workspace window (`workflows-observed.md` §5).
+    /// The library is 681 × 504, about centred over the workspace window
+    /// (`workflows-observed.md` §5). The reference draws it as a separate
+    /// dialog window; Ycode shows it as a panel inside the workspace window
+    /// on both macOS and Linux (owner decision, 2026-12-15).
     public static let panelSize = (width: 681.0, height: 504.0)
-    public static let isSeparateWindow = true
+    public static let isSeparateWindow = false
+    public static let isInWindowPanel = true
     /// List rows are 48 pt in a 272-pt list; each row's icon is about
     /// 34 × 24. The detail pane is 370 pt.
     public static let rowHeight = 48.0
@@ -379,9 +388,20 @@ public enum CapabilityCatalog {
     public static let rowIconWidth = 34.0
     public static let listWidth = 272.0
     public static let detailWidth = 370.0
-    /// The selection is a rounded fill inset 10 pt from both list edges.
+    /// The selection is a rounded fill inset 10 pt from both list edges,
+    /// not the system's blue highlight; the row's text and glyph keep their
+    /// colours on it. #2E4661 was observed in the dark appearance; the
+    /// light one is Ycode's own (the same muted blue, light).
     public static let selectionFillHex = "#2E4661"
+    public static let selectionFillLightHex = "#D5DEEA"
     public static let selectionInset = 10.0
+    public static let selectionCornerRadius = 6.0
+    public static func selectionFill(dark: Bool) -> UInt32 { dark ? 0x2E4661 : 0xD5DEEA }
+    /// The list's text while the filter matches nothing.
+    public static let noMatchesText = "No Matches"
+    public static let noMatchesFontSize = 13.0
+    /// The detail pane's side padding: the description spans the rest.
+    public static let detailPadding = 16.0
     /// The detail pane is centred, its title bold at about 15 pt; the
     /// image is about 71 × 62.
     public static let detailTitleSize = 15.0

@@ -127,16 +127,6 @@ struct YcodeIDEApp: App {
         Window(ShellNetInspectorModel.windowTitle, id: ShellNetInspectorModel.windowID) { NetInspectorWindowView(model: .shared).shellAppearance() }
             .defaultSize(width: NetInspectorWindowView.windowSize.width, height: NetInspectorWindowView.windowSize.height).defaultLaunchBehavior(.suppressed).commandsRemoved()
         #endif
-        // The capability library, a window of its own as the reference's
-        // dialog and the macOS panel (CapabilityLibraryWindow.swift, P-099):
-        // no title bar, 681 × 504, the menus on demand.
-        Window(ProjectEditorModel.capabilityLibraryTitle, id: CapabilityLibraryWindow.id) {
-            CapabilityLibraryWindowView().shellAppearance()
-        }
-        .defaultSize(width: CGFloat(CapabilityCatalog.panelSize.width), height: CGFloat(CapabilityCatalog.panelSize.height))
-        .windowStyle(.plain)
-        .windowResizability(.contentSize)
-        .commandsRemoved()
         // The simulator runtime wizard, in a window of its own as on macOS
         // (RuntimeSetupSheet.swift).
         Window("Simulator Runtimes", id: ShellAppModel.runtimeSetupWindowID) {

@@ -397,8 +397,8 @@ import YcodeSubprocess
         let threads = [DebugThread(id: 1, name: "Thread 1"), DebugThread(id: 2, name: "Thread 2")]
         nav.select(6)
         nav.setDebugState(threads: threads, stoppedThread: 1, frames: frames)
-        // Compressed (default): the system run folds behind a separator.
-        #expect(nav.rows(6).first?.children.count == 3 && nav.rows(6).first?.children[1].isSeparator == true)
+        // Compressed (default): the system run folds into one "…" row (B7-F14).
+        #expect(nav.rows(6).first?.children.count == 3 && nav.rows(6).first?.children[1].title == DebugNavigatorLayout.elidedFramesTitle)
         nav.setToggle(6, 0, false)
         #expect(nav.rows(6).first?.children.map(\.title) == ["0 f0", "1 f1", "2 f2", "3 f3"])
         // Interesting content: only the stopped thread.

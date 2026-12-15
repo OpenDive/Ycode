@@ -108,13 +108,17 @@ import YcodeLanguage
         #expect(server.documents.isEmpty, "\(server.documents)")
 
         // The same server answers for a Swift source: the count shows it.
+        // (Errors from opening show once a second check confirms them, B7-F15.)
+        let saved = LanguageService.lateRecheckDelay
+        LanguageService.lateRecheckDelay = .milliseconds(200)
+        defer { LanguageService.lateRecheckDelay = saved }
         m.open(src.appendingPathComponent("Long.swift").path)
         var waited = 0
-        while m.issueCounts.errors == 0, waited < 200 {
+        while m.issueCounts.errors == 0, waited < 250 {
             try await Task.sleep(for: .milliseconds(20))
             waited += 1
         }
-        #expect(m.issueCounts.errors == 1 && server.documents == ["Long.swift"])
+        #expect(m.issueCounts.errors == 1 && Set(server.documents) == ["Long.swift"])
         m.open(src.appendingPathComponent("NOTES.md").path)
         #expect(m.editorIssues.isEmpty)
         await language.stop()

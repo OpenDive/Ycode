@@ -45,6 +45,8 @@ public final class GutterView: NSRulerView, NSViewToolTipOwner {
     public var onRemove: ((Int) -> Void)?
     /// Double-click or ⌘-click on a breakpoint: edit it.
     public var onEdit: ((Int) -> Void)?
+    /// What the last single press toggled (a double click puts it back).
+    public var breakpointClicks = BreakpointGutterClicks()
     /// A right click on a breakpoint: its context menu (P-125).
     public var onBreakpointMenu: ((Int) -> NSMenu?)?
     /// A click on a test diamond (runs that test or class).
@@ -485,6 +487,9 @@ public final class GutterView: NSRulerView, NSViewToolTipOwner {
         }
         let hadBreakpoint = marks.breakpoints[line] != nil
         if hadBreakpoint && (event.clickCount >= 2 || event.modifierFlags.contains(.command)) {
+            // A double click's first press enabled or disabled the
+            // breakpoint: put it back, then edit (B7-F14).
+            if event.clickCount >= 2, breakpointClicks.doubleClicked(line: line) { onClick?(line) }
             onEdit?(line)
             return
         }
@@ -499,9 +504,13 @@ public final class GutterView: NSRulerView, NSViewToolTipOwner {
             outside = !bounds.insetBy(dx: -20, dy: -20).contains(p) || p.x > bounds.maxX + 10
             if let l = self.line(atGutterY: p.y) { target = l }
         }
+        breakpointClicks.reset()
         if hadBreakpoint && dragged && outside { onRemove?(line) }
         else if hadBreakpoint && dragged && target != line { onMove?(line, target) }
-        else if !dragged { onClick?(line) }
+        else if !dragged {
+            onClick?(line)
+            breakpointClicks.clicked(line: line, hadBreakpoint: hadBreakpoint)
+        }
     }
 }
 

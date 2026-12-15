@@ -117,7 +117,9 @@ private let worktree = URL(fileURLWithPath: #filePath).deletingLastPathComponent
         #expect(added.location != NSNotFound)
         let colour = storage.attribute(.foregroundColor, at: added.location, effectiveRange: nil) as? NSColor
         #expect(colour != nil && colour != NSColor.textColor)
-        #expect(storage.attribute(.backgroundColor, at: added.location, effectiveRange: nil) != nil)
+        // B7-F14: the row's tint is drawn across the side's width (not a text attribute).
+        let addedRow = storage.string.prefix(added.location).filter { $0 == "\n" }.count
+        #expect((card.body as? SideBySideTextView)?.tintedRows.contains(addedRow) == true)
         shot(wc, "p133-commit-mode")
         // Tab leaves the message field.
         c.messageView.string = "Commit "

@@ -20,6 +20,9 @@ public final class ProjectEditorController: NSViewController, NSTableViewDataSou
     /// nil = the project.
     public private(set) var selectedTarget: String?
     public private(set) var tab: Tab = .general
+    /// The tab last shown for a target and for the project (item 3).
+    var lastTargetTab: Tab?
+    var lastProjectTab: Tab?
     public private(set) var configuration = "Debug"
     /// The user picked a configuration; until then the list's
     /// `defaultConfigurationName` is shown (project-editor.md §Layout).
@@ -43,6 +46,8 @@ public final class ProjectEditorController: NSViewController, NSTableViewDataSou
     public internal(set) var infoRowPaths: [String] = []
     /// The shown tab's collapsible sections and tables (tests).
     var sectionViews: [String: CollapsibleSection] = [:]
+    /// Build Rules' cards by rule name (B7-F14-SETTINGS item 5).
+    var ruleCards: [String: NSView] = [:]
     var tables: [String: StaticTable] = [:]
     /// Filter fields of Resource Tags and Build Rules, by tab key.
     public var tabFilters: [String: String] = [:]
@@ -307,9 +312,16 @@ public final class ProjectEditorController: NSViewController, NSTableViewDataSou
 
     public func select(target: String?, tab: Tab? = nil) {
         _ = view
+        let wasTarget = selectedTarget != nil
         selectedTarget = target
         let available = Self.tabs(forTarget: target != nil)
-        self.tab = tab.flatMap { available.contains($0) ? $0 : nil } ?? (available.contains(self.tab) ? self.tab : available[0])
+        // B7-F14-SETTINGS item 3: another target keeps the tab; the project
+        // and the targets each come back to the tab they showed last.
+        self.tab = tab.flatMap { available.contains($0) ? $0 : nil }
+            ?? Tab(rawValue: ProjectEditorChrome.tabAfterSelecting(isTarget: target != nil, wasTarget: wasTarget, current: self.tab.rawValue,
+                                                                   lastTargetTab: lastTargetTab?.rawValue, lastProjectTab: lastProjectTab?.rawValue,
+                                                                   available: available.map(\.rawValue))) ?? available[0]
+        if target != nil { lastTargetTab = self.tab } else { lastProjectTab = self.tab }
         rebuildTabButtons(available)
         let (names, def) = model.configurations(of: target)
         configPopUp.removeAllItems()
@@ -323,9 +335,17 @@ public final class ProjectEditorController: NSViewController, NSTableViewDataSou
         if let row { sidebar.selectRowIndexes([row], byExtendingSelection: false) }
         removeTargetButton.isEnabled = target != nil
         showTab()
+        onSelectionChange?()
     }
 
+    /// The selection or tab changed (the window updates the jump bar).
+    public var onSelectionChange: (() -> Void)?
+
     public func select(tab: Tab) { select(target: selectedTarget, tab: tab) }
+
+    /// The jump bar's items for the shown selection (item 8):
+    /// "<Project> › <the selected project or target>".
+    public var jumpBarItems: [String] { ProjectEditorChrome.jumpBarItems(projectName: model.projectName, selection: selectedTarget) }
 
     /// The tab buttons for the shown selection; the shown tab's is on.
     func rebuildTabButtons(_ available: [Tab]) {
@@ -394,8 +414,12 @@ public final class ProjectEditorController: NSViewController, NSTableViewDataSou
     }
 
     /// Below `windowSizeStayPut` (500) and the drag priorities: the window's
-    /// size wins over a tab's content (P-100).
-    static let tabFillPriority = NSLayoutConstraint.Priority(rawValue: 480)
+    /// size wins over a tab's content (P-100). Also below every split item's
+    /// holding priority (the editor's 249, the navigator's and inspector's
+    /// 260–263): a wide tab (Build Settings' bar) is clipped, it never
+    /// takes width from the navigator or the inspector (B7-F14-SETTINGS
+    /// item 1).
+    static let tabFillPriority = NSLayoutConstraint.Priority(rawValue: 240)
 
     /// A form row: label, value, and the setting it edits (nil = read-only).
     typealias FormRow = (label: String, value: String, setting: String?)

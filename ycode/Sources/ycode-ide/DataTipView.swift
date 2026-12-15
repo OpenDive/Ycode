@@ -4,14 +4,14 @@ import YcodeIDECore
 import YcodeIDEShell
 
 // Data tips in the Linux IDE (P-124): while the debugger is paused, the
-// pointer resting on a variable in the source editor shows its value in
-// beta 5's anchored popover (`AnchoredPopoverBackground`,
-// `specs/ide/popovers.md` §11.1) below the word, its arrow pointing up,
-// the word in a grey dashed outline, fading in from +540 to +752 ms on an
-// "ease" curve (`specs/ide/workflows-observed.md` §8). The model is `ShellDataTips`
-// (YcodeIDEShell) over `DataTipController` (YcodeIDECore), the same one the
-// macOS IDE draws (`YcodeUI/Debug/DataTipPopover.swift`); the rows are the
-// variables view's (`VariableRowView`).
+// pointer resting on a variable in the source editor shows its value in an
+// opaque tip anchored at the word, just below it (B7-F14,
+// `DataTipLayout.tipFrame`), the word in a grey dashed outline, fading in
+// from +540 to +752 ms on an "ease" curve (`specs/ide/workflows-observed.md`
+// §8). The model is `ShellDataTips` (YcodeIDEShell) over `DataTipController`
+// (YcodeIDECore), the same one the macOS IDE draws
+// (`YcodeUI/Debug/DataTipPopover.swift`); the rows are the variables
+// view's (`VariableRowView`).
 
 /// The editor's pointer for data tips (`SourceEditorView`'s hover) and the
 /// frame timer.
@@ -90,10 +90,10 @@ struct DataTipLayer: View {
             // Over the editor the pointer is in, focused pane or not (B7-FIX-DEBUG).
             if tips.isPresented, tips.file == controller.document.path, tips.belongs(to: AnyHashable(ObjectIdentifier(controller))), !tips.rows.isEmpty {
                 let cap = CGFloat(Double(DataTipLayout.maxVisibleRows) * DataTipLayout.rowHeight + 2 * DataTipLayout.verticalPadding)
-                let fit = Self.fit(symbol: tips.wordRect, body: CGSize(width: bodySize.width, height: min(bodySize.height, cap)), editor: geo.size)
-                let above = fit.edge == .above
-                let arrow = CGFloat(PopoverMetrics.arrowHeight)
+                let fit = Self.fit(symbol: tips.wordRect, body: CGSize(width: bodySize.width, height: min(bodySize.height, cap)),
+                                   rows: tips.rows, editor: geo.size)
                 let outline = DataTipLayout.wordOutline(tips.wordRect)
+                let shape = RoundedRectangle(cornerRadius: CGFloat(DataTipLayout.cornerRadius))
                 ZStack(alignment: .topLeading) {
                     Rectangle()
                         .stroke(Color(popoverHex: DataTipLayout.wordOutlineColor),
@@ -114,17 +114,19 @@ struct DataTipLayer: View {
                         // were cut (B7-FIX-DEBUG).
                         if DataTipLayout.scrolls(rowCount: tips.rows.count) {
                             ScrollView(.vertical) { rows }
-                                .frame(width: bodySize.width, height: max(1, fit.frame.height - arrow))
+                                .frame(width: bodySize.width, height: max(1, fit.frame.height))
                                 .shellTarget("datatip scroll")
                         } else {
                             rows
                         }
                     }
-                        .frame(height: max(1, fit.frame.height - arrow), alignment: .top)
-                        .clipped()
-                        .padding(above ? .bottom : .top, arrow)
+                        .frame(height: max(1, fit.frame.height), alignment: .top)
+                        .clipShape(shape)
                         .background {
-                            AnchoredPopoverBackground(edge: above ? .above : .below, arrowTipX: fit.arrowTip, fill: DataTipLayout.bodyFill(dark: dark), dark: dark)
+                            // B7-F14: opaque, no arrow.
+                            shape.fill(Color(popoverHex: DataTipLayout.bodyFill(dark: dark)))
+                                .shadow(color: Color.black.opacity(dark ? 0.45 : 0.18), radius: 6, y: 2)
+                                .overlay { shape.stroke(Color(popoverHex: DataTipLayout.bodyEdge(dark: dark)), lineWidth: 1) }
                         }
                         .onContinuousHover { phase in
                             if case .active = phase { tips.pointerOverTip(true) } else { tips.pointerOverTip(false) }
@@ -141,20 +143,20 @@ struct DataTipLayer: View {
         .allowsHitTesting(tips.isPresented)
     }
 
-    /// The popover's frame (with its arrow) for the word's rectangle in the
-    /// editor: below it, its arrow's tip 3 points under the line, centred on
-    /// it; above when there is no room below (`DataTipLayout.placement`);
-    /// inside the editor.
-    static func fit(symbol: CGRect, body: CGSize, editor: CGSize) -> (edge: PopoverEdge, frame: CGRect, arrowTip: CGFloat) {
-        let gap = CGFloat(PopoverMetrics.textAnchorGap), arrow = CGFloat(PopoverMetrics.arrowHeight)
-        let anchor = symbol.insetBy(dx: 0, dy: -gap)
-        let a = CGRect(origin: .zero, size: editor).insetBy(dx: 8, dy: 8)
-        let roomAbove = anchor.minY - a.minY, roomBelow = a.maxY - anchor.maxY
-        let above = DataTipLayout.placement(symbol: symbol, visible: a, height: Double(body.height)) == .above
-        let h = min(body.height + arrow, max(arrow + 1, above ? roomAbove : roomBelow))
-        let x = min(max(anchor.midX - body.width / 2, a.minX), max(a.minX, a.maxX - body.width))
-        let frame = CGRect(x: x, y: above ? anchor.minY - h : anchor.maxY, width: body.width, height: h)
-        return (above ? .above : .below, frame, anchor.midX - x)
+    /// The tip's frame for the word's rectangle in the editor (B7-F14,
+    /// `DataTipLayout.tipFrame`): just below the word, its first row's text
+    /// under the word; above when there is no room below; inside the editor.
+    static func fit(symbol: CGRect, body: CGSize, rows: [DataTipRow], editor: CGSize) -> (edge: PopoverEdge, frame: CGRect) {
+        let visible = CGRect(origin: .zero, size: editor)
+        let t = DataTipLayout.tipFrame(word: symbol, body: body, rows: rows, visible: visible)
+        // Never taller than the room on its side.
+        let room = t.edge == .below ? visible.maxY - t.frame.minY : symbol.minY - CGFloat(DataTipLayout.wordGap)
+        var f = t.frame
+        if f.height > room {
+            if t.edge == .above { f.origin.y += f.height - max(1, room) }
+            f.size.height = max(1, room)
+        }
+        return (t.edge, f)
     }
 }
 
@@ -193,8 +195,8 @@ struct DataTipRowsView: View {
                     .padding(.leading, CGFloat(Double(row.level) * m.indent))
                     (Text(verbatim: row.name).foregroundStyle(c.label)
                         + Text(verbatim: row.typePart).foregroundStyle(c.secondaryLabel)
-                        + Text(verbatim: row.isExpandable ? "" : " = ").foregroundStyle(c.secondaryLabel)
-                        + Text(verbatim: row.isExpandable ? "" : row.value).foregroundStyle(c.label))
+                        + Text(verbatim: row.valueText == nil ? "" : " = ").foregroundStyle(c.secondaryLabel)
+                        + Text(verbatim: row.valueText ?? "").foregroundStyle(c.label))   // B7-F15: an aggregate's summary too
                         .font(.system(size: CGFloat(m.fontSize)))
                         .lineLimit(1)
                     Spacer(minLength: 0)

@@ -52,6 +52,11 @@ public enum GrandSlamError: Error, Equatable, CustomStringConvertible {
     case incorrectCode
     case secondFactorFailed
     case noAppToken
+    /// Apple refused a two-factor step; Apple's reason, already short.
+    case notAccepted(String)
+    /// The code was accepted, but the password exchange after it still asked for a
+    /// second factor (the decrypted answer's "url", for the log).
+    case stillNeedsSecondFactor(String)
 
     /// GrandSlam's code for a wrong password or Apple Account (-22406).
     public static let wrongPasswordCode = -22406
@@ -67,6 +72,8 @@ public enum GrandSlamError: Error, Equatable, CustomStringConvertible {
         case .incorrectCode: "The verification code is incorrect."
         case .secondFactorFailed: "Two-factor authentication could not be completed."
         case .noAppToken: "Apple's sign-in service did not send a developer-services token."
+        case .notAccepted(let why): why
+        case .stillNeedsSecondFactor: "Apple accepted the code, then asked for two-factor authentication again."
         }
     }
 }
@@ -81,6 +88,20 @@ enum GrandSlamPlist {
             throw GrandSlamError.badAnswer("not a property list")
         }
         return d
+    }
+
+    /// The "Status" of an answer (under "Response", or at the top), if it has one.
+    static func status(_ data: Data) -> (code: Int, message: String)? {
+        statusFields(data).map { ($0.code, $0.message) }
+    }
+
+    /// A property-list answer's "Status": `ec`, `em` and `au` (the action Apple asks
+    /// for next, e.g. "trustedDeviceSecondaryAuth"); none of them is secret.
+    static func statusFields(_ data: Data) -> (code: Int, message: String, action: String?)? {
+        guard let root = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any] else { return nil }
+        guard let status = ((root["Response"] as? [String: Any])?["Status"] ?? root["Status"]) as? [String: Any] else { return nil }
+        let code = (status["ec"] as? Int) ?? Int(status["ec"] as? String ?? "") ?? 0
+        return (code, status["em"] as? String ?? "", status["au"] as? String)
     }
 
     /// The "Response" of an operation answer, after checking its "Status".
@@ -126,13 +147,13 @@ actor GrandSlamLookup {
 
     func endpoints(device: AnisetteDeviceInfo) async throws -> GrandSlamEndpoints {
         if let cached { return cached }
-        var r = URLRequest(url: Self.url)
+        var r = URLRequest(url: Self.url, timeoutInterval: GrandSlamClient.requestTimeout)
         r.httpMethod = "GET"
         r.setValue(device.userAgent, forHTTPHeaderField: "User-Agent")
-        r.setValue(Locale.current.identifier, forHTTPHeaderField: AnisetteData.iLocaleKey)
+        r.setValue(AppleLocale.identifier, forHTTPHeaderField: AnisetteData.iLocaleKey)
         r.setValue(TimeZone.current.identifier, forHTTPHeaderField: AnisetteData.timeZoneKey)
         r.setValue("\(TimeZone.current.secondsFromGMT())", forHTTPHeaderField: "X-Apple-I-TimeZone-Offset")
-        if let region = Locale.current.region?.identifier { r.setValue(region, forHTTPHeaderField: "X-MMe-Country") }
+        r.setValue(AppleLocale.region, forHTTPHeaderField: "X-MMe-Country")
         for (k, v) in device.headers { r.setValue(v, forHTTPHeaderField: k) }
         let (data, response) = try await transport.send(r)
         guard response.isSuccess else { throw AppleIDNetworkError.http(status: response.statusCode, url: Self.url.absoluteString) }
@@ -176,22 +197,29 @@ public struct GrandSlamClient: Sendable {
 
     func endpoints() async throws -> GrandSlamEndpoints { try await lookup.endpoints(device: try await anisette.deviceInfo()) }
 
-    /// One operation ("init", "complete", "apptokens") on the gsService URL.
-    func operation(_ name: String, user: String, parameters: [String: Any]) async throws -> [String: Any] {
-        let a = try await anisette.anisette()
+    /// How long one request to GrandSlam may take (Ycode's choice: Apple answers in
+    /// well under a second; a stalled connection fails in this time, once, not 60 s).
+    public static let requestTimeout: TimeInterval = 30
+
+    /// One operation ("init", "complete", "apptokens") on the gsService URL. The
+    /// anisette data is fetched last, just before the request goes out.
+    func operation(_ name: String, user: String, parameters: [String: Any],
+                   seen: (@Sendable (AnisetteData) -> Void)? = nil) async throws -> [String: Any] {
         let url = URL(string: try await endpoints().gsService)!
-        var cpd: [String: Any] = ["bootstrap": true, "icscrec": true, "pbe": false, "prkgen": true, "svct": "iCloud", "loc": Locale.current.identifier]
+        let a = try await anisette.anisette()
+        seen?(a)
+        var cpd: [String: Any] = ["bootstrap": true, "icscrec": true, "pbe": false, "prkgen": true, "svct": "iCloud", "loc": AppleLocale.identifier]
         cpd.merge(a.headers) { _, b in b }
         var request: [String: Any] = ["o": name, "u": user, "cpd": cpd]
         request.merge(parameters) { _, b in b }
-        var r = URLRequest(url: url)
+        var r = URLRequest(url: url, timeoutInterval: Self.requestTimeout)
         r.httpMethod = "POST"
         r.setValue("text/x-xml-plist", forHTTPHeaderField: "Content-Type")
         r.setValue(a.device.clientInfo, forHTTPHeaderField: AnisetteDeviceInfo.clientInfoKey)
         r.setValue("*/*", forHTTPHeaderField: "Accept")
         r.setValue(a.device.userAgent, forHTTPHeaderField: "User-Agent")
         r.httpBody = try GrandSlamPlist.encode(["Header": ["Version": "1.0.1"], "Request": request])
-        let (data, response) = try await transport.send(r)
+        let (data, response) = try await AppleIDLog.$operation.withValue(name) { try await transport.send(r) }
         guard response.isSuccess else { throw AppleIDNetworkError.http(status: response.statusCode, url: url.absoluteString) }
         return try GrandSlamPlist.operationResponse(data)
     }
@@ -200,7 +228,7 @@ public struct GrandSlamClient: Sendable {
     func secondFactor(_ url: URL, method: String = "GET", login: GrandSlamLoginData, headers extra: [String: String] = [:],
                       json: [String: Any]? = nil) async throws -> (Data, HTTPURLResponse) {
         let a = try await anisette.anisette()
-        var r = URLRequest(url: url)
+        var r = URLRequest(url: url, timeoutInterval: Self.requestTimeout)
         r.httpMethod = method
         r.setValue(a.device.clientInfo, forHTTPHeaderField: AnisetteDeviceInfo.clientInfoKey)
         r.setValue("application/x-buddyml", forHTTPHeaderField: "Accept")

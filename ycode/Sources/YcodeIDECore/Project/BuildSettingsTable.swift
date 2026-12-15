@@ -250,10 +250,24 @@ public struct BuildSettingsTable: Equatable, Sendable {
     public static let valuesInBoxes = false
     /// The selected segment of the filter bars is grey, not the accent.
     public static let selectedSegmentIsGrey = true
-    /// The Levels view shows Resolved, the target and the project (and an
-    /// xcconfig column only when one assigns a shown setting), without the
-    /// platform-default column Ycode drew. Kept as one switch.
-    public static let showsPlatformDefaultColumn = false
+    /// The Levels view shows Resolved, the target, the project (an xcconfig
+    /// column only when one assigns a shown setting) and the platform
+    /// defaults ("macOS Default"), B7-F14-SETTINGS item 2. Kept as one switch.
+    public static let showsPlatformDefaultColumn = true
+    /// The Levels view marks the level whose value wins with a green-tinted
+    /// cell, not an outline box (B7-F14-SETTINGS item 2).
+    /// Levels column widths (B7-F14-SETTINGS item 2): Setting, Resolved and
+    /// each level column (target, xcconfigs, project, platform default).
+    public static let levelsSettingColumnWidth = 190.0
+    public static let levelsResolvedColumnWidth = 125.0
+    public static let levelsLevelColumnWidth = 105.0
+    public static let winningCellIsTinted = true
+    public static let winningCellOutlined = false
+    /// The winning cell's tint: the system green (#34C759 light, #30D158
+    /// dark) at this opacity over the row.
+    public static let winningCellTint: (light: UInt32, dark: UInt32) = (0x34C759, 0x30D158)
+    public static let winningCellTintOpacity: Double = 0.22
+    public static let winningCellCornerRadius: Double = 3
 }
 
 /// The Build Settings bar's state (`reference-ui-3.md` §1.8): defaults
@@ -351,7 +365,11 @@ extension ProjectEditorModel {
             return c
         }
         func providing(_ r: SettingRow) -> BuildSettingsTable.ColumnKind? {
-            r.providingLevel.flatMap { BuildSettingsTable.ColumnKind(rawValue: $0) }
+            if let level = r.providingLevel.flatMap({ BuildSettingsTable.ColumnKind(rawValue: $0) }) { return level }
+            // No level assigns it: the platform default wins, when shown.
+            guard options.view == .levels, BuildSettingsTable.showsPlatformDefaultColumn,
+                  BuildSettingDefaults.value(r.name, platform: platform, productType: productType) != nil else { return nil }
+            return .defaults
         }
         let sections = grouped.map { title, names in
             BuildSettingsTable.Section(title: title, columns: columns, rows: names.compactMap { n -> BuildSettingsTable.Row? in
@@ -375,6 +393,20 @@ extension ProjectEditorModel {
             })
         }
         return BuildSettingsTable(sections: sections)
+    }
+
+    /// The platform-default column's raw value: the defaults level, else
+    /// Ycode's table of platform defaults.
+    public func platformDefault(_ r: SettingRow, target: String?, configuration: String) -> String? {
+        r.defaults ?? BuildSettingDefaults.value(r.name, platform: settingsPlatform(target: target, configuration: configuration),
+                                                 productType: target.flatMap { self.target(named: $0)?.string("productType") })
+    }
+
+    /// The Levels view's winning level (B7-F14-SETTINGS item 2): the level
+    /// that assigns the value, else the platform default when there is one.
+    public func winningLevel(_ r: SettingRow, target: String?, configuration: String) -> String? {
+        if let level = r.providingLevel { return level }
+        return BuildSettingsTable.showsPlatformDefaultColumn && platformDefault(r, target: target, configuration: configuration) != nil ? "defaults" : nil
     }
 
     /// The text that defines a setting's resolved value, unexpanded.

@@ -212,7 +212,7 @@ extension WorkspaceShellModel {
         guard let m = popovers.newScheme else { return false }
         do {
             let s = try m.create(in: session.model)
-            let names = session.model.loadSchemes().map(\.name)
+            let names = session.model.shownSchemeNames()
             if !names.isEmpty { session.model.schemeNames = names }
             setSchemeNames(session.model.schemeNames)
             scheme = s.name

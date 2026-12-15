@@ -164,12 +164,18 @@ public final class ProjectEditorShellModel {
         !row.isHeader && row.target == selectedTarget && (selectedTarget != nil || row.title == projectName)
     }
 
-    /// Selects the project (nil) or a target, and a tab (else the shown tab
-    /// when the new selection has it, else its first).
+    /// Selects the project (nil) or a target, and a tab (else, between
+    /// targets, the shown tab; from the project to a target or back, the
+    /// tab each showed last: B7-F14-SETTINGS item 3, as macOS).
     public func select(target: String?, tab: Tab? = nil) {
+        let wasTarget = selectedTarget != nil
         selectedTarget = target
         let available = Self.tabs(forTarget: target != nil)
-        self.tab = tab.flatMap { available.contains($0) ? $0 : nil } ?? (available.contains(self.tab) ? self.tab : available[0])
+        self.tab = tab.flatMap { available.contains($0) ? $0 : nil }
+            ?? Tab(rawValue: ProjectEditorChrome.tabAfterSelecting(isTarget: target != nil, wasTarget: wasTarget, current: self.tab.rawValue,
+                                                                   lastTargetTab: lastTargetTab?.rawValue, lastProjectTab: lastProjectTab?.rawValue,
+                                                                   available: available.map(\.rawValue))) ?? available[0]
+        if target != nil { lastTargetTab = self.tab } else { lastProjectTab = self.tab }
         let (names, def) = model.configurations(of: target)
         configuration = configurationChosen && names.contains(configuration) ? configuration : (def ?? names.first ?? "Debug")
         if signingScope != "All", !names.contains(signingScope) { signingScope = "All" }
@@ -177,6 +183,14 @@ public final class ProjectEditorShellModel {
     }
 
     public func select(tab: Tab) { select(target: selectedTarget, tab: tab) }
+
+    /// The tab last shown for a target and for the project (item 3).
+    var lastTargetTab: Tab?
+    var lastProjectTab: Tab?
+
+    /// The jump bar's items (B7-F14-SETTINGS item 8): "<Project> › <the
+    /// selected project or target>", as macOS.
+    public var jumpBarItems: [String] { ProjectEditorChrome.jumpBarItems(projectName: projectName, selection: selectedTarget) }
 
     /// The configurations the pop-up lists, for the selection.
     public var configurationNames: [String] { model.configurations(of: selectedTarget).names }
@@ -392,7 +406,8 @@ public enum ProjectEditorMetrics {
     public static let capabilityFallbackSymbol = "checkmark.circle"
 
     public static func capabilitySymbol(_ d: CapabilityDefinition) -> String {
-        capabilitySymbolsDrawn.contains(d.symbol) ? d.symbol : capabilityFallbackSymbol
+        let s = CapabilityCatalog.badge(d).symbol
+        return capabilitySymbolsDrawn.contains(s) || CapabilityCatalog.listedOnlyGlyphs.contains(s) ? s : capabilityFallbackSymbol
     }
 
     /// The symbol for a `BuildPhaseItem.glyph` kind (macOS's, but h.square

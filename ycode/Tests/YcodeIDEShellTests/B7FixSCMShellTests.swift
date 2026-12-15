@@ -67,9 +67,9 @@ import Testing
         #expect(scm.snapshot.changes.contains { $0.path.hasSuffix("Notes.txt") })
     }
 
-    // MARK: Item 3: commit mode survives a Project navigator selection
+    // MARK: Item 3 (B7-F14): a Project navigator selection leaves commit mode
 
-    @Test func commitModeSurvivesProjectNavigatorSelection() async throws {
+    @Test func projectNavigatorSelectionLeavesCommitMode() async throws {
         let g = try GitPackage()
         defer { g.remove() }
         try g.write("README.md", "changed\n")
@@ -79,11 +79,15 @@ import Testing
         scm.reduceMotion = true
         m.perform(.scmCommit)
         await scm.idle()
-        #expect(scm.isInCommitMode && !CommitMode.projectNavigatorSelectionLeaves)
+        #expect(scm.isInCommitMode && CommitMode.projectNavigatorSelectionLeaves)
         m.showNavigator(.project)
         m.openFromNavigator(path)
-        #expect(scm.isInCommitMode && m.document?.path == path)   // the file opens behind
-        // Any other open leaves it.
+        // B7-F14: commit mode ends and the file shows in the editor.
+        #expect(!scm.isInCommitMode && m.document?.path == path)
+        // Any other open leaves it too.
+        m.perform(.scmCommit)
+        await scm.idle()
+        #expect(scm.isInCommitMode)
         m.open(path)
         #expect(!scm.isInCommitMode)
     }

@@ -29,9 +29,14 @@ final class EditableListView: NSView, NSTableViewDataSource, NSTableViewDelegate
     /// A row's height (observed).
     static let rowHeight: CGFloat = 19
 
-    init(title: String, columns: [String], emptyText: String? = nil) {
+    init(title: String, columns: [String], emptyText: String? = nil, buttonLabels: (add: String, remove: String)? = nil) {
         self.columns = columns
         super.init(frame: .zero)
+        // VoiceOver names what "+" and "−" add and remove (B7-F15-SCHEME item 4).
+        if let buttonLabels {
+            addButton.setAccessibilityLabel(buttonLabels.add)
+            removeButton.setAccessibilityLabel(buttonLabels.remove)
+        }
         let label = NSTextField(labelWithString: title)
         label.font = .boldSystemFont(ofSize: 11)
         let check = NSTableColumn(identifier: .init("on"))
@@ -97,7 +102,19 @@ final class EditableListView: NSView, NSTableViewDataSource, NSTableViewDelegate
         let r = rows.count - 1
         table.selectRowIndexes([r], byExtendingSelection: false)
         table.scrollRowToVisible(r)
-        if table.window != nil { table.editColumn(1, row: r, with: nil, select: true) }
+        beginEditing(row: r)
+    }
+
+    /// Puts the caret in a row's first text field (B7-F14-SCHEME item 6:
+    /// "+" adds the row already in editing). The field is made first
+    /// responder itself: `editColumn` does not reach a view-based row's
+    /// plain text field.
+    func beginEditing(row r: Int) {
+        guard let window = table.window, rows.indices.contains(r) else { return }
+        table.layoutSubtreeIfNeeded()
+        guard let field = table.view(atColumn: 1, row: r, makeIfNecessary: true) as? NSTextField else { return }
+        field.isEditable = true
+        if window.makeFirstResponder(field) { field.currentEditor()?.selectAll(nil) }
     }
 
     /// The row in editing, if any (its field holds the caret).
@@ -118,6 +135,22 @@ final class EditableListView: NSView, NSTableViewDataSource, NSTableViewDelegate
             rows[row].fields[field] = value
             onChange?(rows)
         }
+    }
+
+    /// Escape in a row's field: discards the typed text; a row left with
+    /// every field empty (a "+" not typed into) is removed, not saved as an
+    /// empty value (B7-F15-SCHEME item 3). False when no row is in editing.
+    @discardableResult
+    func abortEditing() -> Bool {
+        guard let f = editingField else { return false }
+        let row = f.tag / 10
+        f.abortEditing()
+        window?.makeFirstResponder(table)
+        if rows.indices.contains(row), rows[row].fields.allSatisfy(\.isEmpty) {
+            rows.remove(at: row)
+            onChange?(rows)
+        }
+        return true
     }
 
     @objc func removeRow() {
@@ -222,9 +255,11 @@ public final class SchemeEditorController: NSViewController, NSTableViewDataSour
 
     let actionList = NSTableView()
     let pane = NSStackView()
-    private let tabs = NSSegmentedControl(labels: SchemeEditorController.runTabs, trackingMode: .selectOne, target: nil, action: nil)
-    let arguments = EditableListView(title: "Arguments Passed On Launch", columns: ["Argument"], emptyText: "No Arguments")
-    let environment = EditableListView(title: "Environment Variables", columns: ["Name", "Value"], emptyText: "No Environment Variables")
+    let tabs = NSSegmentedControl(labels: SchemeEditorController.runTabs, trackingMode: .selectOne, target: nil, action: nil)
+    let arguments = EditableListView(title: "Arguments Passed On Launch", columns: ["Argument"], emptyText: "No Arguments",
+                                     buttonLabels: SchemeEditorSpec.listButtonLabels("arguments"))
+    let environment = EditableListView(title: "Environment Variables", columns: ["Name", "Value"], emptyText: "No Environment Variables",
+                                       buttonLabels: SchemeEditorSpec.listButtonLabels("environment"))
 
     // MARK: Beta 7 (P-114, P-115)
 
@@ -305,6 +340,11 @@ public final class SchemeEditorController: NSViewController, NSTableViewDataSour
 
         tabs.target = self
         tabs.action = #selector(tabChosen)
+        // The selected tab has the standard neutral segment, not the accent
+        // fill (B7-F14-SCHEME item 7; as Build Settings' controls, P-101;
+        // Linux's segmented picker is grey already).
+        tabs.selectedSegmentBezelColor = .systemGray
+        tabs.setAccessibilityIdentifier("SchemeEditor.tabs")
         pane.orientation = .vertical
         pane.alignment = .leading
         pane.spacing = 10
@@ -502,14 +542,19 @@ public final class SchemeEditorController: NSViewController, NSTableViewDataSour
         // Targets | Analyze | Test | Run | Profile | Archive, with +/−
         // and a filter (reference-ui-5.md §11.3, P11).
         let order = SchemeEditorSpec.buildColumnActions
-        let entries = scheme.buildEntries.filter { buildTargetsFilter.isEmpty || $0.reference.blueprintName.localizedCaseInsensitiveContains(buildTargetsFilter) }
+        // Every target of the build action, and the Test action's test
+        // targets it does not list (B7-F14-SCHEME item 4).
+        let entries = SchemeEditorSpec.buildRows(scheme)
+            .filter { buildTargetsFilter.isEmpty || $0.reference.blueprintName.localizedCaseInsensitiveContains(buildTargetsFilter) }
         let rows = entries.map { e -> [NSView] in
             var r: [NSView] = [NSTextField(labelWithString: e.reference.blueprintName)]
             for a in order {
                 let c = BuildFlagBox(checkboxWithTitle: "", target: self, action: #selector(buildFlagToggled(_:)))
                 c.state = e.actions.contains(a) ? .on : .off
                 c.action2 = a
-                c.blueprint = e.reference.blueprintIdentifier
+                c.row = e
+                c.isEnabled = !(e.isImplicit && a == .testing)
+                c.setAccessibilityIdentifier("BuildAction.\(e.reference.blueprintName).\(a.rawValue)")
                 r.append(c)
             }
             return r
@@ -527,11 +572,16 @@ public final class SchemeEditorController: NSViewController, NSTableViewDataSour
 
     final class BuildFlagBox: NSButton {
         var action2: Scheme.Action = .running
-        var blueprint = ""
+        var row: SchemeEditorSpec.BuildRow?
     }
 
     @objc private func implicitToggled(_ b: NSButton) { scheme.setBuildImplicitDependencies(b.state == .on) }
-    @objc private func buildFlagToggled(_ b: BuildFlagBox) { scheme.setBuild(b.action2, b.state == .on, blueprintIdentifier: b.blueprint) }
+    @objc private func buildFlagToggled(_ b: BuildFlagBox) {
+        guard let row = b.row else { return }
+        SchemeEditorSpec.setBuild(b.action2, b.state == .on, row: row, in: &scheme)
+        // An implicit test target that gained an entry is an entry now.
+        if row.isImplicit { reloadPane() }
+    }
 
     private func runInfoPane(_ element: String) {
         pane.addArrangedSubview(configurationRow(element))
@@ -657,6 +707,9 @@ public final class SchemeEditorController: NSViewController, NSTableViewDataSour
     /// Run ▸ Options rows with their defaults; rows with a binding
     /// (`SchemeOptionBinding`) and the working directory edit the scheme.
     public static let runOptionRows: [(String, String)] = SchemeEditorSpec.runOptionRows.map { ($0.label, $0.value) }
+    /// The platforms of the scheme's run target (set by the window): a
+    /// macOS app's Options have no iOS-only rows (B7-F14-SCHEME item 7).
+    public var runPlatforms: Set<String> = []
     static let checkedByDefault = SchemeEditorSpec.checkedByDefault
     static let checkboxRows = SchemeEditorSpec.checkboxRows
 
@@ -667,7 +720,7 @@ public final class SchemeEditorController: NSViewController, NSTableViewDataSour
         stack.alignment = .leading
         stack.spacing = 8
         let saved = pane
-        for (label, value) in Self.runOptionRows {
+        for (label, value) in SchemeEditorSpec.runOptions(platforms: runPlatforms) {
             if label == "Working Directory" {
                 let (c, f) = workingDirectoryControls()
                 stack.addArrangedSubview(fixedEnabled(label, NSStackView(views: [c, f])))
@@ -929,6 +982,10 @@ public final class SchemeEditorController: NSViewController, NSTableViewDataSour
     @discardableResult
     public func escapePressed() -> Bool {
         guard isViewLoaded, let w = view.window else { closeSheet(); return true }
+        if arguments.abortEditing() || environment.abortEditing() {
+            w.makeFirstResponder(actionList)
+            return true
+        }
         if let editor = w.firstResponder as? NSTextView, editor.isFieldEditor, let field = editor.delegate as? NSTextField {
             field.abortEditing()
             w.makeFirstResponder(actionList)

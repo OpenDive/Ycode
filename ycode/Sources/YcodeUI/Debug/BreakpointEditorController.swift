@@ -30,6 +30,23 @@ public final class BreakpointEditorController: NSViewController, NSTextFieldDele
     /// Each action's kind pop-up and text field, in order.
     public private(set) var actionPopUps: [NSPopUpButton] = []
     public private(set) var actionFields: [NSTextField] = []
+    /// The Condition field's completion (B7-F14, `BreakpointConditionCompletion`):
+    /// the paused frame's variables (set by the window) and the file's names.
+    /// B7-F15: set again when the program stops while the editor is open;
+    /// the names are then rebuilt for that frame.
+    public var frameVariables: [String] = [] { didSet { if frameVariables != oldValue { builtCompletion = nil } } }
+    public var completion: BreakpointConditionCompletion {
+        get {
+            if let c = builtCompletion { return c }
+            let c = BreakpointConditionCompletion(variables: frameVariables, fileText: try? String(contentsOfFile: breakpoint.file, encoding: .utf8))
+            builtCompletion = c
+            return c
+        }
+        set { builtCompletion = newValue }
+    }
+    private var builtCompletion: BreakpointConditionCompletion?
+    /// The list under the Condition field while it shows.
+    public let completionList = ConditionCompletionListView()
 
     public init(breakpoint: BreakpointStore.Breakpoint) {
         self.breakpoint = breakpoint
@@ -48,6 +65,7 @@ public final class BreakpointEditorController: NSViewController, NSTextFieldDele
         nameField.stringValue = breakpoint.name
         nameField.delegate = self
         conditionField.stringValue = breakpoint.condition
+        conditionField.delegate = self
         ignoreField.stringValue = String(breakpoint.ignoreCount)
         ignoreField.alignment = .right
         ignoreField.widthAnchor.constraint(equalToConstant: L.ignoreFieldSize.width).isActive = true
@@ -114,6 +132,9 @@ public final class BreakpointEditorController: NSViewController, NSTextFieldDele
             root.heightAnchor.constraint(greaterThanOrEqualToConstant: L.popoverHeight),
         ])
         preferredContentSize = NSSize(width: L.popoverWidth, height: L.popoverHeight)
+        completionList.isHidden = true
+        completionList.onChoose = { [weak self] i in self?.acceptCompletion(i) }
+        root.addSubview(completionList)   // over the rows below the field
         view = root
         rebuildActions()
     }
@@ -255,6 +276,54 @@ public final class BreakpointEditorController: NSViewController, NSTextFieldDele
     public func controlTextDidChange(_ n: Notification) {
         guard let f = n.object as? NSTextField else { return }
         if f === nameField { setName(f.stringValue) } else if actionFields.contains(where: { $0 === f }) { actionTextChanged(f) }
+        if f === conditionField { conditionTyped() }
+    }
+
+    // MARK: Condition completion (B7-F14)
+
+    /// The caret in the Condition field (its end when it is not editing).
+    var conditionCaret: Int {
+        (conditionField.currentEditor() as? NSTextView)?.selectedRange().location ?? (conditionField.stringValue as NSString).length
+    }
+
+    /// The Condition field's text changed: the list follows the word typed.
+    public func conditionTyped() {
+        completion.update(text: conditionField.stringValue, caret: conditionCaret)
+        showCompletion()
+    }
+
+    func showCompletion() {
+        guard completion.isShown, isViewLoaded else { completionList.isHidden = true; return }
+        view.layoutSubtreeIfNeeded()
+        let f = conditionField.convert(conditionField.bounds, to: view)
+        let h = CGFloat(BreakpointConditionCompletion.listHeight(count: completion.visible.count))
+        // Under the field (the root is not flipped: below is smaller y).
+        let y = view.isFlipped ? f.maxY + 2 : f.minY - 2 - h
+        completionList.frame = NSRect(x: f.minX, y: y, width: f.width, height: h)
+        completionList.names = completion.visible
+        completionList.selected = completion.selected
+        completionList.isHidden = false
+    }
+
+    /// Accepts a name (the selected one): it replaces the word typed.
+    public func acceptCompletion(_ index: Int? = nil) {
+        guard let r = completion.accept(index, text: conditionField.stringValue, caret: conditionCaret) else { return }
+        conditionField.stringValue = r.text
+        (conditionField.currentEditor() as? NSTextView)?.setSelectedRange(NSRange(location: r.caret, length: 0))
+        completionList.isHidden = true
+        changed()
+    }
+
+    /// The arrows, Return, Tab and Escape while the list shows.
+    public func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
+        guard control === conditionField, completion.isShown, !completionList.isHidden else { return false }
+        switch selector {
+        case #selector(NSResponder.moveDown(_:)): completion.move(1); showCompletion(); return true
+        case #selector(NSResponder.moveUp(_:)): completion.move(-1); showCompletion(); return true
+        case #selector(NSResponder.insertNewline(_:)), #selector(NSResponder.insertTab(_:)): acceptCompletion(); return true
+        case #selector(NSResponder.cancelOperation(_:)): completion.close(); completionList.isHidden = true; return true
+        default: return false
+        }
     }
 
     @objc func addActionClicked() { addAction() }
@@ -319,4 +388,50 @@ public final class KeyLoopButton: NSButton {
 public final class KeyLoopPopUpButton: NSPopUpButton {
     public override var canBecomeKeyView: Bool { true }
     public override var acceptsFirstResponder: Bool { true }
+}
+
+/// The Condition field's completion list (B7-F14): the names as rows, the
+/// selected one highlighted, a click accepts one.
+@MainActor
+public final class ConditionCompletionListView: NSView {
+    public var names: [String] = [] { didSet { needsDisplay = true; setAccessibilityValue(names.joined(separator: ", ")) } }
+    public var selected = 0 { didSet { needsDisplay = true } }
+    var onChoose: ((Int) -> Void)?
+    public override var isFlipped: Bool { true }
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        wantsLayer = true
+        layer?.cornerRadius = 5
+        layer?.borderWidth = 1
+        setAccessibilityRole(.list)
+        setAccessibilityLabel("Completions")
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    public override func draw(_ dirtyRect: NSRect) {
+        NSColor.controlBackgroundColor.setFill()
+        bounds.fill()
+        layer?.borderColor = NSColor.separatorColor.cgColor
+        let h = CGFloat(BreakpointConditionCompletion.rowHeight)
+        let font = NSFont.monospacedSystemFont(ofSize: CGFloat(BreakpointConditionCompletion.fontSize), weight: .regular)
+        for (i, n) in names.prefix(BreakpointConditionCompletion.maxRows).enumerated() {
+            let r = NSRect(x: 2, y: 2 + CGFloat(i) * h, width: bounds.width - 4, height: h)
+            if i == selected {
+                NSColor.selectedContentBackgroundColor.setFill()
+                NSBezierPath(roundedRect: r, xRadius: 4, yRadius: 4).fill()
+            }
+            let color: NSColor = i == selected ? .alternateSelectedControlTextColor : .labelColor
+            (n as NSString).draw(at: NSPoint(x: r.minX + 6, y: r.minY + (h - font.boundingRectForFont.height) / 2 + 1),
+                                 withAttributes: [.font: font, .foregroundColor: color])
+        }
+    }
+
+    public override func mouseDown(with event: NSEvent) {
+        let p = convert(event.locationInWindow, from: nil)
+        let i = Int((p.y - 2) / CGFloat(BreakpointConditionCompletion.rowHeight))
+        if names.indices.contains(i) { onChoose?(i) }
+    }
 }

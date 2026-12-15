@@ -30,7 +30,7 @@ public struct SystemBuildRule: Equatable, Sendable {
 
     /// The Process row's text: the file type's description where one is
     /// known, else the identifier itself (`workflows-observed.md` §3).
-    public var processText: String { SystemBuildRules.fileTypeDescriptions[fileType] ?? fileType }
+    public var processText: String { BuildRuleFileTypes.name(fileType) }
     /// The Using row's text: the tool's name, else its identifier.
     public var usingText: String { toolName ?? tool }
     /// The Process row's accessibility value: the description, the file
@@ -95,16 +95,9 @@ public enum SystemBuildRules {
         .init("System Assembler rule", "sourcecode.asm", "*.s", "com.apple.compilers.gcc", toolName: "Default Compiler"),
     ]
 
-    /// File type descriptions the capture shows in the Process row. Other
-    /// types show their identifier (the capture's examples: image.png,
-    /// folder.assetcatalog, text.plist); descriptions not captured stay
-    /// identifiers until a capture names them.
-    public static let fileTypeDescriptions: [String: String] = [
-        "sourcecode.swift": "Swift source files",
-        "sourcecode.metal": "Metal shader source files",
-        "folder.rkassets": "Reality Assets",
-        "wrapper.scncache": "SceneKit shader cache",
-    ]
+    /// File type descriptions for the Process row: every file type has its
+    /// human-readable name (`BuildRuleFileTypes`, B7-F14-SETTINGS item 5).
+    public static var fileTypeDescriptions: [String: String] { BuildRuleFileTypes.names }
 
     /// The system rules of a target: the same list, in the reference's
     /// order, for every native target type and platform.

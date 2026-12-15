@@ -6,8 +6,8 @@ import YcodeIDEShell
 /// What the editor draws for Code Review (P-067, P-135), read once per
 /// body: the line tints and each change's removed lines in the rows left
 /// empty above its new ones (`EditorWrapState.reserved`), with the
-/// no line numbers and no label; they open in the reference's steps
-/// (`CodeReviewInline.openingProgress`), with no fade.
+/// no line numbers and no label; Code Review swaps in at once at about
+/// +180 ms (`CodeReviewInline.openingProgress`), with no slide or fade.
 @MainActor
 struct CodeReviewPaint {
     var marks: [Int: LineDiff.Row.Kind]

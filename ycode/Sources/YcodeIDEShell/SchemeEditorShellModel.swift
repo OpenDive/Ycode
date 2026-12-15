@@ -66,6 +66,9 @@ public final class SchemeEditorShellModel {
         public var isExpanded = false
         public var isBold = false
         public var isEnabled = true
+        /// Columns whose control is shown but fixed (an implicit test
+        /// target's Test box in Build).
+        public var fixedColumns: Set<Int> = []
     }
 
     public enum Cell: Equatable {
@@ -92,6 +95,9 @@ public final class SchemeEditorShellModel {
     public private(set) var scheme: Scheme
     public let configurations: [String]
     public var availableTargets: [Scheme.BuildableReference] = []
+    /// The platforms of the scheme's run target: a macOS app's Run ▸
+    /// Options have no iOS-only rows (B7-F14-SCHEME item 7).
+    public var runPlatforms: Set<String> = []
     public var schemeNames: [String] = []
     public var discoveredTests: [DiscoveredTest] = []
     public var testTargetOf: (DiscoveredTest) -> String = { _ in "" }
@@ -232,13 +238,18 @@ public final class SchemeEditorShellModel {
         out.append(Row("build.taskBacktraces", "Build Debugging", .check("Task Backtraces", on: false), enabled: false))
         out.append(Row("build.modulesReport", "", .check("Modules Report", on: false), enabled: false))
         let f = buildTargetsFilter
-        let entries = scheme.buildEntries.filter { f.isEmpty || $0.reference.blueprintName.localizedCaseInsensitiveContains(f) }
-        let have = Set(scheme.buildEntries.map(\.reference.blueprintIdentifier))
+        // Every target of the build action, and the Test action's test
+        // targets it does not list (B7-F14-SCHEME item 4).
+        let all = SchemeEditorSpec.buildRows(scheme)
+        let entries = all.filter { f.isEmpty || $0.reference.blueprintName.localizedCaseInsensitiveContains(f) }
+        let have = Set(all.map(\.reference.blueprintIdentifier))
         let addable = availableTargets.filter { !have.contains($0.blueprintIdentifier) }
+        let testColumn = (SchemeEditorSpec.buildColumnActions.firstIndex(of: .testing) ?? 1) + 1
         let table = Table(columns: SchemeEditorSpec.buildColumns,
                           rows: entries.map { en in
                               TableRow(id: en.reference.blueprintIdentifier,
-                                       cells: [.text(en.reference.blueprintName, subtitle: nil)] + SchemeEditorSpec.buildColumnActions.map { .check(en.actions.contains($0)) })
+                                       cells: [.text(en.reference.blueprintName, subtitle: nil)] + SchemeEditorSpec.buildColumnActions.map { .check(en.actions.contains($0)) },
+                                       fixedColumns: en.isImplicit ? [testColumn] : [])
                           },
                           filter: f, empty: "No Targets", canAdd: !addable.isEmpty, addChoices: addable.map { ($0.blueprintName, $0.blueprintIdentifier) })
         out.append(Row("BuildAction.targets", "", .table(table)))
@@ -338,7 +349,18 @@ public final class SchemeEditorShellModel {
         setListRows(e.list, rows)
     }
 
-    public func cancelListEdit() { listEdit = nil }
+    /// Escape: the typed text is discarded; a row left with every field
+    /// empty (a "+" not typed into) is removed, not saved as an empty value
+    /// (B7-F15-SCHEME item 3).
+    public func cancelListEdit() {
+        guard let e = listEdit else { return }
+        listEdit = nil
+        var rows = listRows(e.list)
+        guard rows.indices.contains(e.row), rows[e.row].fields.allSatisfy(\.isEmpty) else { return }
+        rows.remove(at: e.row)
+        setListRows(e.list, rows)
+        if listSelection[e.list] == e.row { listSelection[e.list] = nil }
+    }
 
     public func setListRows(_ list: String, _ rows: [ListRow]) {
         let e = element
@@ -354,7 +376,7 @@ public final class SchemeEditorShellModel {
     func runOptionRows() -> [Row] {
         var out: [Row] = []
         let e = "LaunchAction"
-        for (label, value) in SchemeEditorSpec.runOptionRows {
+        for (label, value) in SchemeEditorSpec.runOptions(platforms: runPlatforms) {
             if label == "Working Directory" {
                 out.append(workingDirectoryRow())
             } else if let b = SchemeOptionBinding.checkboxes[value] {
@@ -576,8 +598,9 @@ public final class SchemeEditorShellModel {
     public func setCell(_ tableID: String, row: String, column: Int, check on: Bool? = nil, choice: Int? = nil) {
         switch tableID {
         case "BuildAction.targets":
-            guard let on, column >= 1, column - 1 < SchemeEditorSpec.buildColumnActions.count else { return }
-            edit { $0.setBuild(SchemeEditorSpec.buildColumnActions[column - 1], on, blueprintIdentifier: row) }
+            guard let on, column >= 1, column - 1 < SchemeEditorSpec.buildColumnActions.count,
+                  let r = SchemeEditorSpec.buildRows(scheme).first(where: { $0.reference.blueprintIdentifier == row }) else { return }
+            edit { SchemeEditorSpec.setBuild(SchemeEditorSpec.buildColumnActions[column - 1], on, row: r, in: &$0) }
         case "TestAction.testables":
             guard let r = testRows.first(where: { $0.id == row }) else { return }
             // Included is column 0; the bundle's Options... menu is in column 1.

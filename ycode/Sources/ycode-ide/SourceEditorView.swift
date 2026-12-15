@@ -140,6 +140,7 @@ struct SourceEditorView: View {
                 model.updateCaretSymbol()
                 c.onEscape = { [weak bar, weak model] in
                     if model?.debug.closeDataTipOnEscape() == true { return true }   // P-124 (DataTipView.swift)
+                    if model?.closeChangeBarPopover() == true { return true }   // B7-F14 (CodeReviewViews.swift)
                     if let model, model.languageFeatures.popover != nil {
                         model.dismissQuickHelp()
                         return true
@@ -148,6 +149,7 @@ struct SourceEditorView: View {
                     bar.isShown = false
                     return true
                 }
+                c.onJumpBarMenuKey = { [weak model] a in ShellJumpBarMenuRequests.kind(a).map { model?.jumpBarMenuRequests.open($0) } }   // B7-F15
                 c.scheduleRefine(after: 0.05)
                 c.requestCompletions = { [weak model] in await model?.completions() ?? [] }
                 DebugGutter.connect(c, model: model)

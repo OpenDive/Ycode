@@ -797,6 +797,10 @@ public final class NavigatorAreaController: NSViewController, NSOutlineViewDataS
     public var savedProjectExpansion: [String]?
     /// Called when the user expands or collapses a project row.
     public var onProjectExpansionChange: (([String]) -> Void)?
+    /// B7-F14: the Repositories tree's expanded rows per workspace (+Repositories.swift).
+    public var savedSourceControlExpansion: Set<String>?
+    public var onSourceControlExpansionChange: ((Set<String>) -> Void)?
+    var applyingSourceControlExpansion = false
     private var restoringExpansion = false
     var projectFilterActive: Bool { !filterText.isEmpty || filterRecent || filterSourceControl }
 
@@ -840,8 +844,8 @@ public final class NavigatorAreaController: NSViewController, NSOutlineViewDataS
         onProjectExpansionChange?(now)
     }
 
-    public func outlineViewItemDidExpand(_ notification: Notification) { projectExpansionChanged() }
-    public func outlineViewItemDidCollapse(_ notification: Notification) { projectExpansionChanged() }
+    public func outlineViewItemDidExpand(_ notification: Notification) { projectExpansionChanged(); sourceControlExpansionChanged(notification, expanded: true); debugExpansionChanged(notification, expanded: true) }
+    public func outlineViewItemDidCollapse(_ notification: Notification) { projectExpansionChanged(); sourceControlExpansionChanged(notification, expanded: false); debugExpansionChanged(notification, expanded: false) }
 
     @objc func filterChanged() {
         filterTexts[selectedIndex] = filter.stringValue
@@ -1575,13 +1579,15 @@ public final class NavigatorAreaController: NSViewController, NSOutlineViewDataS
     public func setDebugState(threads: [DebugThread], stoppedThread: Int?, frames: [StackFrame]) {
         lastDebugState = (threads, stoppedThread, frames)
         roots[6] = DebugNavigatorRows.debugTree(process: debugProcess, gauges: showsGauges, threads: threads, stoppedThread: stoppedThread, frames: frames,
+                                                threadStacks: debugThreadStacks(),   // B7-F14: every thread's frames
                                                 byQueue: showThreadsByQueue, compressed: compressedStackFrames, interestingOnly: interestingContentOnly,
                                                 runningBlocksOnly: runningBlocksOnly)
         reloadIfShowing(6)
-        if selectedIndex == 6 { outline.expandItem(nil, expandChildren: true) }
+        if selectedIndex == 6 { expandDebugTree() }   // B7-F15: collapsed threads stay collapsed (+ThreadExpansion.swift)
     }
 
     public var onSelectFrame: ((Int) -> Void)?
+    public var threadStacksSource: (() -> [Int: [StackFrame]])?   // B7-F14 (+Debug.swift)
 
     /// The current rows of a navigator (for tests).
     public func rows(_ index: Int) -> [OutlineItem] { roots[index] }
@@ -1648,6 +1654,7 @@ public final class NavigatorAreaController: NSViewController, NSOutlineViewDataS
         outline.reloadData()
         if index == 1 { expandSourceControlRows(keeping: nil) } else if index != 0 { outline.expandItem(nil, expandChildren: true) } else if projectFilterActive { outline.expandItem(nil, expandChildren: true) } else { restoreProjectExpansion() }
         if index == 0 { reselectProjectRows(parkedProjectRows.keys, scrollOrigin: parkedProjectRows.scroll) }
+        if index == 6 { expandDebugTree() }   // B7-F15 (+ThreadExpansion.swift)
         updateEmpty()
         onShownViewChange?()
     }

@@ -92,6 +92,7 @@ import Testing
         #expect(changes[1].detail == "1")
         #expect(changes[2].symbol == WorkspaceChrome.fileSymbol("Greeting.swift") && changes[2].tint == .icon(.orange))
         m.sourceControl.mode = .repositories
+        m.sourceControl.setExpanded("repository", true, recursive: true)   // B7-F14: it opens collapsed
         let repos = m.sourceControl.rows
         #expect(repos[0].symbol == RepositoriesViewStyle.repositorySymbol && repos[0].tint == .icon(.grey) && !repos[0].isBold)
         #expect(repos.filter { $0.id.hasPrefix("group:") }.allSatisfy { $0.tint == .icon(.grey) })

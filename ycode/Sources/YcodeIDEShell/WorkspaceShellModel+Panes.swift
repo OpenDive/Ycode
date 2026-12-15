@@ -188,8 +188,16 @@ extension WorkspaceShellModel {
     /// The jump bar's components for `path` (as `jumpPath` for the focused file).
     public func jumpPath(for path: String?) -> [(title: String, symbol: String)] {
         guard let path else { return [] }
-        return WorkspaceChrome.jumpPath(for: URL(fileURLWithPath: path), root: session.model.root, workspaceName: workspaceName,
-                                        hideExtension: hidesFileExtensions).map { (title: $0.0, symbol: $0.1) }
+        let all = WorkspaceChrome.jumpPath(for: URL(fileURLWithPath: path), root: session.model.root, workspaceName: workspaceName,
+                                           hideExtension: hidesFileExtensions).map { (title: $0.0, symbol: $0.1) }
+        // The project editor: "<Project> › <the selected item>", as macOS (B7-F14-SETTINGS item 8).
+        return Array(all.dropFirst(Self.jumpPathSkip(path, count: all.count)))
+    }
+
+    /// Leading path items the jump bar leaves out: all but the project's
+    /// own for a project (B7-F14-SETTINGS item 8).
+    static func jumpPathSkip(_ path: String, count: Int) -> Int {
+        (path as NSString).pathExtension == "xcodeproj" ? max(0, count - 1) : 0
     }
 
     // MARK: The image editor

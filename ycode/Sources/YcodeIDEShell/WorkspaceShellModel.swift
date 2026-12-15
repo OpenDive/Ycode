@@ -514,6 +514,7 @@ public final class WorkspaceShellModel {
     /// A document was reloaded from disk: its issues are dropped until new
     /// ones come (bug 5).
     func dropIssuesForReload(_ d: EditorDocument) {
+        session.fileReloadedFromDisk(d.path, text: d.buffer.text)   // B7-F14 bug 5
         let target = IssueMerge.canonicalPath(d.path)
         issueLines[target]?.reloaded()
         issueLineCounts[target] = d.buffer.document.lineCount

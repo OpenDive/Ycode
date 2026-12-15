@@ -144,10 +144,15 @@ struct B7SourceControlTests {
         #expect(CodeReviewInline.deletionAccessibilityValue(blocks[0]) == "Deletion at original lines 2 through 2")
         #expect(CodeReviewInline.deletionAccessibilityLabel == "Show Change Deletion")
         #expect(!CodeReviewInline.showsLabel)
+        // B7-F14: one swap at about +180 ms, nothing in between.
         #expect(CodeReviewInline.openingProgress(elapsed: 0.17) == 0)
-        #expect(CodeReviewInline.openingProgress(elapsed: 0.18) > 0 && CodeReviewInline.openingProgress(elapsed: 0.18) < 0.5)
-        #expect(CodeReviewInline.openingProgress(elapsed: 0.2) >= 0.5)
-        #expect(CodeReviewInline.openingProgress(elapsed: 0.437) == 1)
+        #expect(CodeReviewInline.openingProgress(elapsed: 0.179) == 0)
+        #expect(CodeReviewInline.openingProgress(elapsed: 0.18) == 1)
+        #expect(CodeReviewInline.openingProgress(elapsed: 0.2) == 1)
+        for ms in stride(from: 0, through: 500, by: 5) {
+            let p = CodeReviewInline.openingProgress(elapsed: Double(ms) / 1000)
+            #expect(p == 0 || p == 1, "no partial state at +\(ms) ms")
+        }
         #expect(CodeReviewInline.insertedBand(dark: true) == 0x213C2D && CodeReviewInline.insertedBand(dark: false) == 0xE3FBEB)
         #expect(CodeReviewInline.deletedBand(dark: true) == 0x4E2825 && CodeReviewInline.deletedBand(dark: false) == 0xFDF2F0)
     }

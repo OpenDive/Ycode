@@ -12,6 +12,9 @@ import YcodeIDECore
 extension WorkspaceWindowController {
     /// Shows `url` in the File inspector after the editor's frame.
     func showInspectorAfterEditor(file url: URL?) {
+        // Several files selected in the navigator: the inspector shows them
+        // all, not the file the editor opened (B7-F14-SETTINGS item 7).
+        guard !navigatorShowsSeveralFiles else { return }
         let follow = inspectorFollowBox
         follow.generation += 1
         let onScreen = window.map { $0.isVisible && $0.occlusionState.contains(.visible) } ?? false
@@ -30,7 +33,7 @@ extension WorkspaceWindowController {
                 self.inspectorFollowBox.pending = false
                 // Only if the editor still shows it (another editor may
                 // have set the inspector since).
-                guard self.isShowingInEditor(url) else { return }
+                guard self.isShowingInEditor(url), !self.navigatorShowsSeveralFiles else { return }
                 self.inspector.show(file: url)
             }
         }
@@ -61,4 +64,9 @@ final class InspectorFollow {
     var isEnabled = false
     /// Defers off every display too (tests).
     var defersOffscreen = false
+}
+
+extension WorkspaceWindowController {
+    /// Several files are selected together in the project navigator.
+    var navigatorShowsSeveralFiles: Bool { navigator.selectedProjectFiles.count > 1 }
 }

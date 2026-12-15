@@ -4,14 +4,13 @@ import YcodeIDECore
 
 // Data tips on macOS (P-124; the shared model is `DataTipModel.swift`):
 // while the debugger is paused, the pointer resting on a variable in the
-// source editor shows its value in beta 5's anchored popover
-// (`AnchoredPopover`, `specs/ide/popovers.md` §11.1), anchored to the
-// word's line box below it, the arrow pointing up, with the word in a grey
+// source editor shows its value in an opaque tip anchored at the word,
+// just below it (B7-F14, `DataTipLayout.tipFrame`), with the word in a grey
 // dashed outline; it fades in from +540 to +752 ms ("ease")
-// (`specs/ide/workflows-observed.md` §8). A scalar's row reads
-// "name = value"; a struct's root row has a disclosure triangle, the name,
-// and Quick Look (eye) and Print Description ("i"). The Linux IDE draws the
-// same model in `ycode-ide/DataTipView.swift`.
+// (`specs/ide/workflows-observed.md` §8). A row reads "name: Type = value";
+// an aggregate's root row has a disclosure triangle, and Quick Look (eye)
+// and Print Description ("i"). The Linux IDE draws the same model in
+// `ycode-ide/DataTipView.swift`.
 
 /// One editor's data tips: tracks the pointer over its text view, runs the
 /// controller's timing on a frame timer, shows and fades the popover, and
@@ -21,7 +20,10 @@ import YcodeIDECore
 public final class DataTipPresenter: NSResponder {
     public let controller: DataTipController
     weak var editor: SourceEditorController?
-    public private(set) var popover: NSPopover?
+    /// The tip: an opaque body in the text view, over the text (B7-F14).
+    public private(set) var tip: DataTipBodyView?
+    /// Kept for callers that looked for a popover: the tip is no longer one.
+    public var popover: NSPopover? { nil }
     public private(set) var content: DataTipContentController?
     /// The edge the shown popover is on.
     public private(set) var edge = DataTipLayout.edge
@@ -50,6 +52,12 @@ public final class DataTipPresenter: NSResponder {
         observers.append(nc.addObserver(forName: NSText.didChangeNotification, object: tv, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { _ = self?.controller.close(.typing) }
         })
+        // A click in the text (it moves the selection) closes the tip, as a
+        // click outside the popover did. On the next turn, so that typing
+        // (which moves the selection first) is reported as typing.
+        observers.append(nc.addObserver(forName: NSTextView.didChangeSelectionNotification, object: tv, queue: .main) { [weak self] _ in
+            DispatchQueue.main.async { MainActor.assumeIsolated { if self?.controller.phase == .shown { _ = self?.controller.close(.click) } } }
+        })
         if let clip = tv.enclosingScrollView?.contentView {
             clip.postsBoundsChangedNotifications = true
             observers.append(nc.addObserver(forName: NSView.boundsDidChangeNotification, object: clip, queue: .main) { [weak self] _ in
@@ -72,6 +80,12 @@ public final class DataTipPresenter: NSResponder {
         guard let editor else { return }
         let tv = editor.textView
         let file = editor.fileURL?.standardizedFileURL.path
+        // Over the tip itself: it stays (its rows track the pointer).
+        if let p, let tip, tip.frame.contains(p) {
+            controller.pointerOverTip(true)
+            scheduleFrames()
+            return
+        }
         guard let p, let file, let hit = expression(at: p, in: tv) else {
             let over = p.map { controller.phase == .shown && DataTipLayout.keepRect(word: controller.wordRect, edge: edge).contains($0) } ?? false
             controller.pointer(over: nil, file: file, overTip: over)
@@ -132,7 +146,7 @@ public final class DataTipPresenter: NSResponder {
             present(rows, in: tv)
         } else if content?.rows != rows {
             content?.update(rows)
-            popover?.contentSize = content?.preferredContentSize ?? .zero
+            place(in: tv)
         }
         setOpacity(controller.opacity)
     }
@@ -154,33 +168,37 @@ public final class DataTipPresenter: NSResponder {
         c.quickLookText = { [weak self] in self?.controller.quickLookText }
         _ = c.view
         content = c
-        let symbol = controller.wordRect
-        // Below the word, the arrow pointing up; above only when the editor
-        // has no room below (`DataTipLayout.placement`).
-        edge = DataTipLayout.placement(symbol: symbol, visible: QuickHelpPopover.visibleTextArea(of: tv), height: Double(c.preferredContentSize.height))
-        // The anchor: the word with the 3-point gap above and below it.
-        let anchor = symbol.insetBy(dx: 0, dy: -CGFloat(PopoverMetrics.textAnchorGap))
-        let o = DataTipWordOutlineView(frame: DataTipLayout.wordOutline(symbol))
+        let o = DataTipWordOutlineView(frame: DataTipLayout.wordOutline(controller.wordRect))
         tv.addSubview(o)
         outline = o
-        popover = AnchoredPopover.show(c, anchor: anchor, of: tv, edge: edge) { [weak self] in self?.popoverClosed() }
+        let body = DataTipBodyView(content: c.view)
+        tv.addSubview(body)
+        tip = body
+        place(in: tv)
     }
 
-    /// The tip's opacity: the popover's window (with its glass), or the
-    /// content alone when no window shows it (tests).
+    /// The tip's frame: just below the word, its first row's text under
+    /// the word (`DataTipLayout.tipFrame`); above when there is no room.
+    private func place(in tv: SourceTextView) {
+        guard let tip, let c = content else { return }
+        let rows = c.rows
+        let (e, f) = DataTipLayout.tipFrame(word: controller.wordRect, body: c.preferredContentSize, rows: rows,
+                                            visible: QuickHelpPopover.visibleTextArea(of: tv))
+        edge = e
+        tip.frame = f
+        tip.layoutContent()
+    }
+
+    /// The tip's opacity (the fade).
     private func setOpacity(_ a: Double) {
-        if let w = popover?.contentViewController?.view.window {
-            w.alphaValue = CGFloat(a)
-            content?.view.alphaValue = 1
-        } else {
-            content?.view.alphaValue = CGFloat(a)
-        }
+        tip?.alphaValue = CGFloat(a)
+        content?.view.alphaValue = 1
     }
 
     /// The opacity the tip is drawn at (tests).
     public var shownOpacity: CGFloat {
-        guard let content else { return 0 }
-        return popover?.contentViewController?.view.window?.alphaValue ?? content.view.alphaValue
+        guard content != nil else { return 0 }
+        return tip?.alphaValue ?? 0
     }
 
     /// The shown rows' text (tests).
@@ -188,22 +206,11 @@ public final class DataTipPresenter: NSResponder {
 
     private func dismiss() {
         guard content != nil else { return }
-        let p = popover
-        popover = nil
         content = nil
+        tip?.removeFromSuperview()
+        tip = nil
         outline?.removeFromSuperview()
         outline = nil
-        p?.performClose(nil)
-    }
-
-    /// The system closed the popover (a click outside).
-    private func popoverClosed() {
-        guard popover != nil else { return }
-        popover = nil
-        content = nil
-        outline?.removeFromSuperview()
-        outline = nil
-        controller.close(.click)
     }
 
     /// Escape: closes a shown tip; true when one was shown.
@@ -333,9 +340,10 @@ public final class DataTipRowsView: NSView {
         let s = NSMutableAttributedString(string: r.name, attributes: [.font: font, .foregroundColor: NSColor.labelColor])
         let secondary: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: NSColor.secondaryLabelColor]
         if !r.typePart.isEmpty { s.append(NSAttributedString(string: r.typePart, attributes: secondary)) }
-        if !r.isExpandable {
+        // The value, or an aggregate's summary (B7-F15, `DataTipRow.valueText`).
+        if let v = r.valueText {
             s.append(NSAttributedString(string: " = ", attributes: secondary))
-            s.append(NSAttributedString(string: r.value, attributes: [.font: font, .foregroundColor: NSColor.labelColor]))
+            s.append(NSAttributedString(string: v, attributes: [.font: font, .foregroundColor: NSColor.labelColor]))
         }
         return s
     }
@@ -449,4 +457,51 @@ extension WorkspaceWindowController {
         e.dataTips = p
         p.install()
     }
+}
+
+/// The tip's body (B7-F14): opaque, rounded, a 1-point edge and a soft
+/// shadow, the rows inside; it sits in the text view over the text.
+@MainActor
+public final class DataTipBodyView: NSView {
+    let content: NSView
+    public override var isFlipped: Bool { true }
+
+    init(content: NSView) {
+        self.content = content
+        super.init(frame: .zero)
+        wantsLayer = true
+        layer?.cornerRadius = CGFloat(DataTipLayout.cornerRadius)
+        layer?.borderWidth = 1
+        layer?.masksToBounds = false
+        shadow = NSShadow()
+        layer?.shadowOpacity = 0.25
+        layer?.shadowRadius = 6
+        layer?.shadowOffset = CGSize(width: 0, height: -2)
+        addSubview(content)
+        setAccessibilityRole(.popover)
+        setAccessibilityLabel("Data tip")
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    func layoutContent() {
+        content.frame = bounds
+        needsDisplay = true
+    }
+
+    public override func layout() {
+        super.layout()
+        content.frame = bounds
+    }
+
+    public override func updateLayer() {
+        let dark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        layer?.backgroundColor = NSColor(editorHex: DataTipLayout.bodyFill(dark: dark)).cgColor
+        layer?.borderColor = NSColor(editorHex: DataTipLayout.bodyEdge(dark: dark)).cgColor
+    }
+
+    public override var wantsUpdateLayer: Bool { true }
+
+    public override func resetCursorRects() { addCursorRect(bounds, cursor: .arrow) }
 }

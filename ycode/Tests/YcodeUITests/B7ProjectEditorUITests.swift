@@ -147,10 +147,10 @@ import YcodeProject
         field.stringValue = "Swift 5"
         pe.controlTextDidEndEditing(Notification(name: NSControl.textDidEndEditingNotification, object: field))
         #expect(pe.model.resolve(target: "Hello", configuration: "Debug")?.settings["SWIFT_VERSION"] == "5.0")
-        // Levels: Setting | Resolved | target | project.
+        // Levels: Setting | Resolved | target | project | platform default (B7-F14-SETTINGS item 2).
         pe.filter = .all
         pe.settingsView = .levels
-        #expect(pe.settingsTable.tableColumns.map(\.title) == ["Setting", "Resolved", "Hello", "Hello"])
+        #expect(pe.settingsTable.tableColumns.map(\.title) == ["Setting", "Resolved", "Hello", "Hello", "macOS Default"])
         shot(pe.view, "p101-build-settings-levels")
         shot(pe.view, "p101-build-settings-levels-dark", dark: true)
     }
@@ -185,7 +185,9 @@ import YcodeProject
         // The capture's 42 system rules (workflows-observed.md §3).
         let systemRules = all(pe.content).compactMap { $0.identifier?.rawValue }.filter { $0.hasPrefix("systemRule:") }
         #expect(systemRules.count == 42 && systemRules.contains("systemRule:39"))
-        #expect(texts(pe.content).contains("Process: Swift source files") && texts(pe.content).contains("Using: Swift Compiler"))
+        // B7-F14-SETTINGS item 5: Process is a pop-up of file type names; Using its tool.
+        let processTitles = all(pe.content).compactMap { ($0 as? NSPopUpButton)?.titleOfSelectedItem }
+        #expect(processTitles.contains("Swift source files") && texts(pe.content).contains("Swift Compiler"))
         // A new rule: "Files '' using Script" with the reference's payload.
         let newRule = try #require(pe.addBuildRule())
         #expect(written?[newRule]?.string("script") == ProjectEditorModel.newBuildRuleScript)

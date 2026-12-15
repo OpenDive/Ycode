@@ -117,6 +117,31 @@ public enum SourceControlRows {
         return out
     }
 
+    /// Every expandable row of the Repositories tree (the tree fully open).
+    public static func repositoriesExpandableIDs(_ s: SourceControlSnapshot) -> [String] {
+        repositories(s, collapsed: []).filter(\.isExpandable).map(\.id)
+    }
+
+    /// The Repositories tree with only `expanded` rows open (B7-F14,
+    /// `RepositoriesExpansion`: it opens collapsed).
+    public static func repositories(_ s: SourceControlSnapshot, expanded: Set<String>) -> [OutlineRow] {
+        repositories(s, collapsed: Set(repositoriesExpandableIDs(s)).subtracting(expanded))
+    }
+
+    /// The expandable rows under `id` in the fully open tree (an
+    /// option-click opens or closes them with it).
+    public static func repositoriesDescendants(of id: String, _ s: SourceControlSnapshot) -> [String] {
+        let all = repositories(s, collapsed: [])
+        guard let i = all.firstIndex(where: { $0.id == id }) else { return [] }
+        let level = all[i].level
+        var out: [String] = []
+        for r in all[(i + 1)...] {
+            if r.level <= level { break }
+            if r.isExpandable { out.append(r.id) }
+        }
+        return out
+    }
+
     /// Names split on `/` into folders ("feature/observe" → feature ▸ observe);
     /// folders first, then leaves, each sorted.
     static func foldered(_ names: [String], current: String?, key: String, symbol: String, level: Int, collapsed: Set<String>) -> [OutlineRow] {

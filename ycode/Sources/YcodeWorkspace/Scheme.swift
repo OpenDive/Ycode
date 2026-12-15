@@ -82,7 +82,9 @@ public struct Scheme: Sendable {
                       name: url.deletingPathExtension().lastPathComponent, isShared: isShared, url: url)
     }
 
-    public func serialized() -> String { XcodeXML.write(document) }
+    /// The document's text: a scheme read from a file keeps its bytes
+    /// wherever the scheme was not changed (`XcodeXML.writePreservingSource`).
+    public func serialized() -> String { XcodeXML.writePreservingSource(document) }
 
     // MARK: - Views
 

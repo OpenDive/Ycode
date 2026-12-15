@@ -10,6 +10,10 @@ import YcodeSyntax
 @MainActor
 enum EditorVeil {
     static var fill: NSColor { Theme.backgroundColor.withAlphaComponent(1 - CGFloat(EditorMetrics.barVeil)) }
+    /// The editor's background at full opacity: what an overlay over the
+    /// code fills with (the sticky header, the issue annotation boxes;
+    /// B7-F15), whatever alpha a theme's colour carries.
+    static var opaqueFill: NSColor { (Theme.backgroundColor.usingColorSpace(.sRGB) ?? Theme.backgroundColor).withAlphaComponent(1) }
     /// The 2-point separator under the jump bar and the sticky header.
     static var separator: NSColor { NSColor.separatorColor }
 
@@ -279,7 +283,10 @@ final class ScopeHeaderView: NSView {
 
     override func draw(_ dirtyRect: NSRect) {
         // #58 (glass-materials.md §3.2): an opaque band, then the 2-point separator.
-        (EditorBlurVeil.applies ? Theme.backgroundColor : EditorVeil.fill).setFill()
+        // Opaque with every theme: a theme's own background used the bars'
+        // translucent veil here, so code scrolled under the header showed
+        // through it (B7-F15).
+        EditorVeil.opaqueFill.setFill()
         NSRect(x: 0, y: 0, width: bounds.width, height: bandHeight).fill(using: .copy)
         ScrollEdgeDrawing.drawStickySeparator(NSRect(x: 0, y: bandHeight, width: bounds.width, height: CGFloat(EditorMetrics.stickyHeaderSeparator)), flipped: true)
         let numberAttrs: [NSAttributedString.Key: Any] = [.font: Theme.gutterFont, .foregroundColor: Theme.lineNumberColor]

@@ -419,6 +419,9 @@ public enum TestReportModel {
         public var title: String
         public var builtWith: String
         public var started: String
+        /// The header's run time, "Ran for 1.4 seconds" (B7-F14: the
+        /// summary's header reads "Ran for <duration>").
+        public var ranFor: String
         public var total: String
         public var passed: Int
         public var failed: Int
@@ -487,11 +490,43 @@ public enum TestReportModel {
         let n = failing.count
         return Summary(title: title(r), builtWith: "Built with \(platform)",
                        started: "Started \(day) at \(time) · Ran for \(ReportFormat.seconds(c.duration)) seconds",
+                       ranFor: ranFor(c.duration),
                        total: "\(p + f) Test\(p + f == 1 ? "" : "s")", passed: p, failed: f,
-                       configurations: [ConfigurationRow(name: c.sdk.isEmpty ? device : "\(device) \(c.sdk)", passed: p, failed: f, isDevice: true),
+                       configurations: [ConfigurationRow(name: destinationRowName(c), passed: p, failed: f, isDevice: true),
                                         ConfigurationRow(name: "Test Scheme Action", passed: p, failed: f, isDevice: false)],
                        failuresHeader: "Test Failures  \(n) total failure\(n == 1 ? "" : "s")",
                        failures: failing.map { "\($0.name)()  \(splitExpansion($0.failures.first?.message ?? "").0)" })
+    }
+
+    /// The run destination's row in Devices & Configurations: the device
+    /// and its OS, each once (B7-F14). The host's report name already ends
+    /// with its OS ("MacBook Pro macOS 27.2"), so the SDK is not added a
+    /// second time.
+    public static func destinationRowName(_ c: ReportContext) -> String {
+        let device = deviceName(c)
+        guard !c.sdk.isEmpty, !device.hasSuffix(c.sdk) else { return device }
+        return "\(device) \(c.sdk)"
+    }
+
+    /// "Ran for 0.8 seconds", "Ran for 1 minute 5 seconds" (the summary's
+    /// header). The wording past a minute is Ycode's own.
+    public static func ranFor(_ seconds: TimeInterval) -> String {
+        guard seconds >= 60 else { return "Ran for \(ReportFormat.seconds(seconds)) seconds" }
+        let total = Int(seconds.rounded())
+        let (m, s) = (total / 60, total % 60)
+        return "Ran for \(m) minute\(m == 1 ? "" : "s")" + (s == 0 ? "" : " \(s) second\(s == 1 ? "" : "s")")
+    }
+
+    /// The Insights page's Tests card (B7-F14): the pass/fail ring is
+    /// 72 points across, its stroke 8; the card's corner radius and
+    /// padding (Ycode's, in the grouped-content style of the reference's
+    /// report cards).
+    public enum Card {
+        public static let ringDiameter: Double = 72
+        public static let ringLineWidth: Double = 8
+        public static let cornerRadius: Double = 10
+        public static let padding: Double = 16
+        public static let spacing: Double = 12
     }
 
     /// The Tests page header's title: the scheme's name, large and bold

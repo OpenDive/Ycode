@@ -264,7 +264,8 @@ struct FileInspectorView: View {
                 .shellTarget("inspector reveal")
             }
         case .text(let s):
-            wrapped(s, width: 164, c.inspectorText)
+            // "Multiple Values" in the placeholder style (B7-F14-SETTINGS item 7).
+            wrapped(s, width: 164, s == WorkspaceShellModel.multipleValuesText ? c.inspectorDimmed : c.inspectorText)
         case .steppers(let list, let enabled):
             // W7.5 (row 193): per width a field (64 or 65 × 21) showing the
             // value right-aligned, its stepper 19 × 24 right after it, the

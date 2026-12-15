@@ -280,6 +280,8 @@ struct ReportPaneView: View {
                 Group {
                     if shown.page == "Tests" {
                         TestReportView(report: r, model: model, colors: c)
+                    } else if shown.page == "Insights" {
+                        TestInsightsView(report: r, colors: c)   // B7-F14
                     } else {
                         BuildLogView(report: r, colors: c).id("\(shown.index) \(r.date.timeIntervalSince1970)")   // P-122, BuildLogView.swift
                     }

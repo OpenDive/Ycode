@@ -44,7 +44,7 @@ under the content says why the last step failed.
 
 | Stage | Content | Buttons |
 |---|---|---|
-| Credentials | "Sign in with your Apple Account"; *Apple Account:* field (placeholder "Email or Phone Number"); *Password:* secure field ("Required"); a note that the password is sent only to Apple as a cryptographic proof and never stored; a note that Apple can change or restrict these private services and that a separate Apple Account should be used for development; the "Anisette Server" heading, disclosure text, *Server:* field and acknowledgement checkbox (§4). | Cancel, Sign In (default) |
+| Credentials | "Sign in with your Apple Account"; *Apple Account:* field (placeholder "Email or Phone Number"); *Password:* secure field ("Required"); a note that the password is sent only to Apple as a cryptographic proof and never stored; a note that Apple can change or restrict these private services and that a separate Apple Account should be used for development; the "Anisette Server" heading, disclosure text, *Server:* field (it starts with `https://mac-ani.jkcoxson.com`, §4), a warning line under it for a known Android-based server (§4.1), and the acknowledgement checkbox (§4). | Cancel, Sign In (default) |
 | Code | "Two-Factor Authentication"; "Enter the verification code sent to your other devices." (or "…to your trusted phone number." after a text message); a centred code field ("6-digit code"); a "Send Code by Text Message" link while the code went to devices. | Cancel, Continue (default) |
 | Working | a small spinner and "Signing in…", "Verifying…" or "Reading your teams…". | Cancel |
 
@@ -65,6 +65,59 @@ Rules:
   Credentials with Apple's message.
 - After the code is accepted the sheet reads the account's name and
   teams, adds the account, and closes.
+- When Apple refuses to notify the devices (§3.4), the Code stage says
+  so instead of "…sent to your other devices": "Apple didn't send a code
+  to your other devices (<Apple's reason>). Get a verification code on a
+  device signed in to this Apple Account (in Settings, under Sign-In &
+  Security), or send one by text message." The code field and the text
+  message link stay.
+- A refused text message keeps the Code stage (the sign-in stays open,
+  a code from a device still works) with "Apple didn't send a text
+  message (<Apple's reason>)." under it. A refused code check (403, 429)
+  keeps the Code stage with Apple's reason.
+- After the code is accepted, each request is made once; a failure
+  returns to Credentials with a short message (a new sign-in needs a new
+  code). When the password exchange after an accepted code still answers
+  409, the message is "Apple accepted the code, then asked for two-factor
+  authentication again." with the line "Apple may be refusing the anisette
+  server's device data for two-factor steps (servers built on Android's
+  libraries are refused). Try a server that runs macOS anisette." A text
+  message refused with 403 adds the same line.
+- Messages are short and name the host: "Can't find the server
+  <host>. Check the address.", "Can't connect to <host>. Check that the
+  server is running and the address is right.", "<host> didn't answer
+  in time. Try again.", "Apple's server answered 503 (busy or refused).
+  Try again later.", "Apple's server refused the request (<status>).",
+  "<host> answered <status>." Never an error dump. A provisioning
+  refusal with −29003 adds a line: "Apple refused the anisette server's
+  device data. Try a different anisette server."; −80046 adds "Apple may
+  be refusing the anisette server's device data for sign-in. Try a
+  different anisette server."
+- After a failure that an Android-based anisette server causes (§4.1),
+  the problem ends with the line "Try mac-ani.jkcoxson.com, a
+  macOS-based anisette server." and a link button "Use
+  mac-ani.jkcoxson.com" sits under it. The button ends the sign-in,
+  puts `https://mac-ani.jkcoxson.com` in the Server field, unticks the
+  acknowledgement (another third party), clears the password and the
+  code, and shows Credentials without a problem. Neither the line nor
+  the button appears when the field already holds that server. After
+  Sign In, when Apple asked for a text message, refused it with 403 and
+  the devices were asked instead, the Code stage shows "Apple refused to
+  send a text message (403)." with the two-factor line and the
+  suggestion.
+- The sheet's height follows its content. On Linux, when the window
+  can't grow to it, the content scrolls and Cancel and the primary
+  button stay at the bottom, inside the window.
+- The sign-in log (standard error; `YCODE_APPLEID_LOG=0` turns it off)
+  has one line per request: method, host and path, the GrandSlam
+  operation, the HTTP status, a property-list answer's `Status` (`ec`,
+  `au`, `em`), else a refusal's reason, else for a 2xx the answer's type
+  and size, and the time. Each password exchange adds its decrypted
+  `status-code` and `url`, and whether the device stayed the same (init
+  against complete, and the exchange after the code against the first),
+  per value as "same" or "changed", compared by digests held in memory.
+  The last line of a failed sign-in is its short message. Never a header
+  value, body, password, code, token or anisette value.
 
 ## 3. Protocol (interop facts)
 
@@ -96,14 +149,35 @@ headers (§4) and the client headers `X-Mme-Client-Info`,
      `adsid`, `GsIdmsToken`, `sk`, `c` and, when a second factor is
      needed, `status-code` 409 with `url`.
 4. **Second factor** (headers add `X-Apple-Identity-Token` = base64 of
-   "adsid:GsIdmsToken"): trusted devices — `GET
-   trustedDeviceSecondaryAuth` (a 403 still allows typing a code), then
-   `GET validateCode` with header `security-code`; text message — `PUT
-   https://gsa.apple.com/auth/verify/phone` with
-   `{"phoneNumber":{"id":1},"mode":"sms"}`, then `POST
-   …/auth/verify/phone/securitycode` with the code. A wrong code is
-   `ec` −21669 or an HTTP 4xx. After a code is accepted the SRP exchange
-   is repeated.
+   "adsid:GsIdmsToken"; `Accept: application/x-buddyml`, `Content-Type:
+   application/x-plist`, the akd `User-Agent`, the anisette headers).
+   The decrypted answer's `status-code` 409 asks for one; its `url` names
+   the mode (`trustedDeviceSecondaryAuth`, `secondaryAuth`, `repair`).
+   - Trusted devices: `GET trustedDeviceSecondaryAuth` right after the
+     password exchange; Apple shows the code on the devices only when
+     asked, so Ycode asks for any 409 whose `url` is not `secondaryAuth`
+     or `repair` (also no `url`, a URL, or a name it doesn't know). A 2xx
+     without a `Status` error means sent; a 403 (often an `xmlui`
+     document with `<alert message="…">`) or a `Status` error means not
+     sent, and a code generated on a device still works. Then `GET
+     validateCode` with header `security-code`.
+   - Text message: `GET https://gsa.apple.com/auth` (`Accept` and
+     `Content-Type: application/json`) lists `trustedPhoneNumbers`
+     (`id`, `pushMode`); then `PUT
+     https://gsa.apple.com/auth/verify/phone` (no trailing slash: that is
+     a 405) with `{"phoneNumber":{"id":<the first listed, else 1>},"mode":"sms"}`.
+     A 412 answers with the account's `trustedPhoneNumbers`; Ycode asks
+     once more with the first of them. Then `POST
+     …/auth/verify/phone/securitycode` with
+     `{"securityCode":{"code":"…"},"phoneNumber":{"id":…},"mode":"sms"}`.
+   - A wrong code is `ec` −21669 (property list or a JSON
+     `service_errors` code), or HTTP 400, 401 or 412; a 403 or 429 is a
+     refusal with Apple's reason; a 5xx is an HTTP error.
+   - After a code is accepted the SRP exchange is repeated once, then the
+     app token; no request is retried.
+   - Every GrandSlam request (and the anisette server's `get_headers`) has
+     a 30-second limit (Ycode's choice). The anisette data is fetched
+     last, just before each request goes out.
 5. **App token**: operation `apptokens` with `u` = adsid, `app` =
    [`com.apple.gs.xcode.auth`], `c`, `t` = GsIdmsToken, `checksum` =
    HMAC-SHA256(sk, "apptokens" | adsid | app names); the answer's `et` is
@@ -131,12 +205,45 @@ software computes.
 - **macOS and Linux**: the user names an anisette server (protocol v3:
   `GET /v3/client_info`; a WebSocket `/v3/provisioning_session` that
   relays GrandSlam's `midStartProvisioning`/`midFinishProvisioning`;
-  `POST /v3/get_headers`). Off by default; there is no default server.
-  The sheet discloses that the server is a third party that sees the
-  device data of every request (not the password or codes) and requires
-  the acknowledgement. The device's provisioning (`adi_pb`) is kept with
+  `POST /v3/get_headers`). The Server field starts with
+  `https://mac-ani.jkcoxson.com`, a server that runs macOS anisette
+  (xtool's default) and is run by a third party; a server saved by an
+  earlier sign-in is shown instead. The acknowledgement starts unticked
+  and Sign In is refused until it is ticked, so nothing is sent to any
+  server before that. The sheet discloses that the server is a third
+  party that sees the device data of every request (not the password or
+  codes) and requires the acknowledgement. A server the user runs (for
+  example anisette-v3-server in Docker on `http://127.0.0.1:6969`) is
+  typed in the same field. (The earlier automatic fill of
+  `http://127.0.0.1:6969` when a server answers there applies only to an
+  empty field, so it no longer happens by default.) The device's provisioning (`adi_pb`) is kept with
   the account secrets and forgotten when the server changes.
 - No route through the system's own frameworks is used.
+
+### 4.1 Android-based and macOS-based servers
+
+Apple refuses the GrandSlam two-factor steps for anisette data computed
+with Android's libraries. The failures that point to such a server:
+
+| Failure | Where |
+|---|---|
+| `finishMachineProvisioning` refused with −29003 ("possible environment mismatch") | provisioning, before the password |
+| a 403 on a text-message request (`GET /auth` or `PUT /auth/verify/phone`) while the text isn't sent | Send Code by Text Message, or Sign In when Apple asked for a text message |
+| the password exchange after an accepted code answers 409 again | after Continue on the Code stage |
+| −80046 ("This action cannot be completed at this time") | after the code (Ycode's addition: the error xtool #378 reports, same cause) |
+
+Each of these shows the suggestion of §2. Hosts that public lists name
+as Android-based get the warning "Two-factor authentication may fail
+with this server: it computes the device data with Android's libraries,
+which Apple refuses for two-factor steps. A macOS-based server such as
+mac-ani.jkcoxson.com is suggested." under the Server field while the
+typed address's host is on the list (case-insensitive, with or without
+a scheme, port or path; a subdomain such as `new.ani.sidestore.io` is a
+different host). It is a warning only: Sign In stays available.
+
+The list: `ani.sidestore.io`, `ani.stikstore.app`, `ani.sidestore.app`,
+`ani.sidestore.zip`, `ani.846969.xyz`, `ani.neoarz.xyz`, `ani.xu30.top`,
+`anisette.wedotstud.io`.
 
 ## 5. Stored data
 
@@ -167,6 +274,14 @@ the certificate and devices; write it to the profiles folder as
 | §3 endpoints, operations, SRP parameters, spd/np, second factor, app tokens, developer-services rewriting | 1 (xtool, MIT, read at a6373094: `GrandSlam/*`, `DeveloperServices/*`) |
 | §3 SRP-6a arithmetic | 1 (RFC 5054, tested with its Appendix B vectors) |
 | §4 anisette fields and the v3 server protocol | 1 (xtool `Anisette/*`) |
+| §3.4 the trusted-device answer (403, `xmlui` alert), `GET /auth` and its `trustedPhoneNumbers`, the 412 list, the JSON text-message requests, no trailing slash | 1 (xtool, MIT: pull request #405 (live-tested request sequence), issues #283, #345, #424 (quoted answers), `GrandSlamTwoFactorAuthenticateOperation` at a6373094) |
+| §3.4 Apple refuses two-factor steps for anisette data from Android-derived servers (−80046); GSA's edge answers 503 to inconsistent client identification | 1 (xtool issues #378, #404, #510; pull requests #380, #406) |
+| §4.1 the list of Android-based hosts | 1 (iloader, MIT, https://github.com/nab138/iloader: `src/pages/Settings.tsx` at commit 0464ab04 (2026-12-03), the list headed "Old android servers"; read 2026-12-15) |
+| §4 `mac-ani.jkcoxson.com` runs macOS anisette and is xtool's default | 1 (xtool, MIT: `Sources/XKit/GrandSlam/Anisette/OmnisetteADIProvider.swift` on main, read 2026-12-15; pull request #380, release 1.23.0 (2026-10-22); iloader's current list at 0464ab04 puts it first among "new mac/windows servers") |
+| §4.1 the failures that point to an Android-based server (−29003, 403 on text messages, a second 409 after the code, −80046) | 1 (xtool issues #345, #378 and pull request #380); the owner's live tries of 2026-12-14 and 2026-12-15 (`docs/beta7/b7-f15-appleid.md`) |
+| §2, §4, §4.1 the default Server text, the suggestion with its fill button, and the warning (never a block) | the owner's decisions of 2026-12-15 (`docs/beta7/b7-f15-appleid.md`, "Owner decisions of 2026-12-15") |
+| §3.4 the two-factor request headers, exactly (15 names, values and formats) and the second exchange after the code | 1 (xtool `GrandSlamTwoFactorRequest`, `GrandSlamClient`, `AnisetteData`, `DeviceInfo`, `GrandSlamAuthenticateOperation` at a6373094) |
+| §2 asking the devices for an unknown mode, the 30-second limit, the short messages, the sign-in log, the sheet's scrolling | Ycode's own (B7-F15-APPLEID, `docs/beta7/b7-f15-appleid.md`) |
 | §4 a user-chosen server on both platforms | orchestrator's decision 2026-12-11 (`docs/beta7/b7-appleid.md`) |
 | §6 provisioning order, capability table, free-team limits | 1 (xtool `ProvisioningOperation`, `AddAppOperation`, `FetchCertificateOperation`, `FetchProfileOperation`) |
 | §1–§2 sheet layout and texts | Ycode's own design (HIG); Xcode's sheet was not observed for this spec — a parity observation is pending |

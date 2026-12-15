@@ -128,7 +128,13 @@ struct ProjectEditorBuildSettings: View {
                 .help(text)
                 .padding(.horizontal, 6)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .overlay { if providing { RoundedRectangle(cornerRadius: 3).stroke(c.accent, lineWidth: 1).padding(.vertical, 0.5) } }
+                // The winning level: a green-tinted cell, no outline (B7-F14-SETTINGS item 2).
+                .background {
+                    if providing {
+                        RoundedRectangle(cornerRadius: CGFloat(BuildSettingsTable.winningCellCornerRadius))
+                            .fill(PEWinningTint.color(scheme)).padding(.vertical, 0.5)
+                    }
+                }
         }
     }
 }
@@ -258,28 +264,21 @@ struct ProjectEditorBuildRules: View {
                 PEFilterField(text: editor.tabFilters["buildRules"] ?? "", width: CGFloat(PEM.searchFieldWidth), help: "Show build rules with matching content",
                               target: "pe rules filter") { editor.setTabFilter("buildRules", $0) }
             }
+            // B7-F14-SETTINGS item 5: one full-width card per rule, labels
+            // on the left (Name, Process, Using), then "Add Build Rule".
             ForEach(editor.ruleEntries, id: \.id) { r in
-                PESection(r.title, editor: editor, accessories: r.isRemovable ? AnyView(
-                    PEIconButton(symbol: "trash", help: "Delete build rule", target: "pe remove rule \(r.title)") { editor.removeBuildRule(r.id) }
-                ) : nil) {
-                    if let form = r.isSystem ? nil : editor.customRuleForm(r.id) {
-                        ProjectEditorCustomRule(editor: editor, id: r.id, form: form)
-                    } else {
-                        // §3: Process and Using rows, Copy to Target at the right.
-                        HStack(alignment: .top) {
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text(verbatim: r.process).font(PEFonts.label).foregroundStyle(c.label)
-                                Text(verbatim: r.using).font(PEFonts.label).foregroundStyle(c.secondaryLabel)
-                            }
-                            Spacer(minLength: 8)
-                            Button { editor.copyBuildRule(r.id) } label: { Text(verbatim: BuildRuleEntry.copyTitle).font(PEFonts.label) }
-                                .buttonStyle(.bordered)
-                                .shellTarget("pe copy rule \(r.title)")
-                        }
-                        .frame(maxWidth: CGFloat(PEM.ruleGroupWidth), alignment: .leading)
-                    }
-                }
+                PERuleCard(editor: editor, rule: r)
             }
+            Button { editor.addBuildRule() } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: "plus").font(.system(size: 11))
+                    Text(verbatim: BuildRuleCard.addRowTitle).font(PEFonts.label)
+                }
+                .foregroundStyle(c.accent)
+            }
+            .buttonStyle(.plain)
+            .help(BuildRuleCard.addRowHelp)
+            .shellTarget("pe add build rule row")
         }
         .shellTarget("pe build rules")
     }
@@ -340,45 +339,36 @@ struct ProjectEditorCustomRule: View {
     var form: ProjectEditorShellModel.CustomRuleForm
     @Environment(\.colorScheme) private var scheme
 
+    /// The rows under a custom rule's Name, Process and Using (its card
+    /// draws those): Run once, the script, the dependency file and the
+    /// file tables.
     var body: some View {
         let c = ShellColors(scheme)
-        HStack(alignment: .top) {
-            VStack(alignment: .leading, spacing: 6) {
-                PEFormRow("Process") {
-                    PEPopUp(title: form.usesPatterns ? ProjectEditorShellModel.rulePatternsTitle : form.fileType, choices: [], target: "pe rule process \(id)") { _ in }
-                    if form.usesPatterns {
-                        PEField(text: form.patterns, placeholder: "", width: 160, target: "pe rule patterns \(id)") { editor.setRulePatterns(id, $0) }
-                    }
-                }
-                PEFormRow("Using") {
-                    PEPopUp(title: form.usesScript ? ProjectEditorShellModel.ruleScriptTitle : form.tool, choices: [], target: "pe rule using \(id)") { _ in }
-                    Toggle(ProjectEditorShellModel.ruleRunOnceTitle, isOn: Binding(get: { form.runOncePerArchitecture },
-                                                                                 set: { editor.setRuleRunsOncePerArchitecture(id, $0) }))
-                        .toggleStyle(.checkbox).font(PEFonts.label)
-                        .shellTarget("pe rule run once \(id)")
-                }
-                if form.usesScript {
+        VStack(alignment: .leading, spacing: 6) {
+            PERuleCardRow("") {
+                Toggle(ProjectEditorShellModel.ruleRunOnceTitle, isOn: Binding(get: { form.runOncePerArchitecture },
+                                                                             set: { editor.setRuleRunsOncePerArchitecture(id, $0) }))
+                    .toggleStyle(.checkbox).font(PEFonts.label)
+                    .shellTarget("pe rule run once \(id)")
+            }
+            if form.usesScript {
+                PERuleCardRow("") {
                     InlineField(text: form.script, placeholder: ProjectEditorShellModel.ruleScriptPlaceholder,
                                 font: .system(size: 11, design: .monospaced)) { editor.setRuleScript(id, $0) }
-                        .frame(maxWidth: CGFloat(PEM.ruleGroupWidth) - 140, alignment: .leading)
+                        .frame(maxWidth: CGFloat(BuildRuleCard.customTableWidth), alignment: .leading)
                         .shellTarget("pe rule script \(id)")
                 }
-                HStack(spacing: 6) {
-                    Toggle(ProjectEditorShellModel.ruleDependencyFileTitle, isOn: .constant(form.usesDependencyFile))
-                        .toggleStyle(.checkbox).font(PEFonts.label).disabled(true)
-                    PEField(text: form.dependencyFile, placeholder: "", width: 220, target: "pe rule dependency \(id)") { editor.setRuleDependencyFile(id, $0) }
-                }
-                table("Input Files", form.inputFiles.map { [$0] })
-                table("Input File Lists", form.inputFileLists.map { [$0] })
-                table("Output Files", form.outputFiles.map { [$0.path, $0.flags] }, flags: true)
-                table("Output File Lists", form.outputFileLists.map { [$0] })
             }
-            Spacer(minLength: 8)
-            Button { editor.copyBuildRule(id) } label: { Text(verbatim: BuildRuleEntry.copyTitle).font(PEFonts.label) }
-                .buttonStyle(.bordered)
-                .shellTarget("pe copy rule \(id)")
+            PERuleCardRow("") {
+                Toggle(ProjectEditorShellModel.ruleDependencyFileTitle, isOn: .constant(form.usesDependencyFile))
+                    .toggleStyle(.checkbox).font(PEFonts.label).disabled(true)
+                PEField(text: form.dependencyFile, placeholder: "", width: 220, target: "pe rule dependency \(id)") { editor.setRuleDependencyFile(id, $0) }
+            }
+            PERuleCardRow("") { table("Input Files", form.inputFiles.map { [$0] }) }
+            PERuleCardRow("") { table("Input File Lists", form.inputFileLists.map { [$0] }) }
+            PERuleCardRow("") { table("Output Files", form.outputFiles.map { [$0.path, $0.flags] }, flags: true) }
+            PERuleCardRow("") { table("Output File Lists", form.outputFileLists.map { [$0] }) }
         }
-        .frame(maxWidth: CGFloat(PEM.ruleGroupWidth), alignment: .leading)
         .foregroundStyle(c.label)
     }
 
@@ -386,8 +376,104 @@ struct ProjectEditorCustomRule: View {
         let cols: [(title: String, width: CGFloat?)] = flags ? [(title, nil), ("Compiler Flags", 150)] : [(title, nil)]
         return PETable(key: "\(id) \(title)", columns: cols,
                        rows: rows.enumerated().map { PERow(id: "\($0.offset)", cells: $0.element.map { PECell($0) }) },
-                       empty: nil, editor: editor, width: CGFloat(PEM.ruleGroupWidth) - 140, removeEnabled: false, remove: nil) {
+                       empty: nil, editor: editor, width: CGFloat(BuildRuleCard.customTableWidth), removeEnabled: false, remove: nil) {
             PEIconButton(symbol: "plus", help: "Add", enabled: false, target: "pe rule add \(title) \(id)") {}
         }
+    }
+}
+
+/// The Levels view's winning-cell tint (`BuildSettingsTable.winningCellTint`).
+enum PEWinningTint {
+    static func color(_ scheme: ColorScheme) -> Color {
+        let hex = scheme == .dark ? BuildSettingsTable.winningCellTint.dark : BuildSettingsTable.winningCellTint.light
+        return Color(red: Double((hex >> 16) & 0xFF) / 255, green: Double((hex >> 8) & 0xFF) / 255, blue: Double(hex & 0xFF) / 255)
+            .opacity(BuildSettingsTable.winningCellTintOpacity)
+    }
+}
+
+/// A row of a rule card: the label right-aligned in the card's label
+/// column (`BuildRuleCard.labelColumnWidth`), then the value.
+struct PERuleCardRow<Content: View>: View {
+    var label: String
+    @ViewBuilder var content: () -> Content
+    @Environment(\.colorScheme) private var scheme
+
+    init(_ label: String, @ViewBuilder content: @escaping () -> Content) {
+        self.label = label
+        self.content = content
+    }
+
+    var body: some View {
+        let c = ShellColors(scheme)
+        HStack(alignment: .center, spacing: CGFloat(BuildRuleCard.labelGap)) {
+            Text(verbatim: label).font(PEFonts.label).foregroundStyle(c.secondaryLabel).lineLimit(1)
+                .frame(width: CGFloat(BuildRuleCard.labelColumnWidth), alignment: .trailing)
+            content()
+            Spacer(minLength: 0)
+        }
+        .frame(minHeight: 20)
+    }
+}
+
+/// One build rule as a full-width card (B7-F14-SETTINGS item 5, the macOS
+/// `buildRuleCard`): Name, Process (a pop-up of file type names, enabled
+/// for the target's own rules) and Using on the left; "Copy to Target"
+/// and a custom rule's trash at the top right.
+struct PERuleCard: View {
+    var editor: ProjectEditorShellModel
+    var rule: BuildRuleEntry
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        let c = ShellColors(scheme)
+        let r = rule
+        let form = r.isSystem ? nil : editor.customRuleForm(r.id)
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .top, spacing: 8) {
+                VStack(alignment: .leading, spacing: 6) {
+                    PERuleCardRow("Name") {
+                        Text(verbatim: r.title).font(.system(size: 11, weight: .bold)).foregroundStyle(c.label).lineLimit(1)
+                    }
+                    PERuleCardRow("Process") {
+                        let title = editor.ruleProcessTitle(r)
+                        if r.isEditable {
+                            PEPopUp(title: title, choices: BuildRuleFileTypes.choices.map(\.title), target: "pe rule process \(r.id)") {
+                                editor.setRuleProcess(r.id, title: $0)
+                            }
+                        } else {
+                            PEPopUp(title: title, choices: [], target: "pe rule process \(r.id)") { _ in }
+                                .disabled(true)
+                        }
+                        if let form, form.usesPatterns {
+                            PEField(text: form.patterns, placeholder: "", width: 160, target: "pe rule patterns \(r.id)") { editor.setRulePatterns(r.id, $0) }
+                        }
+                    }
+                    PERuleCardRow("Using") {
+                        Text(verbatim: r.usingTitle)
+                            .font(PEFonts.label).foregroundStyle(c.label).lineLimit(1)
+                            .help(r.toolIdentifier ?? "")
+                    }
+                }
+                Spacer(minLength: 8)
+                if r.isRemovable {
+                    PEIconButton(symbol: "trash", help: "Delete build rule", target: "pe remove rule \(r.title)") { editor.removeBuildRule(r.id) }
+                }
+                Button { editor.copyBuildRule(r.id) } label: { Text(verbatim: BuildRuleEntry.copyTitle).font(PEFonts.label) }
+                    .buttonStyle(.bordered)
+                    .shellTarget("pe copy rule \(r.title)")
+            }
+            if let form { ProjectEditorCustomRule(editor: editor, id: r.id, form: form) }
+        }
+        .padding(CGFloat(BuildRuleCard.padding))
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background {
+            RoundedRectangle(cornerRadius: CGFloat(BuildRuleCard.cornerRadius), style: .continuous)
+                .fill(c.label.opacity(0.04))
+        }
+        .overlay {
+            RoundedRectangle(cornerRadius: CGFloat(BuildRuleCard.cornerRadius), style: .continuous)
+                .stroke(c.separator, lineWidth: 1)
+        }
+        .shellTarget(r.isSystem ? "pe system rule \(r.id)" : "pe rule \(r.id)")
     }
 }

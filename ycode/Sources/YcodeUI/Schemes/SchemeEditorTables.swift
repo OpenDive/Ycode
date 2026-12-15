@@ -25,12 +25,26 @@ final class SchemeTable: NSView, NSTableViewDataSource, NSTableViewDelegate {
         self.ids = ids
         emptyLabel = NSTextField(labelWithString: empty)
         super.init(frame: .zero)
+        // The title column takes the slack and gives way, so every check
+        // column stays in view at the sheet's width (B7-F14-SCHEME item 4,
+        // B7-F15-SCHEME item 5: Test ▸ Info's title is the second column).
+        let flexible = SchemeEditorSpec.flexibleColumn(columns)
         for (i, c) in columns.enumerated() {
             let col = NSTableColumn(identifier: .init("c\(i)"))
             col.title = c
-            col.width = SchemeEditorSpec.columnWidth(c).map { CGFloat($0) } ?? (i == 0 ? 220 : 60)
+            col.width = SchemeEditorSpec.columnWidth(c).map { CGFloat($0) } ?? (i == flexible ? 220 : 60)
+            if i == flexible {
+                col.minWidth = 120
+                col.resizingMask = .autoresizingMask
+            } else {
+                col.minWidth = col.width
+                col.maxWidth = col.width
+                col.resizingMask = []
+            }
             table.addTableColumn(col)
         }
+        table.columnAutoresizingStyle = flexible == 0 ? .firstColumnOnlyAutoresizingStyle
+            : flexible == columns.count - 1 ? .lastColumnOnlyAutoresizingStyle : .uniformColumnAutoresizingStyle
         table.rowHeight = rowHeight
         table.usesAlternatingRowBackgroundColors = true
         table.dataSource = self
@@ -111,7 +125,7 @@ extension SchemeEditorController {
 
     /// Targets "+" can add: the available ones not in the scheme.
     public var addableBuildTargets: [Scheme.BuildableReference] {
-        let have = Set(scheme.buildEntries.map(\.reference.blueprintIdentifier))
+        let have = Set(SchemeEditorSpec.buildRows(scheme).map(\.reference.blueprintIdentifier))
         return availableTargets.filter { !have.contains($0.blueprintIdentifier) }
     }
 

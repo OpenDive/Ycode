@@ -94,11 +94,17 @@ Sorted with Finder-like ordering (`localizedStandardCompare`), each name once:
    container (a workspace's projects; for a project, itself): shared schemes
    (`xcshareddata/xcschemes/*.xcscheme`) and the current user's
    (`xcuserdata/<user>.xcuserdatad/xcschemes`).
-2. A project that has **no scheme files at all** gets one generated scheme
-   per target, named like the target, except test bundles
-   (`…bundle.unit-test`, `…bundle.ui-testing`) that have a host target
-   (`TargetAttributes.<id>.TestTargetID`): those join the host's scheme as
-   testables. A generated scheme builds the target for every action
+2. Each target of a project that **no scheme has** gets one generated
+   scheme, named like the target, whether or not the project has scheme
+   files. A target has a scheme when a scheme file has its name, builds it
+   first, or runs it. Test bundles (`…bundle.unit-test`,
+   `…bundle.ui-testing`) get none when a scheme tests them or when they
+   have a host target (`TargetAttributes.<id>.TestTargetID`): they join
+   the host's scheme as testables. (Observed 2026-12-15: a project with
+   one shared scheme file, `Parity`, that builds the app and tests the
+   unit-test bundle, and a framework and an iOS app target without
+   schemes, lists Parity, ParityKit and ParityPhone, with or without the
+   user's `xcschememanagement.plist`.) A generated scheme builds the target for every action
    (test bundles only for testing and analyzing), runs it if it is an
    application or tool, uses Debug except for profile/archive (Release),
    and its test action asks for an automatic test plan.

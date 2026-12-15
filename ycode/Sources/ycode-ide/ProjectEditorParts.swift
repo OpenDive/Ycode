@@ -25,13 +25,17 @@ struct PESection<Content: View>: View {
     var title: String
     var editor: ProjectEditorShellModel
     var accessories: AnyView?
+    /// Drawn before the title (a capability card's badge).
+    var leading: AnyView?
     @ViewBuilder var content: () -> Content
     @Environment(\.colorScheme) private var scheme
 
-    init(_ title: String, editor: ProjectEditorShellModel, accessories: AnyView? = nil, @ViewBuilder content: @escaping () -> Content) {
+    init(_ title: String, editor: ProjectEditorShellModel, accessories: AnyView? = nil, leading: AnyView? = nil,
+         @ViewBuilder content: @escaping () -> Content) {
         self.title = title
         self.editor = editor
         self.accessories = accessories
+        self.leading = leading
         self.content = content
     }
 
@@ -43,6 +47,7 @@ struct PESection<Content: View>: View {
                 Image(systemName: collapsed ? "chevron.right" : "chevron.down")
                     .font(.system(size: 9, weight: .semibold)).foregroundStyle(c.chevron)
                     .frame(width: 14, height: 18)
+                if let leading { leading }
                 Text(verbatim: title).font(PEFonts.sectionTitle).foregroundStyle(c.label).lineLimit(1)
                 if let accessories { accessories }
                 Spacer(minLength: 0)

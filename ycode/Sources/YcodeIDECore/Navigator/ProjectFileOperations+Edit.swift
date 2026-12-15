@@ -174,7 +174,7 @@ extension ProjectFileOperations {
                 if let from, !from.relative.isEmpty {
                     proj.rewriteExceptionPaths(in: from.folder, from: from.relative, to: from.folder == to?.folder ? to?.relative : nil)
                 }
-                if from?.folder != to?.folder, let members { exclude(new.path, exceptFor: members) }
+                if from?.folder != to?.folder, let members { keepMemberships(new.path, members) }
             }
             return .disk(new.path)
         case .object(let x):
@@ -186,9 +186,24 @@ extension ProjectFileOperations {
             try journal.perform(.move(URL(fileURLWithPath: abs), new))
             moved[abs] = new.path
             proj.removeTree(x)
-            exclude(new.path, exceptFor: members)
+            keepMemberships(new.path, members)
             return .disk(new.path)
         }
+    }
+
+    /// A file moved into a synchronized folder keeps the targets it had
+    /// (B7-F14, bug 4): the folder's other targets leave it out, and a
+    /// target that had the file but does not list the folder takes it
+    /// through the folder's exception set. Before, only the leaving out
+    /// was done, so a file dragged into another target's folder (or from a
+    /// group into a folder no target of its own lists) left its target and
+    /// later builds failed. A moved folder keeps the old rule (its owners
+    /// other than `targets` leave it out).
+    mutating func keepMemberships(_ path: String, _ targets: [String]) {
+        exclude(path, exceptFor: targets)
+        var isDir: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: path, isDirectory: &isDir), !isDir.boolValue || Self.isBundle(path) else { return }
+        for t in targets { proj.setMembership(ofFile: path, target: t, member: true, projectDirectory: rootDirectory) }
     }
 
     /// The targets a disk item belongs to through its synchronized folder

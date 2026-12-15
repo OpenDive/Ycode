@@ -79,9 +79,13 @@ public final class SourceControlShellModel {
     /// Whether git has been read once.
     public private(set) var hasRead = false
     public var mode: Mode = .changes
-    /// Collapsed rows of the navigator: everything starts expanded but the
-    /// Repositories groups after Branches (navigators.md round 3 §2).
+    /// Collapsed rows of the Changes tree (everything starts expanded).
     public var collapsed: Set<String> = RepositoriesViewStyle.initiallyCollapsed
+    /// The Repositories tree's open rows (B7-F14, `RepositoriesExpansion`):
+    /// none at first (the repository shows, closed); the window keeps them
+    /// per workspace (`onRepositoriesExpansionChange`).
+    public var repositoriesExpanded: Set<String> = RepositoriesExpansion.initial
+    @ObservationIgnored public var onRepositoriesExpansionChange: ((Set<String>) -> Void)?
     /// The selected navigator row's id.
     public internal(set) var selection: String?
     /// The commit editor or a history, over the editor area.
@@ -229,7 +233,7 @@ public final class SourceControlShellModel {
 
     /// The navigator's rows for the current mode.
     public var rows: [OutlineRow] {
-        mode == .changes ? SourceControlRows.changes(snapshot, collapsed: collapsed) : SourceControlRows.repositories(snapshot, collapsed: collapsed)
+        mode == .changes ? SourceControlRows.changes(snapshot, collapsed: collapsed) : SourceControlRows.repositories(snapshot, expanded: repositoriesExpanded)
     }
 
     /// Status letters by path for the project navigator.
@@ -355,8 +359,17 @@ public final class SourceControlShellModel {
         }
     }
 
-    public func setExpanded(_ id: String, _ on: Bool) {
-        if on { collapsed.remove(id) } else { collapsed.insert(id) }
+    /// A disclosure triangle: opens or closes the row; in the Repositories
+    /// tree `recursive` (an option-click) takes every row under it along,
+    /// and the open rows are saved (B7-F14).
+    public func setExpanded(_ id: String, _ on: Bool, recursive: Bool = false) {
+        guard mode == .repositories else {
+            if on { collapsed.remove(id) } else { collapsed.insert(id) }
+            return
+        }
+        let under = recursive ? SourceControlRows.repositoriesDescendants(of: id, snapshot) : []
+        repositoriesExpanded = RepositoriesExpansion.toggled(repositoriesExpanded, key: id, on: on, recursive: recursive, descendants: under)
+        onRepositoriesExpansionChange?(repositoriesExpanded)
     }
 
     /// The row's context menu (`SourceControlRowMenu`); a recent branch's
@@ -689,8 +702,11 @@ public final class SourceControlShellModel {
         saveEditors?()
         pane = .commit(focus: focus)
         if let focus { collapsedCards.remove(focus) }
-        loadCards()
+        if cardsReadByEntrance { cardsReadByEntrance = false } else { loadCards() }
     }
+
+    /// The entrance started the cards' read with the command (B7-F14).
+    @ObservationIgnored var cardsReadByEntrance = false
 
     /// Opening a file hides the commit editor or history (the merge sheet
     /// stays: it is modal over the window). Commit mode stays while the
@@ -717,9 +733,11 @@ public final class SourceControlShellModel {
         let shown = Self.shown(snapshot.changes, scope: scope), scope = scope, root = repo.root
         let t = Task { [weak self] in
             let (cards, author, head) = await Task.detached { () -> ([ChangeCard], GitRepository.Author, String?) in
+                // B7-F14: every file's diff in one git pass (commit mode settles within ~800 ms).
+                let diffs = repo.diffs(of: shown.map(\.path), scope: scope)
                 let cards = shown.map { c in
                     ChangeCard(path: c.path, title: SourceControlRows.changeTitle(c.path, root: root), status: c.status, isStaged: c.isStaged,
-                               lines: UnifiedDiffLines.parse(repo.diff(of: c.path, scope: scope)))
+                               lines: UnifiedDiffLines.parse(diffs[c.path] ?? repo.diff(of: c.path, scope: scope)))
                 }
                 return (cards, CommitMode.committer(repo), repo.headHash().flatMap { repo.commit($0)?.message })
             }.value

@@ -111,12 +111,11 @@ import Testing
         wc.close()
     }
 
-    // MARK: Item 3: commit mode survives a Project navigator selection
+    // MARK: Item 3 (B7-F14): a Project navigator selection leaves commit mode
 
-    /// §10: selecting a file in the Project navigator does not leave commit
-    /// mode (the file opens behind it); a double-click or another
-    /// navigator's row does.
-    @Test func commitModeSurvivesProjectNavigatorSelection() async throws {
+    /// B7-F14: selecting a file in the Project navigator leaves commit mode
+    /// and shows the file; so does another navigator's row.
+    @Test func projectNavigatorSelectionLeavesCommitMode() async throws {
         let dir = try Base.repository("survive")
         defer { try? FileManager.default.removeItem(at: dir) }
         try "print(2)\n".write(to: dir.appendingPathComponent("Sources/App/main.swift"), atomically: true, encoding: .utf8)
@@ -130,12 +129,9 @@ import Testing
         let file = dir.appendingPathComponent("Package.swift").path
         wc.openFromNavigator(path: file, line: nil, modifiers: [], clickCount: 1)
         pump()
-        #expect(wc.sourceControl.isInCommitMode)
-        #expect(wc.editor.fileURL?.path == file)   // opened behind the commit view
-        shot(wc, "commit-mode-after-project-selection")
-        // A double-click leaves it (Ycode's reading).
-        wc.sourceControl.hideEditor(clickCount: 2)
         #expect(!wc.sourceControl.isInCommitMode)
+        #expect(wc.editor.fileURL?.path == file)   // the file shows in the editor
+        shot(wc, "commit-mode-after-project-selection")
         // Another navigator's row leaves it too.
         wc.sourceControl.enterCommitMode()
         await wc.sourceControl.idle()

@@ -109,15 +109,18 @@ extension ProjectEditorShellModel {
                     SettingsColumn(id: "resolved", title: ProjectEditorModel.levelsColumnTitle(selectedTarget ?? projectName), width: 360)]
         }
         let titles = model.levelsColumnTitles(target: selectedTarget)
-        var cols = [SettingsColumn(id: "name", title: titles[0], width: 240), SettingsColumn(id: "resolved", title: titles[1], width: 140)]
+        // B7-F14-SETTINGS item 2: the macOS widths (`BuildSettingsTable.levels*ColumnWidth`).
+        let level = BuildSettingsTable.levelsLevelColumnWidth
+        var cols = [SettingsColumn(id: "name", title: titles[0], width: BuildSettingsTable.levelsSettingColumnWidth),
+                    SettingsColumn(id: "resolved", title: titles[1], width: BuildSettingsTable.levelsResolvedColumnWidth)]
         if let t = selectedTarget {
-            cols.append(SettingsColumn(id: "target", title: t, width: 120))
+            cols.append(SettingsColumn(id: "target", title: t, width: level))
             if rows.contains(where: { $0.targetXCConfig != nil }) { cols.append(SettingsColumn(id: "targetXCConfig", title: "Target xcconfig", width: 100)) }
         }
-        cols.append(SettingsColumn(id: "project", title: projectName, width: 120))
+        cols.append(SettingsColumn(id: "project", title: projectName, width: level))
         if rows.contains(where: { $0.projectXCConfig != nil }) { cols.append(SettingsColumn(id: "projectXCConfig", title: "Project xcconfig", width: 100)) }
-        // P-101: no platform-default column.
-        if BuildSettingsTable.showsPlatformDefaultColumn { cols.append(SettingsColumn(id: "defaults", title: titles.last ?? "Defaults", width: 120)) }
+        // The platform defaults ("macOS Default"), B7-F14-SETTINGS item 2.
+        if BuildSettingsTable.showsPlatformDefaultColumn { cols.append(SettingsColumn(id: "defaults", title: titles.last ?? "Defaults", width: level)) }
         return cols
     }
 
@@ -163,7 +166,7 @@ extension ProjectEditorShellModel {
         case "targetXCConfig": s.targetXCConfig
         case "project": s.project
         case "projectXCConfig": s.projectXCConfig
-        default: s.defaults
+        default: model.platformDefault(s, target: selectedTarget, configuration: configuration)
         }
     }
 
@@ -191,8 +194,11 @@ extension ProjectEditorShellModel {
         guard settingsView == .levels else { return false }
         switch line {
         case .section: return false
-        case .setting(let n): return !hasMultipleValues(n, in: t) && t.rows[n]?.providingLevel == id
-        case .configuration(let n, let c): return t.perConfiguration[c]?[n]?.providingLevel == id
+        // B7-F14-SETTINGS item 2: the level that assigns it, else the platform default.
+        case .setting(let n):
+            return !hasMultipleValues(n, in: t) && t.rows[n].map { model.winningLevel($0, target: selectedTarget, configuration: configuration) == id } == true
+        case .configuration(let n, let c):
+            return t.perConfiguration[c]?[n].map { model.winningLevel($0, target: selectedTarget, configuration: c) == id } == true
         }
     }
 

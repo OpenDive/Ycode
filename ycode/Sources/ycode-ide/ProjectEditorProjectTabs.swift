@@ -225,12 +225,11 @@ struct ProjectEditorNewTargetSheet: View {
 /// Details"), the 272-pt list of 48-pt rows with the first row selected,
 /// the 370-pt detail pane (image, bold centred title, left-aligned
 /// description) and the error banner. Return in the search or a double
-/// click adds; Escape closes. A separate dialog window, as the reference
-/// draws it (`CapabilityLibraryWindow.swift`).
+/// click adds; Escape closes. A panel inside the workspace window
+/// (`CapabilityLibraryLayer.swift`, owner decision 2026-12-15).
 struct ProjectEditorCapabilityLibrary: View {
     var library: CapabilityLibraryShellModel
     var editor: ProjectEditorShellModel
-    @State private var filter = ""
     @FocusState private var searchFocused: Bool
     @Environment(\.colorScheme) private var scheme
     private typealias M = ProjectEditorSheetMetrics
@@ -243,10 +242,11 @@ struct ProjectEditorCapabilityLibrary: View {
             HStack(spacing: 6) {
                 Image(systemName: "line.3.horizontal.decrease.circle").font(.system(size: 17)).foregroundStyle(c.secondaryLabel)
                     .frame(width: M.libraryGlyphSize, height: M.libraryGlyphSize)
-                TextField(library.title, text: $filter).textFieldStyle(.plain).font(.system(size: M.librarySearchFontSize))
+                // The field shows the library's filter (kept between openings).
+                TextField(library.title, text: Binding(get: { library.filter }, set: { library.setFilter($0) }))
+                    .textFieldStyle(.plain).font(.system(size: M.librarySearchFontSize))
                     .focused($searchFocused)
-                    .onAppear { filter = library.filter; searchFocused = true }
-                    .onChange(of: filter) { _, v in library.setFilter(v) }
+                    .onAppear { searchFocused = true }
                     .onSubmit { if library.add() { editor.closeCapabilityLibrary() } }
                     .frame(height: M.librarySearchHeight)
                     .shellTarget("capability filter")
@@ -273,36 +273,60 @@ struct ProjectEditorCapabilityLibrary: View {
                     VStack(alignment: .leading, spacing: 0) {
                         ForEach(library.items, id: \.name) { cap in
                             let on = library.selected == cap
-                            let added = library.isPresent(cap)
+                            let added = library.isPresent(cap) || !cap.canAdd
+                            // A multicolour badge; the selection is the
+                            // rounded fill inset 10 pt (§5), not the accent:
+                            // the text and the badge keep their colours.
                             HStack(spacing: 8) {
-                                Image(systemName: ProjectEditorMetrics.capabilitySymbol(cap)).font(.system(size: 18)).foregroundStyle(c.accent)
+                                PECapabilityBadge(capability: cap, side: CapabilityBadge.rowSide)
                                     .frame(width: M.libraryRowIconWidth, height: M.libraryRowIconHeight)
-                                Text(verbatim: cap.name).font(.system(size: 13)).foregroundStyle(added ? c.secondaryLabel : c.label)
+                                Text(verbatim: cap.name).font(.system(size: 13))
+                                    .foregroundStyle(added ? c.secondaryLabel : c.label)
                                     .lineLimit(1).truncationMode(.tail)
                                 Spacer(minLength: 0)
                             }
-                            .padding(.horizontal, 6)
-                            .frame(height: M.libraryRowHeight)
-                            .background { if on { RoundedRectangle(cornerRadius: 6, style: .continuous).fill(dark ? M.rgb(0x2E4661) : c.accent.opacity(0.2)) } }
+                            .padding(.horizontal, 4)
+                            .frame(height: M.libraryRowHeight - 4)
+                            .background {
+                                if on {
+                                    RoundedRectangle(cornerRadius: CGFloat(CapabilityCatalog.selectionCornerRadius), style: .continuous)
+                                        .fill(M.rgb(Int(CapabilityCatalog.selectionFill(dark: dark))))
+                                        .shellTarget("capability selection")
+                                }
+                            }
+                            .padding(.vertical, 2)
                             .padding(.horizontal, M.librarySelectionInset)
                             .contentShape(Rectangle())
-                            .onTapGesture(count: 2) { library.selected = cap; if library.add() { editor.closeCapabilityLibrary() } }
+                            .onTapGesture(count: 2) { library.selected = cap; if library.add(cap) { editor.closeCapabilityLibrary() } }
                             .onTapGesture { library.selected = cap }
                             .shellTarget("capability \(cap.name)")
                         }
                     }
                 }
                 .frame(width: M.libraryListWidth)
+                .overlay {
+                    // The filter matches nothing (§5).
+                    if library.items.isEmpty {
+                        Text(verbatim: CapabilityCatalog.noMatchesText).font(.system(size: CGFloat(CapabilityCatalog.noMatchesFontSize)))
+                            .foregroundStyle(c.secondaryLabel)
+                            .shellTarget("capability no matches")
+                    }
+                }
                 if !library.hidesDetails {
                     Rectangle().fill(dark ? M.rgb(0x4C4C4D) : c.separator).frame(width: 1)
                     VStack(alignment: .leading, spacing: 8) {
                         if let s = library.selected {
-                            Image(systemName: ProjectEditorMetrics.capabilitySymbol(s)).font(.system(size: 40)).foregroundStyle(c.accent)
+                            PECapabilityBadge(capability: s, side: CapabilityBadge.detailSide)
                                 .frame(width: M.libraryImageWidth, height: M.libraryImageHeight).frame(maxWidth: .infinity)
                             Text(verbatim: s.name).font(.system(size: CGFloat(CapabilityCatalog.detailTitleSize), weight: .bold)).foregroundStyle(c.label)
                                 .multilineTextAlignment(.center).frame(maxWidth: .infinity)
-                            Text(verbatim: s.summary).font(.system(size: 12)).foregroundStyle(c.secondaryLabel)
+                                .shellTarget("capability title")
+                            // The description, left-aligned under the centred title.
+                            Text(verbatim: CapabilityCatalog.detailText(s)).font(.system(size: 12)).foregroundStyle(c.secondaryLabel)
+                                .multilineTextAlignment(.leading)
                                 .fixedSize(horizontal: false, vertical: true)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .shellTarget("capability description")
                             if let note = s.serviceNote {
                                 Text(verbatim: note).font(.system(size: 11)).foregroundStyle(c.secondaryLabel)
                                     .fixedSize(horizontal: false, vertical: true)
@@ -311,7 +335,7 @@ struct ProjectEditorCapabilityLibrary: View {
                         }
                         Spacer(minLength: 0)
                     }
-                    .padding(.horizontal, 16)
+                    .padding(.horizontal, CGFloat(CapabilityCatalog.detailPadding))
                     .padding(.top, 20)
                     .frame(maxWidth: .infinity)
                 }
@@ -416,5 +440,25 @@ enum ProjectEditorSheetMetrics {
     /// A dark-appearance colour the reference was observed with.
     static func rgb(_ v: Int) -> Color {
         Color(.sRGB, red: Double((v >> 16) & 0xFF) / 255, green: Double((v >> 8) & 0xFF) / 255, blue: Double(v & 0xFF) / 255)
+    }
+}
+
+/// A capability's multicolour badge (`CapabilityBadge`, B7-F14-SETTINGS
+/// item 6): the symbol in white on a rounded square of its colour, as the
+/// macOS `CapabilityBadgeView` draws it.
+struct PECapabilityBadge: View {
+    var capability: CapabilityDefinition
+    var side: Double
+
+    var body: some View {
+        let b = CapabilityCatalog.badge(capability)
+        let rgb = Color(red: Double((b.color >> 16) & 0xFF) / 255, green: Double((b.color >> 8) & 0xFF) / 255, blue: Double(b.color & 0xFF) / 255)
+        ZStack {
+            RoundedRectangle(cornerRadius: CGFloat(side * CapabilityBadge.cornerFraction), style: .continuous).fill(rgb)
+            Image(systemName: ProjectEditorMetrics.capabilitySymbol(capability))
+                .font(.system(size: CGFloat(side * CapabilityBadge.glyphFraction * 0.8), weight: .semibold))
+                .foregroundStyle(Color.white)
+        }
+        .frame(width: CGFloat(side), height: CGFloat(side))
     }
 }

@@ -19,6 +19,7 @@ import YcodeCompletion
 import YcodeSimLink
 import YcodeCodeSigner
 import YcodeProvisioning
+import YcodeAppleID
 
 /// Command-line front end. The GUI will share these libraries.
 func usage() -> Never {
@@ -38,6 +39,7 @@ func usage() -> Never {
            ycode results <bundle.xcresult> [--json]     the tests a result bundle records (ycodebuild's bundles)
            ycode codesign sign|verify|display ...   sign a bundle without codesign (ycode codesign for details)
            ycode provision --bundle-id ID --team T [--dry-run] ...   automatic signing assets (ycode provision --help)
+           ycode appleid anisette-check --server <url> [--json] [--fresh]   check an anisette server for Apple Account sign-in
            ycode roundtrip [--print] <path.xcodeproj|.xcscheme|contents.xcworkspacedata>...
            ycode profile record|summary|tree|flame|annotate|symbolicate ...   (ycode profile for details)
            ycode preview --list <file.swift>
@@ -553,6 +555,7 @@ case "codesign":
     exit(CodesignCLI.run(args))
 case "provision":
     exit(ProvisionCLI.run(args)) // Automatic provisioning (docs/beta7/b7-autoprov.md); --dry-run sends nothing.
+case "appleid": exit(AppleIDCLI.run(args)) // Anisette server check (docs/APPLE-ACCOUNT-LINUX.md, AnisetteCheck.swift).
 case "roundtrip":
     let printOutput = args.contains("--print")
     let paths = args.filter { $0 != "--print" }

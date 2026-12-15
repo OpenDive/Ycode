@@ -66,10 +66,38 @@ public enum SchemeEditorSpec {
     }
 
     /// An action's subtitle in the list: its configuration, or for Build
-    /// "N targets".
+    /// "N targets" (the rows of its table).
     public static func subtitle(_ scheme: Scheme, action a: Int) -> String {
-        if a == 0 { let n = scheme.buildEntries.count; return "\(n) target\(n == 1 ? "" : "s")" }
+        if a == 0 { let n = buildRows(scheme).count; return "\(n) target\(n == 1 ? "" : "s")" }
         return scheme.configuration(for: actions[a].element)
+    }
+
+    /// A row of Build's targets table.
+    public struct BuildRow: Equatable, Sendable {
+        public var reference: Scheme.BuildableReference
+        public var actions: Set<Scheme.Action>
+        /// A test target of the Test action that the build action does not
+        /// list: built for testing (its Test box on and fixed).
+        public var isImplicit: Bool
+    }
+
+    /// Build's targets table (B7-F14-SCHEME item 4): every entry of the
+    /// build action, then each test target of the Test action the build
+    /// action does not list, built for Test only.
+    public static func buildRows(_ s: Scheme) -> [BuildRow] {
+        var rows = s.buildEntries.map { BuildRow(reference: $0.reference, actions: $0.actions, isImplicit: false) }
+        for t in s.testables where !rows.contains(where: { $0.reference.blueprintIdentifier == t.reference.blueprintIdentifier }) {
+            rows.append(BuildRow(reference: t.reference, actions: [.testing], isImplicit: true))
+        }
+        return rows
+    }
+
+    /// A Build table checkbox: an implicit test target gets its own entry
+    /// (Test and the action turned on) the first time one is turned on.
+    public static func setBuild(_ action: Scheme.Action, _ on: Bool, row: BuildRow, in s: inout Scheme) {
+        guard row.isImplicit else { s.setBuild(action, on, blueprintIdentifier: row.reference.blueprintIdentifier); return }
+        guard on, action != .testing else { return }
+        s.addBuildEntry(row.reference, actions: [.testing, action])
     }
 
     /// Build ▸ Targets table columns.
@@ -112,6 +140,18 @@ public enum SchemeEditorSpec {
         (viewDebuggingLabel, viewDebuggingTitle),
         ("Queue Debugging", "Enable backtrace recording"), ("Console", "Ycode (with Standard Input)"),
     ]
+    /// Run ▸ Options rows that only apply to iOS-family apps: simulated
+    /// location, app data packages, routing coverage, alternative
+    /// distribution (B7-F14-SCHEME item 7). A macOS app's Options leave
+    /// them out.
+    public static let iOSOnlyRunOptions: Set<String> = ["Core Location", "App Data", "Routing App Coverage File", "Distribution"]
+
+    /// The Run ▸ Options rows for a scheme whose run target supports
+    /// `platforms` (`WorkspaceModel.platforms(scheme:)`): a macOS-only app
+    /// gets the macOS rows only; anything else, or unknown, all rows.
+    public static func runOptions(platforms: Set<String>) -> [(label: String, value: String)] {
+        platforms == ["macOS"] ? runOptionRows.filter { !iOSOnlyRunOptions.contains($0.label) } : runOptionRows
+    }
     public static let viewDebuggingLabel = "View Debugging"
     public static let viewDebuggingTitle = "Enable user interface debugging"
     public static let checkedByDefault: Set<String> = ["Allow Location Simulation", "Allow debugging when browsing versions",
@@ -164,11 +204,27 @@ public enum SchemeEditorSpec {
     public static let metalHelp = "Metal validation checks API use (and with shader validation, shader memory access) at run time and "
         + "reports each problem as a runtime issue."
 
+    // MARK: Arguments
+
+    /// The accessibility labels of the "+" and "−" under each list of the
+    /// Arguments tab (B7-F15-SCHEME item 4), by list ("arguments",
+    /// "environment").
+    public static func listButtonLabels(_ list: String) -> (add: String, remove: String) {
+        list == "environment" ? ("Add environment variable", "Remove environment variable") : ("Add argument", "Remove argument")
+    }
+
     // MARK: Test
 
     /// Test ▸ Info's table (§1, Test): Included, then the targets and
     /// their tests under "Test Preview".
     public static let testColumns = ["Included", "Test Preview"]
+
+    /// The column of a scheme-editor table that takes the width the fixed
+    /// columns leave: the title column (Targets, Test Preview, Test Plans),
+    /// never a check or radio column (B7-F15-SCHEME item 5).
+    public static func flexibleColumn(_ columns: [String]) -> Int {
+        columns.firstIndex { columnWidth($0) == nil || $0 == "Targets" } ?? 0
+    }
     public static let parallelChoices: [(title: String, value: Scheme.TestParallelization)] = [
         ("Swift Testing Only", .swiftTestingOnly), ("All Tests", .all), ("None", .none),
     ]

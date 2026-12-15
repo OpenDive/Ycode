@@ -102,12 +102,10 @@ public enum SourceControlNavigatorModel {
     static let repositorySymbol = RepositoriesViewStyle.repositorySymbol
     static var groupTint: NSColor? { OutlineItem.color(.grey) }
 
-    /// Which Repositories rows are expanded at first: the repository and
-    /// Branches (with its folders); Recents, Tags, Stashes and Remotes stay
-    /// collapsed.
+    /// Which Repositories rows are expanded at first: none (B7-F14,
+    /// `RepositoriesExpansion.initial`): the repository shows, closed.
     public static func expandsInitially(_ item: OutlineItem) -> Bool {
-        guard let key = item.scmKey else { return !item.children.isEmpty }
-        return key == "repository" || (key.hasPrefix("group:") && !RepositoriesViewStyle.initiallyCollapsed.contains(key))
+        RepositoriesExpansion.initial.contains(item.scmKey ?? "title:" + item.title)
     }
 
     /// Names split on `/` into folders ("feature/observe" → feature ▸ observe).

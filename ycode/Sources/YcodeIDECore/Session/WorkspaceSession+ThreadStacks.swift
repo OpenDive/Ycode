@@ -8,6 +8,19 @@ import YcodeDebug
 // watches and the disassembly), and kept until the program resumes.
 
 extension WorkspaceSession {
+    /// B7-F15: lldb-dap keeps the thread list it read at
+    /// `configurationDone` (the process at launch: one thread) and answers
+    /// the next `threads` request with it, wherever that request comes —
+    /// a client is meant to ask for this baseline right after
+    /// `configurationDone`. Without it the first stop's list was the
+    /// launch-time one ("Thread 1" alone, while the app had six threads at
+    /// a breakpoint in its `body`). The baseline is read and dropped here,
+    /// so every stop reads the threads the debugger has then.
+    func takeLaunchThreadBaseline() async {
+        guard let client = debugClient else { return }
+        _ = try? await client.threads()
+    }
+
     /// Reads the other threads' stacks for this stop (at most
     /// `DebugBarTable.threadStackLimit` threads). Dropped when the program
     /// resumed or stopped again meanwhile.
@@ -29,6 +42,18 @@ extension WorkspaceSession {
     public func selectThreadFrame(thread: Int, frame: Int) async {
         if thread != stoppedThread { await selectThread(thread) }
         await selectFrame(frame)
+    }
+
+    /// A frame of another thread clicked in the Debug navigator (B7-F14:
+    /// every thread lists its frames): that thread is selected, then the
+    /// frame at the same depth of its stack as read again.
+    func selectOtherThreadFrame(_ id: Int) async {
+        guard let (thread, stack) = threadStacks.first(where: { $0.key != stoppedThread && $0.value.contains { $0.id == id } }),
+              let depth = stack.firstIndex(where: { $0.id == id }) else { return }
+        await selectThread(thread)
+        guard stoppedThread == thread else { return }
+        let target = frames.first { $0.id == id } ?? (depth < frames.count ? frames[depth] : nil)
+        if let f = target, f.id != selectedFrameID { await selectFrame(f.id) }
     }
 
     /// The stacks the bar's thread submenus show: the selected thread's

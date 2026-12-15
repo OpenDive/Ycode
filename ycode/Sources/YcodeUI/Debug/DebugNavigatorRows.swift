@@ -18,11 +18,15 @@ public enum DebugNavigatorRows {
     /// view, only queues with a thread running one of their blocks; the
     /// threads not running a queue's block ("Threads") are left out.
     /// DAP reports no pending blocks, so there are none to list when off.
+    /// `threadStacks`: the other threads' stacks read at the stop; every
+    /// thread lists its frames (B7-F14, `expandsOnlyStoppedThread`).
     public static func debugTree(process: DebugProcessInfo?, gauges showGauges: Bool = true, threads: [DebugThread], stoppedThread: Int?, frames: [StackFrame],
+                                 threadStacks: [Int: [StackFrame]] = [:],
                                  byQueue: Bool, compressed: Bool = true, interestingOnly: Bool = false, runningBlocksOnly: Bool = false) -> [OutlineItem] {
         func threadItem(_ t: DebugThread) -> OutlineItem {
+            let stack = t.id == stoppedThread ? frames : (DebugNavigatorLayout.expandsOnlyStoppedThread ? [] : threadStacks[t.id] ?? [])
             let item = OutlineItem(title: DebugPresentation.threadRow(t), symbol: t.id == stoppedThread ? "pause.circle" : "circle.dashed",
-                                   children: t.id == stoppedThread ? (compressed ? frameItems(frames) : allFrameItems(frames)) : [])
+                                   children: compressed ? frameItems(stack) : allFrameItems(stack))
             item.middleTruncation = true
             return item
         }
@@ -71,14 +75,14 @@ public enum DebugNavigatorRows {
     ]
 
     /// Frame rows, compressed (P-128, §8): 22-point rows, user frames
-    /// (person icon), a 2-point dotted separator where frames are left out,
-    /// then the outermost frame dimmed (`DebugPresentation.compressedFrames`).
+    /// (person icon), one "…" row where a run of frames is left out
+    /// (B7-F14), then the outermost frame dimmed
+    /// (`DebugPresentation.compressedFrames`).
     public static func frameItems(_ frames: [StackFrame]) -> [OutlineItem] {
         DebugPresentation.compressedFrames(frames).map { row in
             switch row {
             case .separator:
-                let s = OutlineItem(title: "", symbol: "ellipsis", tint: .tertiaryLabelColor)
-                s.isSeparator = true
+                let s = OutlineItem(title: DebugNavigatorLayout.elidedFramesTitle, symbol: "", tint: .tertiaryLabelColor)
                 s.dimmed = true
                 s.rowHeight = CGFloat(DebugNavigatorLayout.separatorRowHeight)
                 return s

@@ -50,3 +50,6 @@ ycode/Tests/YcodeXcodebuildTests/ArgumentTests.swift ^/Volumes/[^/]+/$
 # the runtime wizard's tests.
 ycode/Tests/YcodeIDECoreTests/RuntimeSetupTests.swift iOS_24A434/
 ycode/Tests/YcodeIDECoreTests/RuntimeSetupTests.swift tester@sim-host
+
+# The anisette-v3-server image keeps its data in its own container user's home (from the server's README), not a real user.
+docs/APPLE-ACCOUNT-LINUX.md /home/Alcohol[i]c/

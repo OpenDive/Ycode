@@ -196,7 +196,7 @@ import YcodeWorkspace
         #expect(try Scheme(parsing: text, name: s.name).serialized() == text)
     }
 
-    @Test func escapeEndsTheEditThenClosesAndCloseKeepsEmptyRows() throws {
+    @Test func escapeEndsTheEditThenClosesAndDropsAnEmptyNewRow() throws {
         let (dir, url, m) = try project()
         defer { try? FileManager.default.removeItem(at: dir) }
         let e = try #require(m.showSchemeEditor())
@@ -208,14 +208,16 @@ import YcodeWorkspace
         e.escapePressed()
         #expect(e.listEdit == nil && m.schemeSheets.editor === e)
         #expect(e.listRows("arguments").map(\.fields) == [["-keep"]])
-        // An empty row, then Escape twice: the second closes, as Close.
+        // An empty row, then Escape twice: the first drops the row
+        // (B7-F15-SCHEME), the second closes, as Close.
         e.addListRow("arguments")
         e.escapePressed()
         #expect(m.schemeSheets.editor === e)
+        #expect(e.listRows("arguments").map(\.fields) == [["-keep"]])
         e.escapePressed()
         #expect(m.schemeSheets.editor == nil)
         let s = try #require(Scheme.discover(in: url, user: NSUserName()).first { $0.name == "Parity" })
-        #expect(s.launchArguments.map(\.value) == ["-keep", ""])
+        #expect(s.launchArguments.map(\.value) == ["-keep"])
         let text = s.serialized()
         #expect(try Scheme(parsing: text, name: s.name).serialized() == text)
     }

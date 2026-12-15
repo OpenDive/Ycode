@@ -13,7 +13,25 @@ import Foundation
 ///
 /// Open (best evidence, `docs/beta7/b7-scm.md`): the badge's radius.
 public enum HistoryInspectorLook {
+    /// A row is about 41 points (one-line message); a longer message wraps
+    /// (B7-F14: the text wraps instead of truncating) and the row grows,
+    /// up to `messageLineLimit` lines.
     public static let rowHeight = 41.0
+    public static let messageLineLimit = 3
+    /// The author badge at the row's left (B7-F14, observed): a filled
+    /// circle with the author's initials, white on the fill. Size, fill and
+    /// font are Ycode's (the commit header's avatar, `CommitMode`).
+    public static let avatarSize = 24.0
+    public static let avatarFontSize = 10.0
+    public static let avatarFill: UInt32 = 0x8E8E93
+    public static let avatarGap = 8.0
+    /// The badge's initials: the first letters of the first two words of
+    /// the name ("Jane Q. Doe" → "JQ"), upper-cased; an e-mail-like or
+    /// one-word name gives one letter; empty for no name.
+    public static func initials(_ name: String) -> String {
+        let words = name.split(whereSeparator: { $0.isWhitespace }).filter { $0.first?.isLetter == true || $0.first?.isNumber == true }
+        return String(words.prefix(2).compactMap(\.first)).uppercased()
+    }
     /// The pointer over a row changes nothing.
     public static let highlightsOnHover = false
     public static let capsuleRadius = 4.0

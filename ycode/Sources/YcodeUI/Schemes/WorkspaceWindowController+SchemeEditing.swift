@@ -14,18 +14,23 @@ extension WorkspaceWindowController {
     /// duplicate.
     public func configuredSchemeEditor(_ scheme: Scheme) -> SchemeEditorController {
         let editor = SchemeEditorController(scheme: scheme, configurations: session.model.configurationNames)
-        editor.startSelection = schemeEditorState.selection
+        // The section and tab last shown in this workspace (B7-F14-SCHEME
+        // item 3); test runs keep them per window.
+        let workspace = session.model.url.path
+        let defaults = SchemeEditorMemory.appDefaults
+        editor.startSelection = SchemeEditorMemory.start(defaults: defaults, workspace: workspace, fallback: schemeEditorState.selection)
         editor.availableTargets = SchemeEditorController.buildableTargets(projects: session.model.projects, container: session.model.url)
+        editor.runPlatforms = session.model.platforms(scheme: scheme.name)
         editor.onOpenFile = { [weak self] in self?.open(path: $0.path, line: nil) }
-        editor.onSelect = { [weak self] a, t in self?.schemeEditorState.selection = (a, t) }
+        editor.onSelect = { [weak self] a, t in
+            self?.schemeEditorState.selection = (a, t)
+            SchemeEditorMemory.save(action: a, tab: t, to: defaults, workspace: workspace)
+        }
         editor.onManage = { [weak self, weak editor] in
             guard let self else { return }
             editor?.presentAsSheet(self.manageSchemesController())
         }
-        editor.onAutocreatedSaved = { [weak self] s in
-            self?.session.model.writeAutocreatedSiblings(of: s)
-            self?.reloadSchemeNames()
-        }
+        editor.onAutocreatedSaved = { [weak self] _ in self?.reloadSchemeNames() }
         editor.onDuplicate = { [weak self] _ in self?.reloadSchemeNames() }
         // P-114: the sheet's scheme pop-up; P-115: Test ▸ Info's tests.
         editor.schemeNames = session.model.schemeNames
@@ -46,12 +51,9 @@ extension WorkspaceWindowController {
         return editor
     }
 
-    /// Re-reads the scheme names after a scheme file was written.
-    func reloadSchemeNames() {
-        let names = session.model.loadSchemes().map(\.name)
-        if !names.isEmpty { session.model.schemeNames = names }
-        reloadSchemes()
-    }
+    /// Re-reads the scheme names after a scheme file was written: files
+    /// and autocreated schemes, in order, the hidden ones left out.
+    func reloadSchemeNames() { reloadVisibleSchemes() }
 }
 
 extension WorkspaceWindowController {

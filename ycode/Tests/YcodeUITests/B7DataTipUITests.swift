@@ -176,14 +176,20 @@ private final class DataTipAdapter: DAPTransport, @unchecked Sendable {
         #expect(abs(presenter.shownOpacity - 0.8024) < 0.02, "\(presenter.shownOpacity)")
         at(752)   // fully shown
         #expect(presenter.shownOpacity == 1)
-        #expect(presenter.rowTexts == ["count = 2"])
+        // B7-F14: the name, the type and the value.
+        #expect(presenter.rowTexts == ["count: Int = 2"])
         // One row, no disclosure column, no buttons.
         #expect(presenter.content?.preferredContentSize.height == CGFloat(2 * DataTipLayout.verticalPadding + DataTipLayout.rowHeight))
-        if let p = presenter.popover {
-            // Below the word, the arrow pointing up.
-            #expect(presenter.edge == .below && p.isShown)
-            if let v = p.contentViewController?.view.window?.contentView?.superview { shot(v, "datatip-scalar-dark") }
-        }
+        // B7-F14: an opaque tip in the text view just below the word (not
+        // lines lower, not over its line), its text under the word.
+        let tip = try #require(presenter.tip)
+        let word = presenter.controller.wordRect
+        #expect(tip.superview === wc.editor.textView && presenter.edge == .below)
+        #expect(abs(tip.frame.minY - (word.maxY + CGFloat(DataTipLayout.wordGap))) < 0.5, "\(tip.frame) word \(word)")
+        #expect(abs(tip.frame.minX + CGFloat(DataTipLayout.textX(level: 0, in: presenter.content?.rows ?? [])) - word.minX) < 0.5)
+        tip.display()
+        #expect(DataTipLayout.isOpaque && tip.layer?.backgroundColor?.alpha == 1, "opaque")
+        shot(tip, "datatip-scalar-dark")
         if let c = presenter.content { shot(c.view, "datatip-scalar-dark-content") }
         shot(window.contentView!.superview!, "datatip-window-dark")
 
@@ -201,7 +207,7 @@ private final class DataTipAdapter: DAPTransport, @unchecked Sendable {
         await presenter.controller.settle()
         clock.t = 2001
         presenter.step()
-        #expect(presenter.rowTexts == ["stats.total = 3"])
+        #expect(presenter.rowTexts == ["stats.total: Int = 3"])
 
         // An aggregate expands like the variables view; light appearance.
         window.appearance = NSAppearance(named: .aqua)
@@ -212,19 +218,20 @@ private final class DataTipAdapter: DAPTransport, @unchecked Sendable {
         await presenter.controller.settle()
         clock.t = 3001
         presenter.step()
-        // A struct: the disclosure, the name, Quick Look and Print Description.
-        #expect(presenter.rowTexts == ["stats"])
+        // A struct: the disclosure, the name and its members' summary
+        // (B7-F15), Quick Look and Print Description.
+        #expect(presenter.rowTexts == ["stats: Sample.Stats = (total = 3, round = 1)"])
         let rowsView = try #require(presenter.content?.rowsView)
         #expect(DataTipLayout.showsValueButtons(rowsView.rows[0]) && rowsView.buttonRect(0, 1).maxX < rowsView.bounds.maxX)
         await presenter.controller.setExpanded("stats", true)
-        #expect(presenter.rowTexts == ["stats", "total = 3", "round = 1"])
+        #expect(presenter.rowTexts == ["stats: Sample.Stats = (total = 3, round = 1)", "total: Int = 3", "round: Int = 1"])
         // Its "i": `po stats` in the console (context repl); the tip stays.
         rowsView.onPrintDescription?()
         #expect(await waitUntil(10) { adapter.evaluated.contains { $0 == ("po stats", "repl") } })
         #expect(presenter.content != nil)
         #expect(presenter.content?.preferredContentSize.height == CGFloat(2 * DataTipLayout.verticalPadding + 3 * DataTipLayout.rowHeight))
         pump(0.3)   // the popover's window follows its new content size
-        if let p = presenter.popover, let v = p.contentViewController?.view.window?.contentView?.superview { shot(v, "datatip-aggregate-light") }
+        if let t = presenter.tip { shot(t, "datatip-aggregate-light") }
         if let c = presenter.content { shot(c.view, "datatip-aggregate-light-content") }
 
         // Typing closes it.
@@ -240,7 +247,7 @@ private final class DataTipAdapter: DAPTransport, @unchecked Sendable {
         await presenter.controller.settle()
         clock.t = 4001
         presenter.step()
-        #expect(presenter.rowTexts == ["answer = 42"] && presenter.controller.value?.source == .evaluate)
+        #expect(presenter.rowTexts == ["answer: Int = 42"] && presenter.controller.value?.source == .evaluate)
         #expect(adapter.evaluated.contains { $0 == ("answer", "hover") })
 
         // Resuming closes it.

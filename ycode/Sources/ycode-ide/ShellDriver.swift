@@ -129,8 +129,10 @@ enum ShellDriver {
                         "YCODE_IDE_FOLLOWUP5", "YCODE_IDE_FIXLAYOUT5", "YCODE_IDE_B6TABS", "YCODE_IDE_B6TEXT",
                         "YCODE_IDE_MOTION6", "YCODE_IDE_OVERLAYS6", "YCODE_IDE_B6EDITING", "YCODE_IDE_B6LINUX",
                         "YCODE_IDE_B7CARRY", "YCODE_IDE_B7SCM", "YCODE_IDE_B7PROJECT", "YCODE_IDE_B7SCHEMES", "YCODE_IDE_B7SIGNBUILD",
+                        "YCODE_IDE_B7F14SCHEME",   // ShellDriver+B7F14Scheme.swift
+                        "YCODE_IDE_B7F15SCHEME",   // ShellDriver+B7F15Scheme.swift
                         "YCODE_IDE_B7DEBUGLOG", "YCODE_IDE_B7TIPS", "YCODE_IDE_B7DEBUGBKPT", "YCODE_IDE_B7DEBUGGAUGE", "YCODE_IDE_B7DEBUG",
-                        "YCODE_IDE_B7DEBUGALIGN", "YCODE_IDE_B7AXINSPECT", "YCODE_IDE_B7E2E", "YCODE_IDE_TEXTUNDO", "YCODE_IDE_B7APPLEID", "YCODE_IDE_CHROME5", "YCODE_IDE_CHROME7", "YCODE_IDE_EDITOR_BENCH", "YCODE_IDE_B7AUTOPROV", "YCODE_IDE_B7POOL", "YCODE_IDE_B7SHARE", "YCODE_IDE_B7TVUI", "YCODE_IDE_B7TVIDE", "YCODE_IDE_B7HERO", "YCODE_IDE_B7NETINSPECT", "YCODE_IDE_B7SIMTEST"]
+                        "YCODE_IDE_B7DEBUGALIGN", "YCODE_IDE_B7AXINSPECT", "YCODE_IDE_B7E2E", "YCODE_IDE_TEXTUNDO", "YCODE_IDE_B7APPLEID", "YCODE_IDE_CHROME5", "YCODE_IDE_CHROME7", "YCODE_IDE_EDITOR_BENCH", "YCODE_IDE_B7AUTOPROV", "YCODE_IDE_B7POOL", "YCODE_IDE_B7SHARE", "YCODE_IDE_B7TVUI", "YCODE_IDE_B7TVIDE", "YCODE_IDE_B7HERO", "YCODE_IDE_B7NETINSPECT", "YCODE_IDE_B7SIMTEST", "YCODE_IDE_B7F14DEBUGSCM", "YCODE_IDE_B7F15DEBUGSCM", "YCODE_IDE_B7F14SETTINGS", "YCODE_IDE_B7F14TESTS", "YCODE_IDE_B7F15EDITOR", "YCODE_IDE_B7F15CAPLIB"]
         guard switches.contains(where: { env[$0] != nil }) else { return }
         await pause(0.4)
         say("backend \(OpenViewsAutomation.backendName)")
@@ -195,6 +197,8 @@ enum ShellDriver {
         if let prefix = env["YCODE_IDE_B7DEBUGLOG"] { await b7DebugLogWalk(app, prefix: prefix); OpenViewsAutomation.terminate() }   // ShellDriver+B7DebugLog.swift
         if let prefix = env["YCODE_IDE_B6LINUX"] { await b6LinuxWalk(app, prefix: prefix); OpenViewsAutomation.terminate() }   // ShellDriver+B6Linux.swift
         if let prefix = env["YCODE_IDE_B7PROJECT"] { await b7ProjectWalk(app, prefix: prefix); OpenViewsAutomation.terminate() }   // ShellDriver+B7Project.swift
+        if let prefix = env["YCODE_IDE_B7F14SETTINGS"] { await b7F14SettingsWalk(app, prefix: prefix); OpenViewsAutomation.terminate() }   // ShellDriver+B7F14Settings.swift
+        if let prefix = env["YCODE_IDE_B7F15CAPLIB"] { await b7F15CapLibWalk(app, prefix: prefix); OpenViewsAutomation.terminate() }   // ShellDriver+B7F15CapLib.swift
         if let prefix = env["YCODE_IDE_B7AUTOPROV"] { await b7AutoprovWalk(app, prefix: prefix); OpenViewsAutomation.terminate() }   // ShellDriver+B7Autoprov.swift
         if let prefix = env["YCODE_IDE_B7E2E"] { await b7E2EWalk(app, prefix: prefix); OpenViewsAutomation.terminate() }   // ShellDriver+B7E2E.swift
         if let prefix = env["YCODE_IDE_B7HERO"] { await b7HeroWalk(app, prefix: prefix); OpenViewsAutomation.terminate() }   // ShellDriver+B7Hero.swift
@@ -215,6 +219,8 @@ enum ShellDriver {
         if let prefix = env["YCODE_IDE_B5EDITOR2"] { await b5Editor2Walk(app, prefix: prefix); OpenViewsAutomation.terminate() }   // ShellDriver+B5Editor2.swift
         if let prefix = env["YCODE_IDE_B6TABS"] { await b6TabsWalk(app, prefix: prefix); OpenViewsAutomation.terminate() }   // ShellDriver+B6Tabs.swift
         if let prefix = env["YCODE_IDE_B7SCM"] { await b7SCMWalk(app, prefix: prefix); OpenViewsAutomation.terminate() }   // ShellDriver+B7SCM.swift
+        if let prefix = env["YCODE_IDE_B7F14DEBUGSCM"] { await b7F14DebugSCMWalk(app, prefix: prefix); OpenViewsAutomation.terminate() }   // ShellDriver+B7F14DebugSCM.swift
+        if let prefix = env["YCODE_IDE_B7F15DEBUGSCM"] { await b7F15DebugSCMWalk(app, prefix: prefix); OpenViewsAutomation.terminate() }   // ShellDriver+B7F15DebugSCM.swift
         if let prefix = env["YCODE_IDE_B4EDITOR"] {   // ShellDriver+B4Editor.swift
             await b4EditorWalk(app, prefix: prefix)
             OpenViewsAutomation.terminate()
@@ -248,7 +254,11 @@ enum ShellDriver {
         if let prefix = env["YCODE_IDE_WINDOWS4"] { await windows4Walk(app, prefix: prefix) }   // ShellDriver+Windows4.swift
         if let prefix = env["YCODE_IDE_POPOVERS5"] { await popovers5Walk(app, prefix: prefix); OpenViewsAutomation.terminate() }   // ShellDriver+Popovers5.swift
         if let prefix = env["YCODE_IDE_B7SIMTEST"] { await b7SimTestWalk(app, prefix: prefix); OpenViewsAutomation.terminate() }   // ShellDriver+B7SimTest.swift
+        if let prefix = env["YCODE_IDE_B7F14TESTS"] { await b7F14TestsWalk(app, prefix: prefix); OpenViewsAutomation.terminate() }   // ShellDriver+B7F14Tests.swift
+        if let prefix = env["YCODE_IDE_B7F15EDITOR"] { await b7F15EditorWalk(app, prefix: prefix); OpenViewsAutomation.terminate() }   // ShellDriver+B7F15Editor.swift
         if let prefix = env["YCODE_IDE_B7SCHEMES"] { await b7SchemesWalk(app, prefix: prefix); OpenViewsAutomation.terminate() }   // ShellDriver+B7Schemes.swift
+        if let prefix = env["YCODE_IDE_B7F14SCHEME"] { await b7F14SchemeWalk(app, prefix: prefix); OpenViewsAutomation.terminate() }   // ShellDriver+B7F14Scheme.swift
+        if let prefix = env["YCODE_IDE_B7F15SCHEME"] { await b7F15SchemeWalk(app, prefix: prefix); OpenViewsAutomation.terminate() }   // ShellDriver+B7F15Scheme.swift
         if let prefix = env["YCODE_IDE_B7SIGNBUILD"] { await b7SignBuildWalk(app, prefix: prefix); OpenViewsAutomation.terminate() }   // ShellDriver+B7SignBuild.swift
         if let prefix = env["YCODE_IDE_POPOVERSFIX"] { await popoversFixWalk(app, prefix: prefix); OpenViewsAutomation.terminate() }   // ShellDriver+PopoversFix.swift
         if let prefix = env["YCODE_IDE_OVERLAYS6"] { await overlays6Walk(app, prefix: prefix); OpenViewsAutomation.terminate() }   // ShellDriver+Overlays6.swift

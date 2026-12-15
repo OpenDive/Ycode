@@ -275,7 +275,7 @@ struct ChangeCardView: View {
             .onTapGesture { toggle() }
             if open {
                 Hairline(color: c.separator)
-                DiffLinesView(lines: card.lines, colors: c, fileName: card.path)
+                SideBySideDiffView(lines: card.lines, colors: c, fileName: card.path)   // B7-F14 (SideBySideDiffView.swift)
                     .padding(.vertical, 4)
             }
         }
@@ -630,10 +630,22 @@ struct FileHistoryRow: View {
         let edge = dark ? hex(L.selectedEdge) : c.accent
         Button(action: action) {
             HStack(alignment: .center, spacing: 8) {
+                // B7-F14: the author badge, a filled circle with the initials.
+                ZStack {
+                    Circle().fill(hex(L.avatarFill))
+                    Text(verbatim: L.initials(commit.authorName)).font(Font.system(size: CGFloat(L.avatarFontSize), weight: .semibold))
+                        .foregroundStyle(Color.white).lineLimit(1)
+                }
+                .frame(width: CGFloat(L.avatarSize), height: CGFloat(L.avatarSize))
+                .accessibilityHidden(true)
+                .shellTarget("history avatar \(commit.shortHash)")
                 VStack(alignment: .leading, spacing: 2) {
                     Text(verbatim: commit.authorName).font(Font.system(size: 11, weight: .bold)).foregroundStyle(c.label).lineLimit(1)
-                    Text(verbatim: commit.subject).font(Font.system(size: 11)).foregroundStyle(c.label).lineLimit(1)
+                    // The message wraps (B7-F14); the row grows.
+                    Text(verbatim: commit.subject).font(Font.system(size: 11)).foregroundStyle(c.label).lineLimit(L.messageLineLimit)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
+                .padding(.vertical, 5)
                 Spacer(minLength: 4)
                 VStack(alignment: .trailing, spacing: 2) {
                     Text(verbatim: commit.shortHash).font(Font.system(size: 10, design: .monospaced)).foregroundStyle(c.secondaryLabel)
@@ -646,7 +658,7 @@ struct FileHistoryRow: View {
                 }
             }
             .padding(.horizontal, 4)
-            .frame(maxWidth: .infinity, minHeight: CGFloat(L.rowHeight), maxHeight: CGFloat(L.rowHeight))
+            .frame(maxWidth: .infinity, minHeight: CGFloat(L.rowHeight))
             .background(isSelected ? (dark ? hex(L.selectedFill) : c.accent.opacity(0.2)) : Color.clear)
             .overlay(alignment: .top) { if isSelected { Hairline(color: edge) } }
             .overlay(alignment: .bottom) { Hairline(color: isSelected ? edge : (dark ? hex(L.separator) : c.separator)) }

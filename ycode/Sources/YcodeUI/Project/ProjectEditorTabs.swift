@@ -15,9 +15,9 @@ extension ProjectEditorController {
         return title
     }
 
-    func section(_ title: String, _ body: NSView, accessory: [NSView] = []) -> CollapsibleSection {
+    func section(_ title: String, _ body: NSView, accessory: [NSView] = [], leading: [NSView] = []) -> CollapsibleSection {
         let key = Self.sectionKey(title)
-        let s = CollapsibleSection(title: title, body: body, collapsed: collapsedSections.contains(key), accessory: accessory)
+        let s = CollapsibleSection(title: title, body: body, collapsed: collapsedSections.contains(key), accessory: accessory, leading: leading)
         s.onToggle = { [weak self] collapsed in
             if collapsed { self?.collapsedSections.insert(key) } else { self?.collapsedSections.remove(key) }
         }
@@ -104,7 +104,10 @@ extension ProjectEditorController {
                 body = table(title, columns: ["Destination", "SDK"], rows: rows, plus: #selector(destinationPlusClicked(_:)),
                              minus: #selector(destinationMinusClicked(_:)))
                 tables[title]?.itemIDs = dests.map(\.name)
-            case "Minimum Deployments":
+            case "Minimum Deployments", "Deployment Info" where model.isTestTarget(t):
+                // B7-F14-SETTINGS item 4: a test bundle's Deployment Info is
+                // its platform's deployment target only (the app calls it
+                // Minimum Deployments), never the iOS app rows.
                 body = grid(model.minimumDeployments(target: t, configuration: configuration).map { d in
                     let combo = NSComboBox()
                     combo.addItems(withObjectValues: ProjectEditorModel.deploymentVersions)
@@ -173,10 +176,19 @@ extension ProjectEditorController {
                 body = table(title, columns: ["Class Name", "Authentication"], rows: [], empty: ProjectEditorModel.generalEmptyTexts[title],
                              plus: #selector(noAction), minus: #selector(noAction))
             case "Frameworks and Libraries":
-                // A test bundle's linked frameworks (P-106).
+                // A test bundle's linked frameworks (P-106), with the Embed
+                // column (B7-F14-SETTINGS item 4).
                 let link = model.phaseSections(target: t).first { $0.title == "Link Binary With Libraries" }
-                body = table(title, columns: ["Name"], rows: (link?.items ?? []).map { [NSTextField.cell($0.name)] },
-                             empty: ProjectEditorModel.frameworksAndLibrariesEmptyText, plus: #selector(noAction), minus: #selector(noAction))
+                let embedded = model.embeddedAndSigned(target: t)
+                let rows = (link?.items ?? []).map { item -> [NSView] in
+                    let embed = NSPopUpButton(frame: .zero, pullsDown: false)
+                    embed.addItems(withTitles: ["Do Not Embed", "Embed & Sign", "Embed Without Signing"])
+                    embed.selectItem(withTitle: embedded.contains(item.name) ? "Embed & Sign" : "Do Not Embed")
+                    embed.controlSize = .small
+                    return [NSTextField.cell(item.name), embed]
+                }
+                body = table(title, columns: ["Name", "Embed"], rows: rows, empty: ProjectEditorModel.frameworksAndLibrariesEmptyText,
+                             plus: #selector(noAction), minus: #selector(noAction))
             default:
                 body = table(title, columns: ["Name"], rows: [], empty: ProjectEditorModel.generalEmptyTexts[title],
                              plus: #selector(noAction), minus: #selector(noAction))
@@ -409,7 +421,8 @@ extension ProjectEditorController {
                                   target: self, action: #selector(removeCapabilityClicked(_:)))
             remove.isBordered = false
             remove.identifier = .init(d.name)
-            views.append(section(d.name, body, accessory: [remove]))
+            // The capability's badge, as the library draws it (B7-F14-SETTINGS item 6).
+            views.append(section(d.name, body, accessory: [remove], leading: [CapabilityBadgeView(d, side: CapabilityBadge.cardSide)]))
         }
         return page(views)
     }
@@ -593,6 +606,9 @@ extension ProjectEditorController {
         stack.alignment = .leading
         stack.edgeInsets = NSEdgeInsets(top: 0, left: 12, bottom: 0, right: 12)
         scroll.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -24).isActive = true
+        // B7-F14-SETTINGS item 1: the bar's width never sets the tab's; a
+        // narrow editor clips the bar instead of squeezing the navigator.
+        for s in [bar, stack] { s.setClippingResistancePriority(.defaultLow, for: .horizontal) }
         reloadSettings()
         return stack
     }
@@ -668,16 +684,18 @@ extension ProjectEditorController {
             cols = [("name", "Setting", 300), ("resolved", ProjectEditorModel.levelsColumnTitle(selectedTarget ?? model.projectName), 360)]
         } else {
             let titles = model.levelsColumnTitles(target: selectedTarget)
-            cols = [("name", titles[0], 240), ("resolved", titles[1], 140)]
+            // B7-F14-SETTINGS item 2: Resolved, the target, the project and the
+            // platform default fit a 1400-pt window's editor without scrolling.
+            let level = CGFloat(BuildSettingsTable.levelsLevelColumnWidth)
+            cols = [("name", titles[0], CGFloat(BuildSettingsTable.levelsSettingColumnWidth)), ("resolved", titles[1], CGFloat(BuildSettingsTable.levelsResolvedColumnWidth))]
             let anyTargetXC = settingRows.contains { $0.targetXCConfig != nil }, anyProjectXC = settingRows.contains { $0.projectXCConfig != nil }
             if let t = selectedTarget {
-                cols.append(("target", t, 120))
+                cols.append(("target", t, level))
                 if anyTargetXC { cols.append(("targetXCConfig", "Target xcconfig", 100)) }
             }
-            cols.append(("project", model.projectName, 120))
+            cols.append(("project", model.projectName, level))
             if anyProjectXC { cols.append(("projectXCConfig", "Project xcconfig", 100)) }
-            // P-101: no platform-default column.
-            if BuildSettingsTable.showsPlatformDefaultColumn { cols.append(("defaults", titles.last ?? "Defaults", 120)) }
+            if BuildSettingsTable.showsPlatformDefaultColumn { cols.append(("defaults", titles.last ?? "Defaults", level)) }
         }
         levelColumns = cols.map { ($0.0, $0.1) }
         guard settingsTable.tableColumns.map({ $0.identifier.rawValue }) != cols.map(\.0)
@@ -723,7 +741,7 @@ extension ProjectEditorController {
         case "targetXCConfig": raw = s.targetXCConfig
         case "project": raw = s.project
         case "projectXCConfig": raw = s.projectXCConfig
-        default: raw = s.defaults
+        default: raw = model.platformDefault(s, target: selectedTarget, configuration: configuration)
         }
         // P-101: values show title-cased (Yes, Swift 6, macOS) unless
         // Show Definitions is on.
@@ -795,7 +813,7 @@ extension ProjectEditorController {
             let f = cellField(text, editable: editable, identifier: n, id: id)
             let bold = settingIsBold(n)
             if bold && (id == "name" || id == "resolved") { f.font = .boldSystemFont(ofSize: 11) }
-            if settingsView == .levels, id == s.providingLevel, !multiple { outline(f) }
+            if settingsView == .levels, id == model.winningLevel(s, target: selectedTarget, configuration: configuration), !multiple { outline(f) }
             if id == "name", multiple {
                 let d = SettingDisclosure(title: "", target: self, action: #selector(settingExpansionToggled(_:)))
                 d.bezelStyle = .disclosure
@@ -810,7 +828,7 @@ extension ProjectEditorController {
             let editable = id == (selectedTarget == nil ? "project" : "target")
             let f = cellField(settingsCellText(row: row, column: id), editable: editable, identifier: "cfg:\(cfg):\(n)", id: id)
             if id == "name" { f.stringValue = "      " + cfg }
-            if id == perConfiguration[cfg]?[n]?.providingLevel { outline(f) }
+            if let r = perConfiguration[cfg]?[n], id == model.winningLevel(r, target: selectedTarget, configuration: cfg) { outline(f) }
             return f
         }
     }
@@ -831,14 +849,25 @@ extension ProjectEditorController {
         return f
     }
 
-    /// The cell of the level that supplies the value is outlined.
+    /// The cell of the level that supplies the value: a green-tinted cell,
+    /// no outline box (B7-F14-SETTINGS item 2).
     func outline(_ f: NSTextField) {
         f.wantsLayer = true
-        f.layer?.borderWidth = 1
-        f.layer?.borderColor = NSColor.controlAccentColor.cgColor
-        f.layer?.cornerRadius = 3
+        f.layer?.borderWidth = BuildSettingsTable.winningCellOutlined ? 1 : 0
+        f.layer?.cornerRadius = CGFloat(BuildSettingsTable.winningCellCornerRadius)
+        if BuildSettingsTable.winningCellIsTinted {
+            f.layer?.backgroundColor = Self.winningTint(for: f.effectiveAppearance).cgColor
+        }
         f.identifier = f.identifier ?? .init("providing")
         f.setAccessibilityHelp("Supplies the resolved value")
+    }
+
+    /// The winning cell's green tint for an appearance.
+    static func winningTint(for appearance: NSAppearance) -> NSColor {
+        let dark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        let hex = dark ? BuildSettingsTable.winningCellTint.dark : BuildSettingsTable.winningCellTint.light
+        return NSColor(srgbRed: CGFloat((hex >> 16) & 0xFF) / 255, green: CGFloat((hex >> 8) & 0xFF) / 255, blue: CGFloat(hex & 0xFF) / 255,
+                       alpha: CGFloat(BuildSettingsTable.winningCellTintOpacity))
     }
 
     final class SettingDisclosure: NSButton { var value = "" }

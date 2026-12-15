@@ -13,13 +13,15 @@ extension WorkspaceModel {
     /// disabled).
     public func schemeBuilds(_ scheme: String?, target: String) -> Bool? {
         guard let s = schemeForEditing(named: scheme) else { return nil }
-        return s.buildEntries.contains { $0.reference.blueprintName == target }
+        // The rows the scheme editor's Build table shows, the Test action's
+        // test targets included (B7-F14-SCHEME items 4, 8).
+        return SchemeEditorSpec.buildRows(s).contains { $0.reference.blueprintName == target }
     }
 
     /// Adds the target of the project at `project` to the scheme's Build
     /// targets (a test bundle for Test only, as the scheme editor's "+"),
     /// or removes it, and writes the scheme; an autocreated scheme gets
-    /// its file, and so do its siblings. True when the file changed.
+    /// its file (no other scheme is written). True when the file changed.
     @discardableResult
     public func setSchemeBuilds(_ scheme: String?, target: String, project: String, builds: Bool,
                                 user: String = NSUserName()) throws -> Bool {
@@ -31,8 +33,6 @@ extension WorkspaceModel {
         } else {
             s.removeBuildEntry(blueprintIdentifier: t.id)
         }
-        let wrote = try s.save()
-        if wrote { writeAutocreatedSiblings(of: s, user: user) }
-        return wrote
+        return try s.save()
     }
 }

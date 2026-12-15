@@ -15,6 +15,8 @@ extension Scheme {
         }
         var node = XMLNode(name)
         edit(&node)
+        // An edit that sets nothing adds no empty element.
+        guard !node.attributes.isEmpty || !node.children.isEmpty else { return }
         let rank = Self.actionElements.firstIndex(of: name) ?? Self.actionElements.count
         let at = document.children.firstIndex { (Self.actionElements.firstIndex(of: $0.name) ?? 99) > rank } ?? document.children.count
         document.children.insert(node, at: at)

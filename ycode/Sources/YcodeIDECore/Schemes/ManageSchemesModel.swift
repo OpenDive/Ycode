@@ -129,20 +129,9 @@ public final class ManageSchemesModel {
 
     /// Re-reads the scheme files (and autocreated schemes), ordered by
     /// their order hints, then by name.
-    public func reload() {
-        let all = model.schemesForManaging(user: user)
-        let order = Dictionary(all.map { ($0.name, orderHint($0) ?? Int.max) }, uniquingKeysWith: min)
-        schemes = all.sorted { a, b in
-            let (x, y) = (order[a.name] ?? .max, order[b.name] ?? .max)
-            return x != y ? x < y : a.name.localizedStandardCompare(b.name) == .orderedAscending
-        }
-    }
+    public func reload() { schemes = model.orderedSchemes(user: user) }
 
-    func container(of s: Scheme) -> URL? {
-        var u = s.url
-        while let cur = u, !["xcodeproj", "xcworkspace"].contains(cur.pathExtension), cur.path != "/" { u = cur.deletingLastPathComponent() }
-        return u.flatMap { ["xcodeproj", "xcworkspace"].contains($0.pathExtension) ? $0 : nil }
-    }
+    func container(of s: Scheme) -> URL? { WorkspaceModel.schemeContainer(of: s) }
 
     func plistURL(_ s: Scheme) -> URL? { container(of: s).map { SchemeManagementFile.url(container: $0, user: user) } }
 
@@ -171,20 +160,19 @@ public final class ManageSchemesModel {
 
     func index(of name: String) -> Int? { schemes.firstIndex { $0.name == name } }
 
-    /// An autocreated scheme gets its file before any change.
+    /// An autocreated scheme gets its file before a change to it (only
+    /// that scheme is written).
     func materialize(_ i: Int) throws {
-        if let url = schemes[i].url, !FileManager.default.fileExists(atPath: url.path) {
-            try schemes[i].save()
-            model.writeAutocreatedSiblings(of: schemes[i], user: user)
-        }
+        if let url = schemes[i].url, !FileManager.default.fileExists(atPath: url.path) { try schemes[i].save() }
     }
 
     // MARK: Columns
 
     /// Show: whether the scheme is listed in the toolbar's scheme menu.
     public func setShown(_ on: Bool, name: String) throws {
+        // Show lives in the user's plist: an autocreated scheme keeps
+        // having no file.
         guard let i = index(of: name) else { return }
-        try materialize(i)
         guard let url = plistURL(schemes[i]) else { return }
         try SchemeManagementFile.write(url, name: name, shared: schemes[i].isShared, isShown: on)
     }
@@ -224,7 +212,9 @@ public final class ManageSchemesModel {
         var copy = schemes[i]
         copy.name = name
         copy.url = dir.appendingPathComponent("\(name).xcscheme")
+        let before = model.autocreatedSchemes(user: user)
         try copy.save()
+        model.keepAutocreatedSchemes(before, user: user)
         reload()
         selection = shownSchemes.firstIndex { $0.name == name }
         return copy
@@ -243,7 +233,9 @@ public final class ManageSchemesModel {
         while taken.contains(name) { name = "\(base) \(n)"; n += 1 }
         scheme.name = name
         scheme.url = Scheme.fileURL(container: container, name: name, shared: false, user: user)
+        let before = model.autocreatedSchemes(user: user)
         try scheme.save()
+        model.keepAutocreatedSchemes(before, user: user)
         reload()
         selection = shownSchemes.firstIndex { $0.name == name }
         return scheme
@@ -269,19 +261,17 @@ public final class ManageSchemesModel {
 
     public func setAutocreates(_ on: Bool) throws { try WorkspaceSchemeSettings.setAutocreates(on, model) }
 
-    /// Autocreate Schemes Now: a user scheme for each target that no scheme
-    /// builds yet. Returns the names written.
+    /// Autocreate Schemes Now: writes the scheme each target without one
+    /// would have (as Autocreate schemes would list it, shared). Returns
+    /// the names written.
     @discardableResult
     public func autocreateNow() -> [String] {
-        let have = Set(model.loadSchemes().flatMap { $0.buildEntries.map(\.reference.blueprintIdentifier) })
+        let files = model.schemeContainers.flatMap { Scheme.discover(in: $0, user: user) }
+        var names = Set(files.map(\.name))
         var written: [String] = []
         for container in model.schemeContainers {
             guard let proj = model.projects[container.path] else { continue }
-            let existing = Set(Scheme.discover(in: container, user: user).map(\.name))
-            for t in proj.targets where !have.contains(t.id) {
-                guard var s = WorkspaceModel.autocreatedScheme(for: t, in: proj, containerName: container.lastPathComponent),
-                      !existing.contains(s.name) else { continue }
-                s.url = Scheme.fileURL(container: container, name: s.name, shared: false, user: user)
+            for s in SchemeAutocreation.schemes(container: container, proj: proj, existing: files) where names.insert(s.name).inserted {
                 if (try? s.save()) == true { written.append(s.name) }
             }
         }
@@ -326,6 +316,6 @@ extension WorkspaceModel {
     @MainActor
     public func visibleSchemeNames(user: String = NSUserName()) -> [String] {
         guard kind != .package else { return schemeNames }
-        return ManageSchemesModel(model: self, user: user).visibleNames()
+        return shownSchemeNames(user: user)
     }
 }

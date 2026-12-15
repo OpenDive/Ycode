@@ -5,10 +5,11 @@ import Foundation
 /// them, as read-only rows with no line numbers and no visible label
 /// (assistive technologies read "Deletion at original lines n through m").
 /// The bands span the full width, gutter included: deleted #4E2825 (light
-/// #FDF2F0), inserted or changed #213C2D (#E3FBEB). Code Review opens in
-/// steps with no slide or fade: first change +179 ms, about half at +195
-/// ms, settled at +437 ms. The "‹ n changes ›" control shows only while
-/// Code Review is on. Both IDEs draw from this.
+/// #FDF2F0), inserted or changed #213C2D (#E3FBEB). Switching into Code
+/// Review swaps the editor at once, about 180 ms after the command, with
+/// no slide or fade (B7-F14, observed; it replaces the stepped opening that
+/// grew the removed rows from +179 to +437 ms). The "‹ n changes ›" control
+/// shows only while Code Review is on. Both IDEs draw from this.
 public enum CodeReviewInline {
     /// One block of removed lines, drawn above `beforeLine` (1-based); a
     /// removal at the end has `beforeLine` one past the last line and
@@ -27,11 +28,10 @@ public enum CodeReviewInline {
         }
     }
 
-    /// The reference's opening (ms after the command): the first change,
-    /// about half of it, settled.
-    public static let firstChangeMilliseconds = 179
-    public static let halfMilliseconds = 195
-    public static let settledMilliseconds = 437
+    /// The reference's opening (ms after the command): one swap, nothing
+    /// before it and everything at it (B7-F14: "about 180 ms").
+    public static let firstChangeMilliseconds = 180
+    public static let settledMilliseconds = firstChangeMilliseconds
     /// No label is drawn over the deleted lines (the capture corrected the
     /// earlier "Uncommitted change" label).
     public static let showsLabel = false
@@ -76,14 +76,10 @@ public enum CodeReviewInline {
         return out
     }
 
-    /// The opening's progress (0…1) `elapsed` seconds after the command:
-    /// nothing before the first change, a quarter at it, half from
-    /// `halfMilliseconds`, then the rest in steps (whole rows) to settled.
+    /// The opening's progress (0 or 1) `elapsed` seconds after the
+    /// command: the editor keeps its look until the swap, then shows Code
+    /// Review whole; there is nothing in between (no sliding rows).
     public static func openingProgress(elapsed: Double) -> Double {
-        let ms = elapsed * 1000
-        if ms < Double(firstChangeMilliseconds) { return 0 }
-        if ms < Double(halfMilliseconds) { return 0.25 }
-        if ms >= Double(settledMilliseconds) { return 1 }
-        return 0.5 + 0.5 * (ms - Double(halfMilliseconds)) / Double(settledMilliseconds - halfMilliseconds)
+        elapsed * 1000 < Double(firstChangeMilliseconds) ? 0 : 1
     }
 }

@@ -428,9 +428,9 @@ extension SourceEditorController {
         gutter.needsDisplay = true
     }
 
-    /// Code Review opens in the reference's steps (P-135,
-    /// `CodeReviewInline.openingProgress`): nothing until +179 ms, half at
-    /// +195 ms, settled at +437 ms; no slide or fade.
+    /// Code Review swaps in at once (B7-F14,
+    /// `CodeReviewInline.openingProgress`): the editor is unchanged until
+    /// about +180 ms, then shows Code Review whole; no slide or fade.
     func startReviewOpening() {
         review.openingTask?.cancel()
         review.opening = 0

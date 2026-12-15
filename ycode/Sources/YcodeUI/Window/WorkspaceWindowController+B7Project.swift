@@ -32,6 +32,12 @@ extension WorkspaceWindowController {
 
     /// Wires a newly opened project editor (called by `openProjectEditor`).
     func wireB7ProjectEditor(_ c: ProjectEditorController) {
+        // B7-F14-SETTINGS item 8: the jump bar reads "<Project> › <the
+        // selected project or target>", never "No Selection".
+        c.onSelectionChange = { [weak self, weak c] in
+            guard let self, let c, self.projectEditor === c else { return }
+            self.editor.jumpBar.symbolTitle = c.jumpBarItems.last
+        }
         c.buildsInActiveScheme = { [weak self] target in
             guard let self else { return nil }
             return self.session.model.schemeBuilds(self.session.scheme, target: target)

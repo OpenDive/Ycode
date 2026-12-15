@@ -18,9 +18,14 @@ extension SourceControlCoordinator {
     /// them).
     @discardableResult
     public func enterCommitMode() -> CommitEditorController? {
-        guard repository != nil else { NSSound.beep(); return nil }
+        guard let repo = repository else { NSSound.beep(); return nil }
         entrance?.cancel()
         entrance = nil
+        // B7-F14: the changes and diffs are read from the command on, so
+        // the cards are in by their step (+743 ms) and the view settles
+        // within about 800 ms (it took about 1700 ms when the read began
+        // with the navigator step, one git run per file).
+        if commitEditor == nil { commitPrefetch = Task { await CommitEditorController.load(repo, scope: .all) } }
         let reduce = Self.entranceReducesMotion ?? NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         let schedule = CommitMode.entranceSchedule(reduceMotion: reduce)
         entranceLog = []

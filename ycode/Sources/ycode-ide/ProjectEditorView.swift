@@ -9,8 +9,9 @@ import YcodeIDEShell
 /// P-103; a target row's context menu); at the top the collapse button and
 /// the tab bar (small centred buttons, the selected one a blue capsule,
 /// P-102); the configuration pop-up where it applies; then the tab. The
-/// New Target sheet, the capability library's window and the Add Package
-/// sheet are presented from here.
+/// New Target sheet and the Add Package sheet are presented from here; the
+/// capability library is a panel inside the workspace window
+/// (`CapabilityLibraryLayer.swift`).
 struct ProjectEditorView: View {
     var model: WorkspaceShellModel
     var editor: ProjectEditorShellModel
@@ -45,8 +46,6 @@ struct ProjectEditorView: View {
         .sheet(isPresented: Binding(get: { editor.newTarget != nil }, set: { if !$0 { editor.cancelNewTarget() } })) {
             if let s = editor.newTarget { ProjectEditorNewTargetSheet(sheet: s, editor: editor) }
         }
-        // The capability library: a window of its own (CapabilityLibraryWindow.swift, P-099).
-        .onChange(of: editor.capabilityLibrary != nil) { _, open in CapabilityLibraryWindow.libraryChanged(in: editor, open: open) }
         .sheet(isPresented: Binding(get: { editor.addPackage != nil }, set: { if !$0 { editor.cancelAddPackage() } })) {
             if let s = editor.addPackage { ProjectEditorAddPackageSheet(sheet: s, editor: editor) }
         }

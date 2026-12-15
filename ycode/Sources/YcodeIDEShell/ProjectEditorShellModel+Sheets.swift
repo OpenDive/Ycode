@@ -134,7 +134,8 @@ public final class CapabilityLibraryShellModel {
     public func setFilter(_ f: String) {
         filter = f
         onFilter?(f)
-        if let s = selected, !items.contains(s) { selected = items.first }
+        // The first row is selected again after "No Matches" (§5).
+        if selected.map({ !items.contains($0) }) ?? true { selected = items.first }
     }
 
     public func isPresent(_ d: CapabilityDefinition) -> Bool { present.contains(d.name) }

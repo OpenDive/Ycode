@@ -166,12 +166,7 @@ public final class AppleIDAccounts: @unchecked Sendable {
     /// beside Ycode's identity store; secrets in the keychain (macOS) or
     /// sealed beside the file (Linux).
     public static func user(environment: [String: String] = ProcessInfo.processInfo.environment) -> AppleIDAccounts {
-        let dir: URL
-        if let p = environment["YCODE_APPLE_ACCOUNTS"], !p.isEmpty {
-            dir = URL(fileURLWithPath: p, isDirectory: true)
-        } else {
-            dir = IdentityIndex.directory(environment: environment).deletingLastPathComponent().appendingPathComponent("AppleAccounts", isDirectory: true)
-        }
+        let dir = userDirectory(environment: environment)
         #if canImport(Security)
         let secrets: any AppleIDSecretStore = KeychainSecretStore()
         #else
@@ -179,6 +174,12 @@ public final class AppleIDAccounts: @unchecked Sendable {
                                                                keyProvider: YcodeIdentityStore.user(environment: environment).keyProvider)
         #endif
         return AppleIDAccounts(directory: dir, secrets: secrets)
+    }
+
+    /// The user's Apple Accounts folder (see `user`).
+    public static func userDirectory(environment: [String: String] = ProcessInfo.processInfo.environment) -> URL {
+        if let p = environment["YCODE_APPLE_ACCOUNTS"], !p.isEmpty { return URL(fileURLWithPath: p, isDirectory: true) }
+        return IdentityIndex.directory(environment: environment).deletingLastPathComponent().appendingPathComponent("AppleAccounts", isDirectory: true)
     }
 
     var fileURL: URL { directory.appendingPathComponent(Self.fileName) }
@@ -231,9 +232,12 @@ public final class AppleIDAccounts: @unchecked Sendable {
     /// The anisette provisioning state, sealed with the secrets.
     public var anisetteState: any AnisetteStateStore { SecretAnisetteState(secrets: secrets, key: Self.anisetteKey) }
 
+    /// The transport with the sign-in log around it (`AppleIDLog`: names and statuses only).
+    var logged: LoggedAppleIDTransport { LoggedAppleIDTransport(base: transport) }
+
     /// The anisette source for a sign-in or a request.
     public func anisette() -> any AnisetteProvider {
-        AnisetteSetup.provider(server: anisetteServer, state: anisetteState, transport: transport)
+        AnisetteSetup.provider(server: anisetteServer, state: anisetteState, transport: logged)
     }
 
     // MARK: Accounts and secrets
@@ -273,7 +277,7 @@ public final class AppleIDAccounts: @unchecked Sendable {
     /// A developer-services client for the account.
     public func client(_ appleID: String, now: @escaping @Sendable () -> Date = { Date() }) throws -> DeveloperServicesClient {
         guard let c = credentials(appleID), !c.isExpired(at: now()) else { throw DeveloperServicesError.sessionExpired }
-        return DeveloperServicesClient(credentials: c, transport: transport, anisette: anisette(), now: now)
+        return DeveloperServicesClient(credentials: c, transport: logged, anisette: anisette(), now: now)
     }
 
     /// Reads the account's name and teams again.
@@ -287,7 +291,7 @@ public final class AppleIDAccounts: @unchecked Sendable {
 
     /// Starts a sign-in with the current anisette source.
     public func signIn(appleID: String, password: String) -> AppleIDSignIn {
-        AppleIDSignIn(appleID: appleID, password: password, client: GrandSlamClient(transport: transport, anisette: anisette()))
+        AppleIDSignIn(appleID: appleID, password: password, client: GrandSlamClient(transport: logged, anisette: anisette()))
     }
 
     /// Records a finished sign-in and reads its name and teams.

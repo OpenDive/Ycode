@@ -82,8 +82,9 @@ import YcodeProject
         #expect(sections.last?.names == ["MY_FLAG"])
         #expect(m.isDefinedAtShownLevel("PRODUCT_NAME", target: "App", configuration: "Debug"))
         #expect(!m.isDefinedAtShownLevel("SDKROOT", target: "App", configuration: "Debug"))
-        // P-101: no platform-default column.
-        #expect(m.levelsColumnTitles(target: "App") == ["Setting", "Resolved", "App", "App"])
+        // B7-F14-SETTINGS item 2: the platform-default column follows the project's.
+        let titles = m.levelsColumnTitles(target: "App")
+        #expect(Array(titles.prefix(4)) == ["Setting", "Resolved", "App", "App"] && titles.count == 5 && titles[4].hasSuffix("Default"))
         let v = m.valuesByConfiguration("SWIFT_OPTIMIZATION_LEVEL", target: "App")
         #expect(v.collapsed == "<Multiple values>" && v.perConfiguration?.map(\.0) == ["Debug", "Release"])
         #expect(m.valuesByConfiguration("PRODUCT_NAME", target: "App").perConfiguration == nil)

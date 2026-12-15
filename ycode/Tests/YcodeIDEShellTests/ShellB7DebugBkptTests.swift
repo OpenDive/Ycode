@@ -191,14 +191,19 @@ final class LateThreadsAdapter: DAPTransport, @unchecked Sendable {
         await wait("the stop") { m.debug.isPaused && !m.debug.variables.isEmpty }
         let rows = m.debug.debugRows
         #expect(rows.filter { $0.kind == .thread }.count == 4)
-        // The stack is asked for before the threads.
+        // The stack is asked for before the threads (B7-F15: but for the
+        // launch-time list read right after configurationDone).
         let first = adapter.commands.firstIndex(of: "stackTrace")!
-        #expect(first < adapter.commands.firstIndex(of: "threads")!)
-        // Compressed: the user frame and the outermost frame; frame 0 selected.
-        #expect(rows.filter { $0.kind == .frame }.map(\.title) == ["0 main", "2 __clone3"])
-        // §8: 22-pt frames, a 2-pt dotted separator, the last frame dimmed.
+        #expect(adapter.commands[..<first].filter { $0 == "threads" }.count <= 1)
+        #expect(adapter.commands[first...].contains("threads"))
+        // Compressed: the user frame and the outermost frame; frame 0 selected
+        // (the stopped thread's rows come first; B7-F14: the other threads
+        // list theirs too once read).
+        #expect(Array(rows.filter { $0.kind == .frame }.map(\.title).prefix(2)) == ["0 main", "2 __clone3"])
+        // §8: 22-pt frames, the last frame dimmed; B7-F14: a left-out run
+        // is one "…" row as tall as a frame.
         #expect(rows.filter { $0.kind == .frame }.allSatisfy { $0.height == 22 })
-        #expect(rows.filter { $0.kind == .separator }.map(\.height) == [2])
+        #expect(rows.first { $0.kind == .separator }?.height == 22)
         #expect(rows.first { $0.title == "2 __clone3" }?.isDimmed == true && rows.first { $0.title == "0 main" }?.isDimmed == false)
         #expect(m.debug.debugSelection == rows.first { $0.title == "0 main" }?.id)
         // Gauge rows: 33 points (§8) with a sparkline, Energy Impact as text.

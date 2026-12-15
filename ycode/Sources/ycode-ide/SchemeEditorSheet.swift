@@ -230,7 +230,8 @@ struct SchemeEditorSheet: View {
                 HStack(spacing: 0) {
                     ForEach(Array(t.columns.enumerated()), id: \.offset) { pair in
                         Text(verbatim: pair.element).font(.system(size: CGFloat(L.fontSize), weight: .medium)).foregroundStyle(c.secondaryLabel)
-                            .frame(maxWidth: pair.offset == 0 ? .infinity : 90, alignment: pair.offset == 0 ? .leading : .center)
+                            .frame(maxWidth: pair.offset == SchemeEditorSpec.flexibleColumn(t.columns) ? .infinity : Self.tableColumnWidth(pair.element) ?? 90,
+                                   alignment: pair.offset == SchemeEditorSpec.flexibleColumn(t.columns) ? .leading : .center)
                     }
                 }
                 .padding(.horizontal, 8)
@@ -342,7 +343,7 @@ struct SchemeEditorSheet: View {
             Toggle("", isOn: Binding(get: { on }, set: { editor.setCell(table, row: r.id, column: column, check: $0) }))
                 .toggleStyle(.checkbox)
                 .labelsHidden()
-                .disabled(!r.isEnabled)
+                .disabled(!r.isEnabled || r.fixedColumns.contains(column))
         case .popUp(let titles, let selected):
             Picker("", selection: Binding(get: { selected }, set: { editor.setCell(table, row: r.id, column: column, choice: $0) })) {
                 ForEach(Array(titles.enumerated()), id: \.offset) { Text(verbatim: $0.element).tag($0.offset) }
@@ -439,10 +440,12 @@ struct ArgumentsListView: View {
                 Button { editor.addListRow(list); focused = true } label: { Image(systemName: "plus").frame(width: 26, height: 19) }
                     .buttonStyle(.plain)
                     .help("Add items")
+                    .accessibilityLabel(SchemeEditorSpec.listButtonLabels(list).add)
                     .shellTarget("scheme list \(list) plus")
                 Button { editor.removeSelectedListRow(list) } label: { Image(systemName: "minus").frame(width: 26, height: 19) }
                     .buttonStyle(.plain)
                     .help("Remove items")
+                    .accessibilityLabel(SchemeEditorSpec.listButtonLabels(list).remove)
                     .disabled(rows.isEmpty || selected == nil)
                     .shellTarget("scheme list \(list) minus")
             }

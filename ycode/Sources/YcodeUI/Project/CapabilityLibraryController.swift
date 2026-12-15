@@ -2,13 +2,16 @@ import AppKit
 import YcodeIDECore
 
 /// The "+ Capability" library (P-099, `workflows-observed.md` §5): a
-/// separate 681 × 504 window over the workspace window. The top bar has a
+/// 681 × 504 panel inside the workspace window (owner decision 2026-12-15;
+/// `CapabilityLibraryPanel`). The top bar has a
 /// filter glyph, a borderless "Capabilities" search (557 × 36, caret on
 /// open, its text kept between openings) and the "Switch to Icon View" and
 /// "Hide Details" toggles. The 272-pt list has 48-pt rows and a rounded
 /// selection inset 10 pt; the first row is selected on open. The 370-pt
-/// detail pane is centred (bold title, the description, and Ycode's note on
-/// service-backed or not-yet-supported capabilities). With no team, a
+/// detail pane has a centred image and bold centred title over the
+/// left-aligned description (and Ycode's note on service-backed or
+/// not-yet-supported capabilities). "No Matches" stands in the list when
+/// the filter matches nothing. With no team, a
 /// banner under the list says so. Return or a double-click adds the
 /// selection and closes the window; Escape closes it. The entries come
 /// from `CapabilityCatalog` (its `listing` switch decides option (a) or (b)).
@@ -48,12 +51,16 @@ public final class CapabilityLibraryController: NSViewController, NSTableViewDat
     private let listScroll = NSScrollView()
     private let gridScroll = NSScrollView()
     let detailIcon = NSImageView()
+    /// The selected capability's badge over the detail image's place.
+    var detailBadge: CapabilityBadgeView?
     let detailName = NSTextField(labelWithString: "")
     let detailText = NSTextField(wrappingLabelWithString: "")
     let detailNote = NSTextField(wrappingLabelWithString: "")
     let footer = NSTextField(wrappingLabelWithString: "")
     let footerHeading = NSTextField(labelWithString: "")
     let footerBar = NSStackView()
+    /// "No Matches", in the list's place while the filter matches nothing.
+    let noMatches = NSTextField(labelWithString: CapabilityCatalog.noMatchesText)
     private let detail = NSStackView()
 
     public init(present: Set<String>, platforms: Set<String> = [], error: [String]?) {
@@ -127,17 +134,31 @@ public final class CapabilityLibraryController: NSViewController, NSTableViewDat
         detailIcon.heightAnchor.constraint(equalToConstant: CapabilityCatalog.detailImageSize.height).isActive = true
         detailName.font = .boldSystemFont(ofSize: CapabilityCatalog.detailTitleSize)
         detailName.alignment = .center
+        // The description and the note are left-aligned under the centred
+        // title (§5), across the pane's width.
         for t in [detailText, detailNote] {
-            t.alignment = .center
+            t.alignment = .left
             t.textColor = .secondaryLabelColor
-            t.preferredMaxLayoutWidth = CapabilityCatalog.detailWidth - 30
+            t.preferredMaxLayoutWidth = CapabilityCatalog.detailWidth - 2 * CapabilityCatalog.detailPadding
+            t.translatesAutoresizingMaskIntoConstraints = false
+            t.widthAnchor.constraint(equalToConstant: t.preferredMaxLayoutWidth).isActive = true
         }
+        detailText.font = .systemFont(ofSize: 12)
+        detailText.identifier = .init("capabilityDescription")
+        detailName.identifier = .init("capabilityTitle")
+        noMatches.font = .systemFont(ofSize: CapabilityCatalog.noMatchesFontSize)
+        noMatches.textColor = .secondaryLabelColor
+        noMatches.alignment = .center
+        noMatches.identifier = .init("capabilityNoMatches")
+        noMatches.isHidden = true
+        noMatches.translatesAutoresizingMaskIntoConstraints = false
         detailNote.font = .systemFont(ofSize: 11)
         detailNote.identifier = .init("capabilityServiceNote")
         detail.setViews([detailIcon, detailName, detailText, detailNote], in: .top)
         detail.orientation = .vertical
         detail.alignment = .centerX
         detail.spacing = 8
+        detail.edgeInsets = NSEdgeInsets(top: 20, left: 0, bottom: 0, right: 0)
         // The banner: ⚠ (34 × 34) with a bold heading, then its text.
         let warn = NSImageView(image: NSImage(systemSymbolName: "exclamationmark.triangle.fill", accessibilityDescription: "Warning")!)
         warn.contentTintColor = .systemYellow
@@ -207,8 +228,14 @@ public final class CapabilityLibraryController: NSViewController, NSTableViewDat
             gridScroll.heightAnchor.constraint(equalTo: middle.heightAnchor),
             listDivider.heightAnchor.constraint(equalTo: middle.heightAnchor),
             detail.widthAnchor.constraint(equalToConstant: CapabilityCatalog.detailWidth),
+            // The detail starts at the pane's top (20 pt in), as on Linux.
+            detail.heightAnchor.constraint(equalTo: middle.heightAnchor),
             grid.widthAnchor.constraint(equalTo: gridScroll.contentView.widthAnchor),
         ])
+        // "No Matches" centred over the list.
+        root.addSubview(noMatches)
+        NSLayoutConstraint.activate([noMatches.centerXAnchor.constraint(equalTo: listScroll.centerXAnchor),
+                                     noMatches.centerYAnchor.constraint(equalTo: listScroll.centerYAnchor)])
         view = root
         reload()
     }
@@ -236,15 +263,27 @@ public final class CapabilityLibraryController: NSViewController, NSTableViewDat
             }
             grid.addArrangedSubview(NSStackView(views: buttons))
         }
+        noMatches.isHidden = !items.isEmpty
         select(selected.flatMap { s in items.first { $0.name == s.name } } ?? items.first)
     }
 
     public func select(_ d: CapabilityDefinition?) {
         selected = d
         if let d, let i = items.firstIndex(where: { $0.name == d.name }) { table.selectRowIndexes([i], byExtendingSelection: false) }
-        detailIcon.image = d.map(Self.image)
+        else { table.deselectAll(nil) }
+        detailBadge?.removeFromSuperview()
+        detailBadge = nil
+        if let d {
+            // The capability's own badge and description (B7-F14-SETTINGS item 6).
+            let b = CapabilityBadgeView(d, side: CapabilityBadge.detailSide)
+            detailIcon.addSubview(b)
+            NSLayoutConstraint.activate([b.centerXAnchor.constraint(equalTo: detailIcon.centerXAnchor),
+                                         b.centerYAnchor.constraint(equalTo: detailIcon.centerYAnchor)])
+            detailBadge = b
+        }
+        detailIcon.image = nil
         detailName.stringValue = d?.name ?? ""
-        detailText.stringValue = d.map { present.contains($0.name) ? $0.summary + "\n\nAlready added." : $0.summary } ?? ""
+        detailText.stringValue = d.map { present.contains($0.name) ? CapabilityCatalog.detailText($0) + "\n\nAlready added." : CapabilityCatalog.detailText($0) } ?? ""
         detailNote.stringValue = d?.serviceNote ?? ""
         detailNote.isHidden = d?.serviceNote == nil
     }
@@ -268,11 +307,20 @@ public final class CapabilityLibraryController: NSViewController, NSTableViewDat
         detail.isHidden = hidden
     }
 
-    /// Adds the selection; closes the window on success. A listed name
-    /// whose payload Ycode does not know cannot be added.
+    /// Adds the selection (any row, the first included); closes the
+    /// library on success. A listed name whose payload Ycode does not know
+    /// cannot be added (`CapabilityCatalog.payloadUnknown`).
     @discardableResult
     public func addSelectedCapability() -> Bool {
-        guard let d = selected, d.canAdd, !present.contains(d.name) else { return false }
+        guard let d = selected else { return false }
+        return add(d)
+    }
+
+    /// Adds `d` and closes the library; false (the library stays) when it
+    /// is on the target already, can't be added, or the edit failed.
+    @discardableResult
+    public func add(_ d: CapabilityDefinition) -> Bool {
+        guard d.canAdd, !present.contains(d.name) else { return false }
         if onAdd?(d) != nil { return false }
         dismissLibrary()
         return true
@@ -296,7 +344,7 @@ public final class CapabilityLibraryController: NSViewController, NSTableViewDat
         let row = table.clickedRow >= 0 ? table.clickedRow : table.selectedRow
         guard row >= 0, row < items.count else { return }
         select(items[row])
-        addSelectedCapability()
+        add(items[row])
     }
     @objc private func searchChanged() { filter = searchField.stringValue }
     @objc private func gridClicked(_ b: NSButton) { select(named: b.identifier?.rawValue ?? "") }
@@ -328,14 +376,18 @@ public final class CapabilityLibraryController: NSViewController, NSTableViewDat
 
     public func tableView(_ tableView: NSTableView, viewFor c: NSTableColumn?, row: Int) -> NSView? {
         let d = items[row]
-        let icon = NSImageView(image: Self.image(d))
-        icon.symbolConfiguration = .init(pointSize: CapabilityCatalog.rowGlyphSize * 0.75, weight: .regular)
-        icon.contentTintColor = .controlAccentColor
-        icon.widthAnchor.constraint(equalToConstant: CapabilityCatalog.rowIconWidth).isActive = true
-        icon.heightAnchor.constraint(equalToConstant: CapabilityCatalog.rowGlyphSize).isActive = true
+        // A multicolour badge, as the Signing cards show (item 6).
+        let icon = NSView()
+        let badge = CapabilityBadgeView(d, side: CapabilityBadge.rowSide)
+        icon.addSubview(badge)
+        icon.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([icon.widthAnchor.constraint(equalToConstant: CapabilityCatalog.rowIconWidth),
+                                     icon.heightAnchor.constraint(equalToConstant: CapabilityCatalog.rowGlyphSize + 4),
+                                     badge.centerXAnchor.constraint(equalTo: icon.centerXAnchor), badge.centerYAnchor.constraint(equalTo: icon.centerYAnchor)])
         let name = NSTextField(labelWithString: d.name)
         name.font = .systemFont(ofSize: 13)
         name.lineBreakMode = .byTruncatingTail
+        // The text keeps its colour on the selection fill (§5).
         name.textColor = present.contains(d.name) || !d.canAdd ? .secondaryLabelColor : .labelColor
         let row = NSStackView(views: [icon, name])
         row.spacing = 8
@@ -344,6 +396,7 @@ public final class CapabilityLibraryController: NSViewController, NSTableViewDat
         return row
     }
 
+    /// The rounded selection fill, inset 10 pt from the list's edges (§5).
     public func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? { CapabilityRowView() }
 
     public func tableViewSelectionDidChange(_ notification: Notification) {
@@ -352,17 +405,28 @@ public final class CapabilityLibraryController: NSViewController, NSTableViewDat
 }
 
 /// A list row whose selection is a rounded fill inset from both list
-/// edges (`CapabilityCatalog.selectionInset`, `selectionFillHex`).
+/// edges (`CapabilityCatalog.selectionInset`, `selectionFill`), never the
+/// system's blue highlight: the text and the glyph keep their colours.
 final class CapabilityRowView: NSTableRowView {
-    static let fill = NSColor(srgbRed: 0x2E / 255, green: 0x46 / 255, blue: 0x61 / 255, alpha: 1)
+    /// The fill for the row's appearance (dark: #2E4661, §5).
+    var selectionFill: NSColor {
+        let dark = effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+        let v = CapabilityCatalog.selectionFill(dark: dark)
+        return NSColor(srgbRed: CGFloat((v >> 16) & 0xFF) / 255, green: CGFloat((v >> 8) & 0xFF) / 255, blue: CGFloat(v & 0xFF) / 255, alpha: 1)
+    }
 
     override func drawSelection(in dirtyRect: NSRect) {
         guard selectionHighlightStyle != .none else { return }
         let inset = CGFloat(CapabilityCatalog.selectionInset)
         let r = bounds.insetBy(dx: inset, dy: 2)
-        (isEmphasized ? Self.fill : Self.fill.withAlphaComponent(0.7)).setFill()
-        NSBezierPath(roundedRect: r, xRadius: 6, yRadius: 6).fill()
+        selectionFill.setFill()
+        let radius = CGFloat(CapabilityCatalog.selectionCornerRadius)
+        NSBezierPath(roundedRect: r, xRadius: radius, yRadius: radius).fill()
     }
+
+    /// The row's contents draw as on an unselected row (no white text,
+    /// no tint).
+    override var interiorBackgroundStyle: NSView.BackgroundStyle { .normal }
 }
 
 /// The capability library's window (P-098, P-099): a separate window over

@@ -217,10 +217,12 @@ private let worktree = URL(fileURLWithPath: #filePath).deletingLastPathComponent
         // Four threads; the stopped one's compressed frames 0, 1, 5, 247; frame 0 selected.
         let frameTitles = (0..<o.numberOfRows).compactMap { o.item(atRow: $0) as? OutlineItem }.filter { $0.frameID != nil }.map(\.frameID)
         #expect(frameTitles == [100, 101, 105, 347])
-        // 22-pt frames; 2-pt dotted separators; the last frame dimmed.
+        // 22-pt frames; B7-F14: each left-out run is one "…" row as tall as
+        // a frame; the last frame dimmed.
         let items = (0..<o.numberOfRows).compactMap { o.item(atRow: $0) as? OutlineItem }
         #expect(items.filter { $0.frameID != nil }.allSatisfy { $0.rowHeight == 22 })
-        #expect(items.filter(\.isSeparator).count == 2 && items.filter(\.isSeparator).allSatisfy { $0.rowHeight == 2 })
+        let elided = items.filter { $0.title == DebugNavigatorLayout.elidedFramesTitle }
+        #expect(elided.count >= 2 && elided.allSatisfy { $0.rowHeight == 22 && !$0.isSeparator })
         #expect(items.last { $0.frameID != nil }?.dimmed == true)
         nav.selectTopFrame()
         #expect(nav.selectedFrameID == 100)

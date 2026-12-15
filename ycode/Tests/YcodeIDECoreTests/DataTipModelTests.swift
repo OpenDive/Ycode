@@ -135,7 +135,7 @@ import YcodeDebug
         clock.t = 100.752   // fully shown
         #expect(c.opacity == 1 && !c.needsFrames)
         // A scalar: "name = value" (no type, OPEN).
-        #expect(c.rows.map(\.text) == ["stats.total = 3"])
+        #expect(c.rows.map(\.text) == ["stats.total: Int = 3"])   // B7-F14: with the type
     }
 
     @Test func movingOffTypingScrollingResumingAndEscapeCancel() async {
@@ -235,8 +235,9 @@ import YcodeDebug
         clock.t += 0.9
         c.frame()
         await c.settle()
-        // A struct: the name alone, with Quick Look and Print Description.
-        #expect(c.rows.map(\.text) == ["stats"] && c.rows[0].isExpandable && !c.rows[0].isExpanded)
+        // A struct: its first members as the summary (B7-F15), with Quick
+        // Look and Print Description.
+        #expect(c.rows.map(\.text) == ["stats: Demo.Stats = (total = 3, round = 1)"] && c.rows[0].isExpandable && !c.rows[0].isExpanded)
         #expect(DataTipLayout.showsValueButtons(c.rows[0]) && c.quickLookText == "stats = Demo.Stats")
         // "i": `po stats` through the session; the tip stays.
         var printed: [String] = []
@@ -244,7 +245,7 @@ import YcodeDebug
         await c.printDescription()
         #expect(printed == ["stats"] && c.phase == .shown)
         await c.setExpanded("stats", true)
-        #expect(c.rows.map(\.text) == ["stats", "total = 3", "round = 1"])
+        #expect(c.rows.map(\.text) == ["stats: Demo.Stats = (total = 3, round = 1)", "total: Int = 3", "round = 1"])
         #expect(!DataTipLayout.showsValueButtons(c.rows[1]))
         #expect(c.rows.map(\.level) == [0, 1, 1] && c.rows[0].isExpanded && c.rows[1].id == "stats/total")
         await c.setExpanded("stats", false)
@@ -264,9 +265,10 @@ import YcodeDebug
         let editor = CGRect(x: 0, y: 0, width: 800, height: 600)
         #expect(DataTipLayout.placement(symbol: CGRect(x: 100, y: 200, width: 10, height: 16), visible: editor, height: 37) == .below)
         #expect(DataTipLayout.placement(symbol: CGRect(x: 100, y: 570, width: 10, height: 16), visible: editor, height: 37) == .above)
-        // The keep region reaches from the word down to the arrow.
+        // The keep region reaches from the word down to the tip (B7-F14: no
+        // arrow; the tip is `wordGap` below the word).
         let keep = DataTipLayout.keepRect(word: CGRect(x: 100, y: 200, width: 10, height: 16))
-        #expect(keep.minY == 200 && keep.maxY > 216 + PopoverMetrics.arrowHeight && keep.width >= PopoverMetrics.arrowWidth)
+        #expect(keep.minY == 200 && keep.maxY > 216 + DataTipLayout.wordGap && keep.width >= PopoverMetrics.arrowWidth)
         // The hovered word's outline: #808080, dashed, just outside the word.
         #expect(DataTipLayout.wordOutlineColor == 0x808080 && !DataTipLayout.wordOutlineDash.isEmpty)
         #expect(DataTipLayout.wordOutline(CGRect(x: 100, y: 200, width: 10, height: 16)) == CGRect(x: 99, y: 199, width: 12, height: 18))

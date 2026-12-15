@@ -394,5 +394,7 @@ for name in ["ycode", "YcodeXcodebuild", "YcodeIDECore", "YcodeIDECoreTests", "Y
 }
 
 // Apple Account sign-in and developer services (B7-APPLEID, docs/beta7/b7-appleid.md); parts adapted from xtool (MIT).
-package.targets += [.target(name: "YcodeAppleID", dependencies: ["YcodeCodeSigner", "YcodeSigning", "YcodeProvisioning", .product(name: "Crypto", package: "swift-crypto"), .product(name: "_CryptoExtras", package: "swift-crypto")]), .testTarget(name: "YcodeAppleIDTests", dependencies: ["YcodeAppleID", "YcodeCodeSigner", "YcodeSigning", "YcodeProvisioning"])]
-for t in ["YcodeUI", "ycode-ide", "YcodeUITests"] { if let i = package.targets.firstIndex(where: { $0.name == t }) { package.targets[i].dependencies.append("YcodeAppleID") } }
+package.targets += [.target(name: "YcodeAppleID", dependencies: ["YcodeCodeSigner", "YcodeSigning", "YcodeProvisioning", "CYcodeCurl", .product(name: "Crypto", package: "swift-crypto"), .product(name: "_CryptoExtras", package: "swift-crypto")]), .testTarget(name: "YcodeAppleIDTests", dependencies: ["YcodeAppleID", "YcodeCodeSigner", "YcodeSigning", "YcodeProvisioning"])]
+// B7-ANISETTE: libcurl through dlopen, for Apple hosts on Linux with Apple's root (AppleHostsTLS.swift).
+package.targets += [.target(name: "CYcodeCurl", linkerSettings: [.linkedLibrary("dl", .when(platforms: [.linux]))])]
+for t in ["YcodeUI", "ycode-ide", "YcodeUITests", "ycode"] { if let i = package.targets.firstIndex(where: { $0.name == t }) { package.targets[i].dependencies.append("YcodeAppleID") } }

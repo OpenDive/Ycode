@@ -21,6 +21,13 @@ public enum AuthorsColumn {
     public static let gap = 0.0
     public static let reflowsText = false
     public static let notCommitted = "\u{2022} Not Committed"
+    /// The message wraps over the block's rows under the title instead of
+    /// being cut to one line (B7-F14: Authors text wraps); a one-line
+    /// block still shows one line of message under it (the column draws
+    /// past the block only into its own rows).
+    public static let messageWraps = true
+    /// How many lines of message a block of `lineCount` lines shows.
+    public static func messageLineLimit(blockLines lineCount: Int) -> Int { max(1, lineCount - 1) }
     public static let showDetails = "Show details"
     public static let titleFontSize = 11.0
     public static let messageFontSize = 11.0

@@ -25,7 +25,8 @@ extension WorkspaceShellModel {
         let isProject = url.pathExtension == "xcodeproj"
         let isImage = !isFolder && ImageHeaderInfo.isImage(url)
         let isResource = !isFolder && (isImage || FileTypeRoles.isResource(url, recorded: info.recordedType))
-        var identity = [InspectorRow(key: "Name", value: .field(url.lastPathComponent))]
+        // A project's Name has no ".xcodeproj" (B7-F14-SETTINGS item 8).
+        var identity = [InspectorRow(key: "Name", value: .field(FileInspectorIdentity.name(for: url)))]
         // A folder has no Type (the macOS IDE's `isPlainFolder`), nor has
         // a project document (`workflows-observed.md` §4, P-090).
         if !isFolder && !isProject {

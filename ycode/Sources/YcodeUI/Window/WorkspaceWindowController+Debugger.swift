@@ -8,6 +8,7 @@ import YcodeIDECore
 extension WorkspaceWindowController {
     func wireDebuggerUI() {
         wireSimulatorDebugBar()
+        navigator.threadStacksSource = { [weak self] in self?.session.threadStacks ?? [:] }   // B7-F14: every thread's frames
         navigator.testRowMenu = { [weak self] in self?.testRowMenuItems() ?? [] }
         navigator.onToggleBreakpointEnabled = { [weak self] file, line in
             self?.session.breakpoints.edit(file: file, line: line) { $0.isEnabled.toggle() }

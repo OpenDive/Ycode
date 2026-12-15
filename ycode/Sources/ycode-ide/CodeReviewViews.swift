@@ -75,45 +75,140 @@ struct AssistantModeMenu: View {
     }
 }
 
-/// The change bar's menu (P-135): Show Change, Stage Change, Discard
-/// Change at the bar the pointer pressed, opened from code.
+/// The change bar's commands (P-135) in a popover anchored to the bar, the
+/// changed range outlined while it is open (B7-F14, `ChangeBarPopover`).
 struct ChangeBarMenuLayer: View {
     var model: WorkspaceShellModel
     let controller: SourceEditorController
-    @State private var trigger = MenuTrigger()
 
     var body: some View {
         ZStack(alignment: .topLeading) {
-            menu
+            if let region = model.changeBarPopoverRegion {
+                ChangeBarPopoverLayer(model: model, controller: controller, region: region)
+            }
             AuthorsDetailsAnchor(model: model, controller: controller)   // P-073 (CommitDetailsPopoverView.swift)
         }
     }
+}
 
-    @ViewBuilder var menu: some View {
-        let r = model.codeReview
-        let line = r.menuLine ?? 1
-        let items = model.changeBarItems(line: line)
-        GeometryReader { _ in
-            Menu {
-                ForEach(items, id: \.title) { item in
-                    Button(item.title) { model.performChangeBarAction(item.action, line: line) }.disabled(!item.isEnabled)
-                }
-            } label: { Color.clear.frame(width: 1, height: 1) }
-            .menuStyle(.borderlessButton)
-            .menuTrigger(trigger)
-            .frame(width: 1, height: 1)
-            .offset(x: CGFloat(EditorAnnotationLook.changeBarX), y: controller.lineTop(line - 1) - controller.top + controller.lineHeight - 4)
+/// The open change bar popover: a click outside closes it, the outline
+/// sits around the range's lines, the body to the right of the bar with
+/// its arrow pointing at it.
+struct ChangeBarPopoverLayer: View {
+    var model: WorkspaceShellModel
+    let controller: SourceEditorController
+    let region: SourceChangeRegion
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        let c = controller
+        let P = ChangeBarPopover.self
+        let lines = P.lines(of: region)
+        let firstTop = c.lineTop(lines.lowerBound - 1) - c.top
+        let lastBottom = c.lineTop(lines.upperBound) - c.top
+        let textLeft = CGFloat(EditorAnnotationLook.changeBarX + EditorAnnotationLook.changeBarWidth) + 3
+        let o = P.outline(region: region, firstTop: Double(firstTop), lastBottom: Double(lastBottom),
+                          textWidth: Double(c.viewport.width - textLeft))
+        let barTop = region.kind == .deleted ? firstTop - 3 : firstTop
+        let barHeight = region.kind == .deleted ? 6 : max(6, lastBottom - firstTop)
+        let items = model.changeBarItems(line: region.firstLine)
+        let size = P.bodySize(count: items.count)
+        let ah = CGFloat(PopoverMetrics.arrowHeight)
+        let midY = barTop + barHeight / 2
+        let x = CGFloat(EditorAnnotationLook.changeBarX + EditorAnnotationLook.changeBarWidth)
+        let y = max(0, min(midY - CGFloat(size.height) / 2, c.viewport.height - CGFloat(size.height)))
+        ZStack(alignment: .topLeading) {
+            Color.clear.contentShape(Rectangle())
+                .onTapGesture { model.closeChangeBarPopover() }
+                .shellTarget("change bar outside")
+            RoundedRectangle(cornerRadius: CGFloat(P.outlineCorner))
+                .stroke(Color(popoverHex: P.outlineColor), lineWidth: CGFloat(P.outlineWidth))
+                .frame(width: CGFloat(o.width), height: CGFloat(o.height))
+                .offset(x: textLeft + CGFloat(o.x), y: CGFloat(o.y))
+                .allowsHitTesting(false)
+                .shellTarget("change range outline")
+            ChangeBarPopoverBody(model: model, items: items, line: region.firstLine, arrowY: midY - y, dark: scheme == .dark)
+                .frame(width: CGFloat(size.width) + ah, height: CGFloat(size.height))
+                .offset(x: x, y: y)
         }
-        .allowsHitTesting(false)
-        // After the menu is rebuilt with the pressed bar's items: the
-        // change runs before the new body's menu is connected.
-        .onChange(of: r.menuRequests) { _, _ in
-            let t = trigger
-            Task { @MainActor in
-                try? await Task.sleep(nanoseconds: 60_000_000)   // about four frames
-                t.open()
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .onKeyPress(.escape) { model.closeChangeBarPopover(); return .handled }
+    }
+}
+
+/// The popover's body: the arrow on its left pointing at the bar, one row
+/// per command, the row under the pointer highlighted.
+struct ChangeBarPopoverBody: View {
+    var model: WorkspaceShellModel
+    var items: [ChangeBarMenu.Item]
+    var line: Int
+    var arrowY: CGFloat
+    var dark: Bool
+    @State private var hovered: Int?
+
+    var body: some View {
+        let P = ChangeBarPopover.self
+        let ah = CGFloat(PopoverMetrics.arrowHeight)
+        let shape = LeadingArrowPopoverShape(arrowTipY: arrowY)
+        VStack(alignment: .leading, spacing: 0) {
+            ForEach(Array(items.enumerated()), id: \.offset) { pair in
+                let (i, item) = pair
+                Text(item.title)
+                    .font(.system(size: CGFloat(P.fontSize)))
+                    .foregroundStyle(item.isEnabled ? (hovered == i ? Color.white : Color.primary) : Color.secondary)
+                    .padding(.leading, CGFloat(P.titleInset))
+                    .frame(width: CGFloat(P.width) - 10, height: CGFloat(P.rowHeight), alignment: .leading)
+                    .background {
+                        if hovered == i, item.isEnabled {
+                            RoundedRectangle(cornerRadius: 4).fill(Color(popoverHex: PopoverMaterial.highlight(dark: dark)))
+                        }
+                    }
+                    .contentShape(Rectangle())
+                    .onHover { hovered = $0 ? i : (hovered == i ? nil : hovered) }
+                    .onTapGesture { if item.isEnabled { model.performChangeBarAction(item.action, line: line) } }
+                    .accessibilityAddTraits(.isButton)
+                    .accessibilityLabel(item.title)
+                    .shellTarget("change bar popover " + item.title)
             }
         }
+        .padding(.vertical, CGFloat(P.verticalPadding))
+        .padding(.horizontal, 5)
+        .padding(.leading, ah)
+        .background {
+            shape.fill(Color(popoverHex: PopoverMaterial.chooserBody(dark: dark)))
+                .shadow(color: Color.black.opacity(dark ? 0.45 : 0.18), radius: 14, y: 5)
+                .overlay { shape.stroke(Color(popoverHex: PopoverMaterial.popoverEdge(dark: dark)), lineWidth: 1) }
+        }
+    }
+}
+
+/// A popover body with its arrow on the left edge, pointing left at
+/// `arrowTipY` (the HIG's arrow towards the control that opened it).
+struct LeadingArrowPopoverShape: Shape {
+    var arrowTipY: CGFloat
+
+    func path(in r: CGRect) -> Path {
+        let m = PopoverMetrics.self
+        let aw = CGFloat(m.arrowWidth), ah = CGFloat(m.arrowHeight)
+        guard r.width.isFinite, r.height.isFinite, r.width > ah + 8, r.height >= aw + 4 else { return Path() }
+        let body = CGRect(x: r.minX + ah, y: r.minY, width: r.width - ah, height: r.height)
+        let k = min(CGFloat(m.cornerRadius), body.width / 2, (body.height - aw) / 2)
+        let tip = min(max(r.minY + arrowTipY, body.minY + k + aw / 2), body.maxY - k - aw / 2)
+        var p = Path()
+        p.move(to: CGPoint(x: body.minX + k, y: body.minY))
+        p.addLine(to: CGPoint(x: body.maxX - k, y: body.minY))
+        p.addArc(tangent1End: CGPoint(x: body.maxX, y: body.minY), tangent2End: CGPoint(x: body.maxX, y: body.minY + k), radius: k)
+        p.addLine(to: CGPoint(x: body.maxX, y: body.maxY - k))
+        p.addArc(tangent1End: CGPoint(x: body.maxX, y: body.maxY), tangent2End: CGPoint(x: body.maxX - k, y: body.maxY), radius: k)
+        p.addLine(to: CGPoint(x: body.minX + k, y: body.maxY))
+        p.addArc(tangent1End: CGPoint(x: body.minX, y: body.maxY), tangent2End: CGPoint(x: body.minX, y: body.maxY - k), radius: k)
+        p.addLine(to: CGPoint(x: body.minX, y: tip + aw / 2))
+        p.addLine(to: CGPoint(x: r.minX, y: tip))
+        p.addLine(to: CGPoint(x: body.minX, y: tip - aw / 2))
+        p.addLine(to: CGPoint(x: body.minX, y: body.minY + k))
+        p.addArc(tangent1End: CGPoint(x: body.minX, y: body.minY), tangent2End: CGPoint(x: body.minX + k, y: body.minY), radius: k)
+        p.closeSubpath()
+        return p
     }
 }
 

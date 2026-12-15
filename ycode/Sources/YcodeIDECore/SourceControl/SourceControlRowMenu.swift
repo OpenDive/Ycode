@@ -46,17 +46,28 @@ public enum SourceControlRowMenu {
         case mergeIntoBranch
     }
 
-    /// One item; nil `action` is a separator.
+    /// One item; nil `action` is a separator, unless the item has a
+    /// `submenu` (B7-F14: the repository row's Branches, Tags, Remotes…).
     public struct Item: Equatable, Sendable {
         public var title: String
         public var action: Action?
         public var isEnabled: Bool
+        /// The items of a submenu item (nil: a command or a separator).
+        public var submenu: [Item]?
         public static let separator = Item(title: "", action: nil, isEnabled: false)
         public init(title: String, action: Action?, isEnabled: Bool = true) {
             self.title = title
             self.action = action
             self.isEnabled = isEnabled
         }
+        /// A submenu item; disabled when it has nothing in it.
+        public init(title: String, submenu: [Item]) {
+            self.title = title
+            self.action = nil
+            self.submenu = submenu
+            self.isEnabled = !submenu.isEmpty
+        }
+        public var isSeparator: Bool { action == nil && submenu == nil }
     }
 
     /// What the menus depend on, from the window's snapshot.
@@ -73,9 +84,11 @@ public enum SourceControlRowMenu {
         public var remoteURLs: [String] = []
         /// The local branches (the current branch's two merges need another).
         public var branches: [String] = []
+        /// The tags (the repository row's Tags submenu, B7-F14).
+        public var tags: [String] = []
         public init(currentBranch: String? = nil, remotes: [String] = [], integration: GitRepository.IntegrationState = .none,
                     conflicted: Set<String> = [], repositoryName: String = "", stashes: [String] = [], remoteURLs: [String] = [],
-                    branches: [String] = []) {
+                    branches: [String] = [], tags: [String] = []) {
             self.currentBranch = currentBranch
             self.remotes = remotes
             self.integration = integration
@@ -84,6 +97,7 @@ public enum SourceControlRowMenu {
             self.stashes = stashes
             self.remoteURLs = remoteURLs
             self.branches = branches
+            self.tags = tags
         }
 
         public init(_ s: SourceControlSnapshot) {
@@ -91,13 +105,35 @@ public enum SourceControlRowMenu {
                       conflicted: Set(s.changes.filter { $0.status == .conflicted }.map(\.path)),
                       repositoryName: s.repository?.root.lastPathComponent ?? "",
                       stashes: s.stashes.map { String($0.prefix { $0 != ":" }) }, remoteURLs: s.remotes.map(\.url),
-                      branches: s.branches.map(\.name))
+                      branches: s.branches.map(\.name), tags: s.tags.map(\.name))
         }
     }
 
     static func q(_ s: String) -> String { "\u{201C}\(s)\u{201D}" }
 
+    /// A row's menu, separators tidied (`tidy`), so both IDEs get the same.
     public static func items(forKey key: String, in ctx: Context) -> [Item] {
+        tidy(rawItems(forKey: key, in: ctx))
+    }
+
+    /// Drops leading, trailing and repeated separators at every level, so
+    /// an empty group leaves no separator behind; a submenu left empty is
+    /// off.
+    public static func tidy(_ items: [Item]) -> [Item] {
+        var out: [Item] = []
+        for var item in items {
+            if let sub = item.submenu {
+                item.submenu = tidy(sub)
+                item.isEnabled = item.isEnabled && item.submenu?.isEmpty == false
+            }
+            if item.isSeparator, out.last?.isSeparator ?? true { continue }
+            out.append(item)
+        }
+        if out.last?.isSeparator == true { out.removeLast() }
+        return out
+    }
+
+    static func rawItems(forKey key: String, in ctx: Context) -> [Item] {
         let current = ctx.currentBranch ?? "HEAD"
         let idle = !ctx.integration.isInProgress
         func integrate(_ ref: String) -> [Item] {
@@ -105,7 +141,7 @@ public enum SourceControlRowMenu {
              Item(title: "Rebase \(q(current)) onto \(q(ref))…", action: .rebaseOnto(ref), isEnabled: idle && ctx.currentBranch != nil)]
         }
         let creating = [Item(title: "New Branch…", action: .newBranch(from: nil)), Item(title: "New Tag…", action: .newTag(at: nil))]
-        if key == "repository" { return creating + [.separator, Item(title: "Add Remote…", action: .addRemote)] }
+        if key == "repository" { return repositoryItems(ctx) }
         if key == "group:Branches" { return [creating[0]] }
         if key == "group:Tags" { return [creating[1]] }
         if key == "group:Remotes" { return [Item(title: "Add Remote…", action: .addRemote)] }
@@ -141,6 +177,45 @@ public enum SourceControlRowMenu {
             return [Item(title: "Resolve Conflicts…", action: .resolveConflicts(path: p)), Item(title: "Mark as Resolved", action: .markResolved(path: p))]
         }
         return []
+    }
+
+    /// The repository row (B7-F14, observed: the full set of commands, not
+    /// three items). The grouping and wording are Ycode's, from the rows'
+    /// own menus (HIG: the commands a row's children offer, gathered under
+    /// their parent): new branch and tag from the current branch; switch
+    /// and the current branch's two merges; fetch, pull and push; then a
+    /// submenu per group (Branches, Tags, Remotes, Stashes) holding each
+    /// child's own menu; then the remote commands.
+    static func repositoryItems(_ ctx: Context) -> [Item] {
+        let current = ctx.currentBranch
+        let idle = !ctx.integration.isInProgress
+        let on = q(current ?? "HEAD")
+        var out = [Item(title: "New Branch from \(on)…", action: .newBranch(from: nil)),
+                   Item(title: "New Tag from \(on)…", action: .newTag(at: nil)), .separator]
+        let others = ctx.branches.filter { $0 != current }
+        out += [Item(title: "Switch to Branch", submenu: others.map { Item(title: "\(q($0))…", action: .checkout($0), isEnabled: idle) }),
+                Item(title: CurrentBranchMenuText.mergeFrom, action: .mergeFromBranch, isEnabled: idle && current != nil && !others.isEmpty),
+                Item(title: CurrentBranchMenuText.mergeInto, action: .mergeIntoBranch, isEnabled: idle && current != nil && !others.isEmpty),
+                .separator]
+        out += [Item(title: "Fetch Changes", submenu: ctx.remotes.map { Item(title: "Fetch \(q($0))", action: .fetch(remote: $0)) }),
+                Item(title: "Pull…", action: .pull(branch: current ?? "HEAD"), isEnabled: idle && current != nil && !ctx.remotes.isEmpty),
+                Item(title: "Push \(on)…", action: .push(branch: current ?? "HEAD"), isEnabled: current != nil && !ctx.remotes.isEmpty),
+                .separator]
+        out.append(Item(title: "Branches", submenu: ctx.branches.map { Item(title: $0, submenu: branchItems($0, ctx)) }
+            + [.separator, Item(title: "New Branch…", action: .newBranch(from: nil))]))
+        out.append(Item(title: "Tags", submenu: ctx.tags.map { Item(title: $0, submenu: items(forKey: "tag:" + $0, in: ctx)) }
+            + (ctx.tags.isEmpty ? [] : [.separator]) + [Item(title: "New Tag…", action: .newTag(at: nil))]))
+        out.append(Item(title: "Remotes", submenu: ctx.remotes.map { Item(title: $0, submenu: items(forKey: "remote:" + $0, in: ctx)) }
+            + (ctx.remotes.isEmpty ? [] : [.separator]) + [Item(title: "Add Remote…", action: .addRemote)]))
+        out.append(Item(title: "Stashes", submenu: ctx.stashes.map { Item(title: $0, submenu: items(forKey: "stash:" + $0, in: ctx)) }))
+        out += [.separator, Item(title: "Add Existing Remote…", action: .addRemote),
+                Item(title: "New \(q(ctx.repositoryName.isEmpty ? "Repository" : ctx.repositoryName)) Remote…", action: .newHostedRemote, isEnabled: false)]
+        return out
+    }
+
+    /// The commands of a menu, submenus flattened (tests).
+    public static func actions(_ items: [Item]) -> [Action] {
+        items.flatMap { i -> [Action] in i.submenu.map(actions) ?? (i.action.map { [$0] } ?? []) }
     }
 
     /// A local branch (`merge-sheet.md` §1.1): Switch, New Branch, Rename,

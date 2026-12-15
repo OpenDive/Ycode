@@ -7,6 +7,10 @@ public struct XMLNode: Equatable, Sendable {
     public var children: [XMLNode]
     /// Character data, if any; whitespace-only text is dropped.
     public var text: String?
+    /// Where a parsed element came from (nil for elements made in code), so
+    /// `XcodeXML.writePreservingSource` writes untouched parts back byte
+    /// for byte. Not part of equality.
+    public var origin: XMLOrigin?
 
     public init(_ name: String, attributes: [(String, String)] = [], children: [XMLNode] = [], text: String? = nil) {
         self.name = name
@@ -68,8 +72,12 @@ public enum XcodeXML {
 
     private struct Reader {
         let b: [UInt8]
+        let source: XMLSourceText
         var i = 0
-        init(_ b: [UInt8]) { self.b = b }
+        init(_ b: [UInt8]) {
+            self.b = b
+            source = XMLSourceText(b)
+        }
 
         mutating func document() throws(XMLReadError) -> XMLNode {
             if b.starts(with: [0xEF, 0xBB, 0xBF]) { i = 3 }
@@ -93,13 +101,18 @@ public enum XcodeXML {
         }
 
         mutating func element() throws(XMLReadError) -> XMLNode {
+            let elementStart = i
             i += 1  // <
             let name = try nameToken()
             var node = XMLNode(name)
+            var spans: [XMLOrigin.AttributeSpan] = []
+            var tail = i..<i
+            var selfClosing = false
             while true {
+                let spanStart = i
                 skipSpace()
-                if starts("/>") { i += 2; return node }
-                if peek(">") { i += 1; break }
+                if starts("/>") { i += 2; tail = spanStart..<i; selfClosing = true; break }
+                if peek(">") { i += 1; tail = spanStart..<i; break }
                 let attr = try nameToken()
                 skipSpace()
                 guard peek("=") else { throw fail("expected '=' after attribute \(attr)") }
@@ -116,35 +129,57 @@ public enum XcodeXML {
                 let raw = String(decoding: b[start..<i], as: UTF8.self)
                 i += 1
                 node.attributes.append((attr, try decodeEntities(raw)))
+                spans.append(.init(whole: spanStart..<i, value: start..<(i - 1)))
             }
-            var text = ""
-            while true {
-                guard i < b.count else { throw fail("unterminated element <\(name)>") }
-                if starts("</") {
-                    i += 2
-                    let close = try nameToken()
-                    guard close == name else { throw fail("mismatched </\(close)>, expected </\(name)>") }
-                    skipSpace()
-                    guard peek(">") else { throw fail("expected '>'") }
-                    i += 1
-                    break
-                } else if starts("<!--") {
-                    try skip(past: "-->")
-                } else if starts("<![CDATA[") {
-                    i += 9
-                    let start = i
-                    try skip(past: "]]>")
-                    text += String(decoding: b[start..<(i - 3)], as: UTF8.self)
-                } else if peek("<") {
-                    node.children.append(try element())
-                } else {
-                    let start = i
-                    while i < b.count, b[i] != UInt8(ascii: "<") { i += 1 }
-                    text += try decodeEntities(String(decoding: b[start..<i], as: UTF8.self))
+            var gaps: [Range<Int>] = []
+            var endTag: Range<Int>?
+            if !selfClosing {
+                var text = ""
+                var gapStart = i
+                while true {
+                    guard i < b.count else { throw fail("unterminated element <\(name)>") }
+                    if starts("</") {
+                        gaps.append(gapStart..<i)
+                        let closeStart = i
+                        i += 2
+                        let close = try nameToken()
+                        guard close == name else { throw fail("mismatched </\(close)>, expected </\(name)>") }
+                        skipSpace()
+                        guard peek(">") else { throw fail("expected '>'") }
+                        i += 1
+                        endTag = closeStart..<i
+                        break
+                    } else if starts("<!--") {
+                        try skip(past: "-->")
+                    } else if starts("<![CDATA[") {
+                        i += 9
+                        let start = i
+                        try skip(past: "]]>")
+                        text += String(decoding: b[start..<(i - 3)], as: UTF8.self)
+                    } else if peek("<") {
+                        gaps.append(gapStart..<i)
+                        node.children.append(try element())
+                        gapStart = i
+                    } else {
+                        let start = i
+                        while i < b.count, b[i] != UInt8(ascii: "<") { i += 1 }
+                        text += try decodeEntities(String(decoding: b[start..<i], as: UTF8.self))
+                    }
                 }
+                if !text.allSatisfy(\.isWhitespace) { node.text = text }
             }
-            if !text.allSatisfy(\.isWhitespace) { node.text = text }
+            node.origin = XMLOrigin(source: source, range: elementStart..<i, indent: indent(before: elementStart), attributes: spans,
+                                    tail: tail, gaps: gaps, endTag: endTag, original: node)
             return node
+        }
+
+        /// The whitespace between the start of the line and `at`, or nil
+        /// when other content precedes the element on its line.
+        func indent(before at: Int) -> String? {
+            var j = at - 1
+            while j >= 0, b[j] == 0x20 || b[j] == 0x09 { j -= 1 }
+            guard j < 0 || b[j] == 0x0A else { return nil }
+            return String(decoding: b[(j + 1)..<at], as: UTF8.self)
         }
 
         mutating func nameToken() throws(XMLReadError) -> String {

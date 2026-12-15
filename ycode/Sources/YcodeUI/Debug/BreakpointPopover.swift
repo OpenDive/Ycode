@@ -29,6 +29,7 @@ extension WorkspaceWindowController {
     /// anchor (gutter coordinates), nil when the window or line is not shown.
     @discardableResult
     func presentBreakpointEditor(_ c: BreakpointEditorController, line: Int) -> NSRect? {
+        c.frameVariables = session.variables.map(\.name)   // B7-F14: the Condition field's completion
         guard window?.isVisible == true, let anchor = editor.gutter.breakpointArrowRect(line: line) else { return nil }
         let popover = NSPopover()
         popover.behavior = .transient
@@ -46,6 +47,14 @@ extension WorkspaceWindowController {
     var lastBreakpointPopover: NSPopover? {
         get { objc_getAssociatedObject(self, &BreakpointPopoverKey.popover) as? NSPopover }
         set { objc_setAssociatedObject(self, &BreakpointPopoverKey.popover, newValue, .OBJC_ASSOCIATION_RETAIN_NONATOMIC) }
+    }
+
+    /// B7-F15: an open editor's Condition field completes the names of
+    /// the frame the program is stopped in now (it opened before the stop,
+    /// or before the frame's variables were read).
+    func refreshBreakpointEditorVariables() {
+        guard let c = lastBreakpointPopover?.contentViewController as? BreakpointEditorController else { return }
+        c.frameVariables = session.variables.map(\.name)
     }
 
     /// Closes the edit popover in one frame (Escape and outside clicks go

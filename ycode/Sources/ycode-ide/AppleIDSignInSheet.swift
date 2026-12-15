@@ -82,25 +82,28 @@ struct AppleIDSignInView: View {
 
     var body: some View {
         let c = ShellColors(scheme)
-        VStack(alignment: .leading, spacing: 10) {
-            switch model.stage {
-            case .chooseKind: chooser(c)
-            case .credentials: credentials(c)
-            case .code(let delivery): code(delivery, c)
-            case .working(let text):
-                HStack(spacing: 8) {
-                    ProgressView().controlSize(.small)
-                    Text(verbatim: text).font(.system(size: 13)).foregroundStyle(c.label)
+        // The stage's content scrolls when it is taller than the sheet (a long problem,
+        // the anisette disclosure); Cancel and the primary button stay at the bottom.
+        VStack(alignment: .leading, spacing: 0) {
+            ScrollView(.vertical) {
+                VStack(alignment: .leading, spacing: 10) {
+                    content(c)
+                    if let problem = model.problem {
+                        Text(verbatim: problem).font(.system(size: 11)).foregroundStyle(c.error).fixedSize(horizontal: false, vertical: true)
+                            .shellTarget("appleid problem")
+                    }
+                    // B7-F15: after a failure an Android-based server causes, one click fills the
+                    // field with the macOS-based server (its box unticked again).
+                    if model.suggestsRecommendedServer {
+                        Button(AppleIDSignInPage.useRecommendedServer) { model.useRecommendedServer() }
+                            .buttonStyle(.plain).foregroundStyle(c.accent).font(.system(size: 11))
+                            .shellTarget("appleid use recommended server")
+                    }
                 }
-                .shellTarget("appleid working")
-            case .finished:
-                Text(verbatim: "").onAppear { close() }
+                .padding(.horizontal, 20).padding(.top, 20).padding(.bottom, 10)
+                .frame(width: Self.width, alignment: .leading)
             }
-            if let problem = model.problem {
-                Text(verbatim: problem).font(.system(size: 11)).foregroundStyle(c.error).fixedSize(horizontal: false, vertical: true)
-                    .shellTarget("appleid problem")
-            }
-            Spacer(minLength: 0)
+            .shellTarget("appleid content")
             HStack(spacing: 8) {
                 Spacer()
                 Button(AppleIDSignInPage.cancelTitle) {
@@ -110,18 +113,42 @@ struct AppleIDSignInView: View {
                 .keyboardShortcut(.cancelAction).buttonStyle(.bordered).shellTarget("appleid cancel")
                 primary
             }
+            .padding(.horizontal, 20).padding(.top, 10).padding(.bottom, 20)
+            .shellTarget("appleid buttons")
         }
-        .padding(20)
-        .frame(width: Self.width, height: height)
+        // Its own height when the window has room; less (the content scrolling, the
+        // buttons still shown) when the window can't grow to it (OpenViews gives a sheet
+        // at most the window less 40 points).
+        .frame(width: Self.width)
+        .frame(minHeight: Self.minHeight, idealHeight: height, maxHeight: height)
         .background(c.content)
+    }
+
+    /// The least the sheet shrinks to: the buttons and a few lines of content.
+    static let minHeight: CGFloat = 160
+
+    @ViewBuilder func content(_ c: ShellColors) -> some View {
+        switch model.stage {
+        case .chooseKind: chooser(c)
+        case .credentials: credentials(c)
+        case .code(let delivery): code(delivery, c)
+        case .working(let text):
+            HStack(spacing: 8) {
+                ProgressView().controlSize(.small)
+                Text(verbatim: text).font(.system(size: 13)).foregroundStyle(c.label)
+            }
+            .shellTarget("appleid working")
+        case .finished:
+            Text(verbatim: "").onAppear { close() }
+        }
     }
 
     var height: CGFloat {
         switch model.stage {
         case .chooseKind: 230
-        case .credentials: model.showsServer ? 560 : 400
-        case .code: 250
-        default: 150
+        case .credentials: (model.showsServer ? 600 : 420) + (model.serverWarning == nil ? 0 : 50) + (model.suggestsRecommendedServer ? 40 : 0)
+        case .code: (model.problem == nil ? 270 : 300) + (model.suggestsRecommendedServer ? 60 : 0)
+        default: model.problem == nil ? 150 : 190
         }
     }
 
@@ -198,6 +225,14 @@ struct AppleIDSignInView: View {
                 field(AppleIDSignInPage.serverLabel, c) {
                     TextField(AppleIDSignInPage.serverPlaceholder, text: $model.serverAddress).textFieldStyle(.roundedBorder).frame(width: 300)
                         .shellTarget("appleid server")
+                }
+                // B7-F15: a known Android-based server: a warning, never a block.
+                if let warning = model.serverWarning {
+                    HStack(alignment: .top, spacing: 6) {
+                        Image(systemName: "exclamationmark.triangle.fill").font(.system(size: 11)).foregroundStyle(c.warning)
+                        Text(verbatim: warning).font(.system(size: 11)).foregroundStyle(c.label).fixedSize(horizontal: false, vertical: true)
+                    }
+                    .padding(.leading, 108).shellTarget("appleid server warning")
                 }
                 Toggle(AppleIDSignInPage.serverAcknowledgement, isOn: $model.serverAcknowledged).toggleStyle(.checkbox)
                     .font(.system(size: 11)).shellTarget("appleid server acknowledge")

@@ -28,6 +28,9 @@ public final class ShellDebugModel {
     public private(set) var frames: [StackFrame] = []
     /// Every thread's stack at this stop (the bar's thread submenus, P-129).
     public private(set) var threadStacks: [Int: [StackFrame]] = [:]
+    /// The breakpoint editor's Condition completion (B7-F14, +Editing.swift).
+    public internal(set) var conditionCompletion = BreakpointConditionCompletion()
+    @ObservationIgnored var conditionCompletionKey: String?
     public private(set) var selectedFrameID: Int?
     public private(set) var variables: [Variable] = []
     public private(set) var badges: [String: String] = [:]
@@ -135,6 +138,7 @@ public final class ShellDebugModel {
         case .process:
             process = session.debugProcessInfo
             isDebugging = session.debugClient != nil
+            if !isDebugging { collapsedDebugRows = collapsedDebugRows.filter { !$0.hasPrefix("thread:") } }   // B7-F15: collapsed for the session
         case .activity:
             isDebugging = session.debugClient != nil
             process = session.debugProcessInfo
@@ -346,16 +350,18 @@ public final class ShellDebugModel {
     private func appendThread(_ t: DebugThread, level: Int, to out: inout [DebugNavigatorRow]) {
         let stopped = t.id == stoppedThread
         let id = "thread:\(t.id)"
-        let open = stopped && !collapsedDebugRows.contains(id)
+        // B7-F14: every thread lists its frames (the others' as read at the stop).
+        let frames = stopped ? self.frames : (DebugNavigatorLayout.expandsOnlyStoppedThread ? [] : threadStacks[t.id] ?? [])
+        let open = !frames.isEmpty && !collapsedDebugRows.contains(id)
         out.append(DebugNavigatorRow(id: id, level: level, title: DebugPresentation.threadRow(t), symbol: "list.bullet.rectangle",
-                                     tint: stopped ? .accent : .secondary, isExpandable: stopped && !frames.isEmpty, isExpanded: open,
+                                     tint: stopped ? .accent : .secondary, isExpandable: !frames.isEmpty, isExpanded: open,
                                      kind: .thread))
         guard open else { return }
         for row in DebugPresentation.compressedFrames(frames, isUser: isUserFrame) {
             switch row {
             case .separator:
-                // §8: a 2-point dotted separator row.
-                var r = DebugNavigatorRow(id: "separator:\(out.count)", level: level + 1, title: "", symbol: "ellipsis",
+                // B7-F14: one "…" row for a run of left-out frames.
+                var r = DebugNavigatorRow(id: "separator:\(out.count)", level: level + 1, title: DebugNavigatorLayout.elidedFramesTitle, symbol: "",
                                           tint: .secondary, isDimmed: true, kind: .separator)
                 r.height = DebugNavigatorLayout.separatorRowHeight
                 out.append(r)

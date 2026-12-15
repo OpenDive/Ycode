@@ -36,9 +36,14 @@ extension WorkspaceShellModel {
     public func showSchemeEditor(named name: String? = nil, action: Int? = nil, tab: Int? = nil) -> SchemeEditorShellModel? {
         guard let s = session.model.schemeForEditing(named: name ?? scheme) else { return nil }
         let sheets = schemeSheets
+        // The section and tab last shown in this workspace (B7-F14-SCHEME
+        // item 3); test runs keep them per window.
+        let workspace = session.model.url.path
+        let start = SchemeEditorMemory.start(defaults: sheets.defaults, workspace: workspace, fallback: sheets.lastSelection)
         let e = SchemeEditorShellModel(scheme: s, configurations: session.model.configurationNames,
-                                       action: action ?? sheets.lastSelection.action, tab: tab ?? sheets.lastSelection.tab)
+                                       action: action ?? start.action, tab: tab ?? start.tab)
         e.availableTargets = SchemeEditorSpec.buildableTargets(projects: session.model.projects, container: session.model.url)
+        e.runPlatforms = session.model.platforms(scheme: s.name)
         e.schemeNames = session.model.schemeNames
         e.discoveredTests = session.tests
         let model = session.model
@@ -48,17 +53,17 @@ extension WorkspaceShellModel {
             while !["xcodeproj", "xcworkspace"].contains(c.pathExtension), c.path != "/" { c = c.deletingLastPathComponent() }
             return c.path == "/" ? nil : c.deletingLastPathComponent()
         }
-        e.onSelect = { [weak sheets] a, t in sheets?.lastSelection = (a, t) }
+        e.onSelect = { [weak sheets] a, t in
+            sheets?.lastSelection = (a, t)
+            SchemeEditorMemory.save(action: a, tab: t, to: sheets?.defaults, workspace: workspace)
+        }
         e.onClose = { [weak self] _ in self?.schemeSheets.editor = nil }
         e.onSwitchScheme = { [weak self, weak e] name in
             guard let self else { return }
             self.showSchemeEditor(named: name, action: e?.action, tab: e?.tab)
         }
         e.onManage = { [weak self] in self?.showManageSchemes() }
-        e.onAutocreatedSaved = { [weak self] s in
-            self?.session.model.writeAutocreatedSiblings(of: s)
-            self?.reloadSchemeNamesFromDisk()
-        }
+        e.onAutocreatedSaved = { [weak self] _ in self?.reloadSchemeNamesFromDisk() }
         e.onDuplicate = { [weak self] _ in self?.reloadSchemeNamesFromDisk() }
         sheets.editor = e
         return e
@@ -97,8 +102,10 @@ extension WorkspaceShellModel {
         showNewScheme()
     }
 
+    /// Re-reads the scheme names after a scheme file was written: files
+    /// and autocreated schemes, in order, the hidden ones left out.
     func reloadSchemeNamesFromDisk() {
-        let names = session.model.loadSchemes().map(\.name)
+        let names = session.model.shownSchemeNames()
         if !names.isEmpty { session.model.schemeNames = names }
         setSchemeNames(session.model.schemeNames)
     }

@@ -91,7 +91,12 @@ extension SourceTextView {
     /// the text's end; a warning's straight underline, an error's dotted
     /// one; the message right-aligned at the text's end in a brighter band
     /// that starts with the severity's filled icon tile.
-    func drawIssueAnnotations(in rect: NSRect) {
+    /// `boxes` false: the row tint, the underline and the minimized icon,
+    /// drawn under the text (`drawBackground`). `boxes` true: the
+    /// annotation's box, drawn opaque above the text by
+    /// `IssueAnnotationOverlay` (B7-F15, item 1), so code under it on its
+    /// line is hidden, never shown through it.
+    func drawIssueAnnotations(in rect: NSRect, boxes: Bool = false) {
         guard showsIssues else { return }
         let ns = string as NSString
         let dark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
@@ -104,6 +109,7 @@ extension SourceTextView {
             let color = InlineIssueLayout.color(first.severity, stale: issuesStale)
             // Issue presentation ▸ Show Minimized: the icon alone, at the line's right end.
             if displayState.minimizedIssues {
+                if boxes { continue }
                 let size: CGFloat = 12
                 if let img = NSImage(systemSymbolName: InlineIssueLayout.symbolName(first.severity), accessibilityDescription: first.severity.rawValue) {
                     let tinted = img.withSymbolConfiguration(.init(paletteColors: [color])) ?? img
@@ -111,12 +117,14 @@ extension SourceTextView {
                 }
                 continue
             }
-            let row = NSRect(x: 0, y: r.minY, width: end, height: Theme.lineHeight)
-            InlineIssueLayout.tint(first.severity, stale: issuesStale, dark: dark, testFailure: failed).setFill()
-            row.fill()
+            if !boxes {
+                let row = NSRect(x: 0, y: r.minY, width: end, height: Theme.lineHeight)
+                InlineIssueLayout.tint(first.severity, stale: issuesStale, dark: dark, testFailure: failed).setFill()
+                row.fill()
+            }
 
             // The underline under the offending range.
-            if let lr = lineIndex.range(ofLine: line),
+            if !boxes, let lr = lineIndex.range(ofLine: line),
                let u = InlineIssueLayout.underlineRange(column: first.location?.column ?? 0, lineRange: lr, in: ns) {
                 color.setFill()
                 let t = CGFloat(EditorAnnotationLook.underlineThickness)
@@ -137,6 +145,7 @@ extension SourceTextView {
             }
 
             // The band: tile, message, right-aligned at the text's end.
+            guard boxes else { continue }
             let font = NSFont.systemFont(ofSize: CGFloat(EditorAnnotationLook.messageFontSize))
             let ink = failed ? EditorAnnotationLook.testFailureText(dark: dark).map { NSColor(editorHex: $0) } : nil
             let attrs: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: issuesStale ? NSColor.secondaryLabelColor : ink ?? Theme.textColor]
@@ -156,8 +165,12 @@ extension SourceTextView {
             let boxW = pad + tile + (msg.isEmpty ? 0 : gap + size.width) + pad
             let box = NSRect(x: max(textEnd + 16, bandEnd - boxW), y: r.minY, width: boxW, height: Theme.lineHeight)
             guard box.maxX <= bandEnd + 0.5 else { continue }
+            // Opaque: the editor's background first, so a translucent band
+            // colour (stale, note) still hides the code under the box.
+            EditorVeil.opaqueFill.setFill()
+            box.fill(using: .copy)
             InlineIssueLayout.band(first.severity, stale: issuesStale, dark: dark, testFailure: failed).setFill()
-            box.fill()
+            box.fill(using: .sourceOver)
             if failed, !issuesStale, let divider = EditorAnnotationLook.testFailureDivider(dark: dark) {
                 NSColor(editorHex: divider).setFill()
                 NSRect(x: box.minX, y: box.minY, width: 1, height: box.height).fill()

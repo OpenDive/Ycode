@@ -16,10 +16,17 @@ import OVPlatform
 //                            the account-kind chooser (<p>-chooser.png),
 //                            choose Apple Account, photograph the sign-in
 //                            (<p>-signin.png: the fields, the password note,
-//                            the anisette server with its disclosure), fill
-//                            it in without signing in, photograph it
-//                            (<p>-signin-filled.png), show the code step
-//                            (<p>-code.png), cancel; then list a stand-in
+//                            the anisette server with its disclosure, the
+//                            macOS-based server filled in with its tick off),
+//                            type a known Android-based server and photograph
+//                            its warning (<p>-signin-warning.png), fill it in
+//                            without signing in, photograph it
+//                            (<p>-signin-filled.png), with a long problem and
+//                            the server suggestion (<p>-signin-problem.png),
+//                            press the suggestion, show the code step
+//                            (<p>-code.png) and a refused device code
+//                            (<p>-code-notsent.png), each with its buttons
+//                            inside the window, cancel; then list a stand-in
 //                            signed-in account, select it and photograph the
 //                            teams card (<p>-teams.png), press − ; then the
 //                            same in the Dark appearance (<p>-dark-*.png).
@@ -47,6 +54,16 @@ enum B7AppleIDWalk {
         await ShellDriver.pause(0.3)
     }
 
+    /// Whether each named button is drawn whole inside the Settings window (B7-F15: the
+    /// sign-in sheet's own height hid them when the window couldn't grow to it).
+    static func buttonsShown(_ names: [String]) -> Bool {
+        guard let size = OpenViewsAutomation.windowSize(1)?.points else { return false }
+        return names.allSatisfy { name in
+            guard let f = SettingsDriver.frame(name) else { return false }
+            return f.minY >= 0 && f.maxY <= size.height && f.minX >= 0 && f.maxX <= size.width && f.height > 4
+        }
+    }
+
     static func run(prefix: String) async {
         var failures: [String] = []
         func check(_ ok: Bool, _ what: String) {
@@ -60,6 +77,11 @@ enum B7AppleIDWalk {
         let accounts = AppleIDAccounts(directory: scratch.appendingPathComponent("AppleAccounts"), secrets: MemorySecretStore(),
                                        transport: B7AppleIDNoNetwork())
         AppleIDLinuxAccounts.accounts = accounts
+        // A local anisette server "answers" (B7-ANISETTE), whatever runs on this machine: the
+        // macOS-based server in the field stays (B7-F15).
+        let probe = AppleIDSignInModel.defaultLocalServerProbe
+        AppleIDSignInModel.defaultLocalServerProbe = { _ in true }
+        defer { AppleIDSignInModel.defaultLocalServerProbe = probe }
         let state = AppleIDLinuxAccounts.shared
         state.reset()
         let keys = AccountsKeys.shared
@@ -98,7 +120,22 @@ enum B7AppleIDWalk {
             check(texts.contains(AppleIDSignInPage.passwordNote), "the sign-in says the password is not kept")
             check(texts.contains(AppleIDSignInPage.serverDisclosure), "the sign-in discloses the anisette server")
             check(SettingsDriver.frame("appleid password") != nil, "a secure password field")
+            check(state.model.serverAddress == AnisetteServers.recommended && !state.model.serverAcknowledged,
+                  "the macOS-based anisette server is filled in, its tick off")
+            check(!texts.contains(AppleIDSignInPage.serverWarning), "no warning for the macOS-based server")
             await SettingsDriver.shot(p, "signin")
+            // B7-F15: a server on the list of Android-based ones is warned about, not blocked.
+            state.model.serverAddress = ""
+            await ShellDriver.pause(0.2)
+            await SettingsDriver.type("https://ani.sidestore.io", into: "appleid server")
+            await ShellDriver.pause(0.4)
+            texts = OpenViewsAutomation.texts(1).map(\.text)
+            check(texts.contains(AppleIDSignInPage.serverWarning) && SettingsDriver.frame("appleid server warning") != nil,
+                  "a known Android-based server is warned about under the field")
+            check(buttonsShown(["appleid cancel", "appleid sign in"]), "Cancel and Sign In are inside the window with the warning")
+            await SettingsDriver.shot(p, "signin-warning")
+            state.model.serverAddress = ""
+            await ShellDriver.pause(0.2)
             await SettingsDriver.type("dana@example.com", into: "appleid account")
             await SettingsDriver.type("not a real password", into: "appleid password")
             await SettingsDriver.type("https://anisette.example.org", into: "appleid server")
@@ -108,7 +145,24 @@ enum B7AppleIDWalk {
             check(state.model.credentialsProblem?.contains("third party") == true, "Sign In waits for the acknowledgement")
             await SettingsDriver.click("appleid server acknowledge")
             check(state.model.serverAcknowledged && state.model.canSignIn, "the acknowledgement enables Sign In")
+            check(buttonsShown(["appleid cancel", "appleid sign in"]), "Cancel and Sign In are inside the window")
             await SettingsDriver.shot(p, "signin-filled")
+
+            // B7-F15: a long problem (the -29003 hint) keeps the buttons in view; the text is short,
+            // names the macOS-based server and offers it with one click.
+            state.model.fail(AnisetteError.provisioning(
+                "gsa.apple.com answered 401 (-29003: This action could not be completed due to possible environment mismatch.)"))
+            await ShellDriver.pause(0.4)
+            texts = OpenViewsAutomation.texts(1).map(\.text)
+            check(texts.contains { $0.contains(AppleIDErrorText.environmentMismatchHint) && $0.contains(AppleIDSignInPage.recommendedServerSuggestion) },
+                  "the -29003 problem names the macOS-based server")
+            check(buttonsShown(["appleid cancel", "appleid sign in", "appleid use recommended server"]),
+                  "Cancel, Sign In and the server suggestion stay inside the window with a problem shown")
+            await SettingsDriver.shot(p, "signin-problem")
+            await SettingsDriver.click("appleid use recommended server")
+            await ShellDriver.pause(0.4)
+            check(state.model.serverAddress == AnisetteServers.recommended && !state.model.serverAcknowledged && state.model.problem == nil,
+                  "the suggestion fills the field, its tick off")
 
             // The code step (shown directly: the walk never signs in).
             state.model.password = ""
@@ -119,6 +173,15 @@ enum B7AppleIDWalk {
             await SettingsDriver.type("123456", into: "appleid code")
             check(state.model.code == "123456", "the code field takes typing")
             await SettingsDriver.shot(p, "code")
+
+            // B7-F15: Apple refused to notify the devices: the step says so and offers a text message.
+            state.model.stage = .code(.notSent("Apple answered 403: Could not connect to iCloud"))
+            await ShellDriver.pause(0.4)
+            texts = OpenViewsAutomation.texts(1).map(\.text)
+            check(texts.contains { $0.hasPrefix("Apple didn't send a code to your other devices (Apple answered 403") } && texts.contains(AppleIDSignInPage.sendText),
+                  "a refused device code is said, with the text-message choice")
+            check(buttonsShown(["appleid cancel", "appleid verify"]), "Cancel and Continue are inside the window")
+            await SettingsDriver.shot(p, "code-notsent")
             await SettingsDriver.click("appleid cancel")
             await ShellDriver.pause(0.4)
             check(!model.isAccountsSheetShown && state.model.stage == .chooseKind, "Cancel closes and resets the sheet")

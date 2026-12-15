@@ -166,6 +166,32 @@ struct BreakpointEditorCard: View {
         return Color(.sRGB, red: Double(f.red) / 255, green: Double(f.green) / 255, blue: Double(f.blue) / 255)
     }
 
+    /// The Condition field: the completion list's keys first (B7-F14).
+    func conditionField(_ d: ShellDebugModel) -> some View {
+        TextField("", text: Binding(get: { d.editorCondition }, set: { d.editorCondition = $0 }))
+            .textFieldStyle(.plain)
+            .font(ShellFonts.editor(12))
+            .padding(.horizontal, 4)
+            .frame(minHeight: CGFloat(BreakpointEditorLayout.nameFieldSize.height))
+            .background { RoundedRectangle(cornerRadius: 4, style: .continuous).fill(fieldFill) }
+            .onKeyPress(.downArrow) { guard d.conditionCompletion.isShown else { return .ignored }; d.moveConditionCompletion(1); return .handled }
+            .onKeyPress(.upArrow) { guard d.conditionCompletion.isShown else { return .ignored }; d.moveConditionCompletion(-1); return .handled }
+            .onKeyPress(.tab) {
+                guard d.acceptConditionCompletion() else { return .ignored }
+                focus = .condition   // the field keeps the keyboard
+                return .handled
+            }
+            // Return with the list shown accepts before the field submits
+            // (a submit ends the field's editing).
+            .onKeyPress(.return) { d.acceptConditionCompletion() ? .handled : .ignored }
+            .onSubmit { model.debug.closeBreakpointEditor() }
+            .onKeyPress(.escape) {
+                if !d.closeConditionCompletion() { model.debug.closeBreakpointEditor() }
+                return .handled
+            }
+            .shellTarget("breakpoint condition")
+    }
+
     func field(_ placeholder: String, _ get: @escaping () -> String, _ set: @escaping (String) -> Void, target: String) -> some View {
         TextField(placeholder, text: Binding(get: get, set: set))
             .textFieldStyle(.plain)
@@ -194,9 +220,17 @@ struct BreakpointEditorCard: View {
         }
         HStack(spacing: Self.gap) {
             label(labels[1], c)
-            field("", { d.editorCondition }, { d.editorCondition = $0 }, target: "breakpoint condition")
+            conditionField(d)
                 .focused($focus, equals: .condition)
                 .frame(width: L.nameFieldSize.width)
+        }
+        // B7-F14: the completions under the field, in the layout (an overlay
+        // would be drawn under the rows that follow).
+        if d.conditionCompletion.isShown {
+            ConditionCompletionList(d: d, colors: c)
+                .frame(width: L.nameFieldSize.width)
+                .padding(.leading, Self.labelWidth + Self.gap)
+                .padding(.top, -8)
         }
         HStack(spacing: Self.gap) {
             label(labels[2], c)
@@ -521,4 +555,42 @@ final class LocalDebugPasteboard: DebugPasteboard {
     init(model: WorkspaceShellModel) { self.model = model }
 
     func setString(_ s: String) { ShellPasteboard.copy(s) }
+}
+
+/// The Condition field's completion list under it (B7-F14,
+/// `BreakpointConditionCompletion`): the names, the selected one
+/// highlighted; a click accepts one.
+struct ConditionCompletionList: View {
+    var d: ShellDebugModel
+    var colors: ShellColors
+
+    var body: some View {
+        let m = BreakpointConditionCompletion.self
+        let comp = d.conditionCompletion
+        if comp.isShown {
+            let names = Array(comp.visible.prefix(m.maxRows))
+            VStack(alignment: .leading, spacing: 0) {
+                ForEach(Array(names.enumerated()), id: \.offset) { pair in
+                    let (i, n) = pair
+                    Text(verbatim: n)
+                        .font(.system(size: CGFloat(m.fontSize), design: .monospaced))
+                        .foregroundStyle(i == comp.selected ? Color.white : colors.label)
+                        .padding(.horizontal, 6)
+                        .frame(maxWidth: .infinity, minHeight: CGFloat(m.rowHeight), maxHeight: CGFloat(m.rowHeight), alignment: .leading)
+                        .background { if i == comp.selected { RoundedRectangle(cornerRadius: 4).fill(colors.accent) } }
+                        .contentShape(Rectangle())
+                        .onTapGesture { d.acceptConditionCompletion(i) }
+                        .shellTarget("condition completion \(n)")
+                }
+            }
+            .padding(2)
+            .frame(height: CGFloat(m.listHeight(count: comp.visible.count)), alignment: .top)
+            .background {
+                RoundedRectangle(cornerRadius: 5).fill(colors.content)
+                    .overlay { RoundedRectangle(cornerRadius: 5).stroke(colors.separator, lineWidth: 1) }
+            }
+            .accessibilityLabel("Completions")
+            .shellTarget("condition completions")
+        }
+    }
 }

@@ -140,6 +140,9 @@ public final class AppleIDSheetController: NSWindowController, NSTextFieldDelega
     public private(set) var acknowledgeBox: NSButton?
     public private(set) var primaryButton: NSButton?
     public private(set) var problemLabel: NSTextField?
+    public private(set) var serverWarningLabel: NSTextField?
+    var serverWarningRow: NSStackView?
+    public private(set) var useRecommendedButton: NSButton?
     public private(set) var shownTexts: [String] = []
     static let width: CGFloat = 480
 
@@ -180,6 +183,9 @@ public final class AppleIDSheetController: NSWindowController, NSTextFieldDelega
         kindButtons = []
         appleIDField = nil
         serverField = nil
+        serverWarningLabel = nil
+        serverWarningRow = nil
+        useRecommendedButton = nil
         acknowledgeBox = nil
         passwordField = nil
         codeField = nil
@@ -233,6 +239,20 @@ public final class AppleIDSheetController: NSWindowController, NSTextFieldDelega
                 serverGrid.column(at: 0).xPlacement = .trailing
                 serverGrid.rowAlignment = .firstBaseline
                 views.append(serverGrid)
+                // B7-F15: a known Android-based server: a warning, never a block. Made for every
+                // credentials page and shown while the typed server is on the list.
+                let w = label(AppleIDSignInPage.serverWarning, small: true)
+                w.preferredMaxLayoutWidth = Self.width - 62
+                let icon = NSImageView(image: NSImage(systemSymbolName: "exclamationmark.triangle.fill", accessibilityDescription: nil) ?? NSImage())
+                icon.contentTintColor = .systemYellow
+                let warningRow = NSStackView(views: [icon, w])
+                warningRow.alignment = .top
+                warningRow.spacing = 4
+                warningRow.isHidden = model.serverWarning == nil
+                if warningRow.isHidden { shownTexts.removeAll { $0 == AppleIDSignInPage.serverWarning } }
+                serverWarningLabel = w
+                serverWarningRow = warningRow
+                views.append(warningRow)
                 // A checkbox with a wrapping label beside it (a checkbox title does not wrap).
                 let ack = NSButton(checkboxWithTitle: "", target: self, action: #selector(acknowledgeChanged(_:)))
                 ack.state = model.serverAcknowledged ? .on : .off
@@ -291,6 +311,16 @@ public final class AppleIDSheetController: NSWindowController, NSTextFieldDelega
         problem.isHidden = model.problem == nil
         problemLabel = problem
         views.append(problem)
+        // B7-F15: after a failure an Android-based server causes, one click fills the field.
+        if model.suggestsRecommendedServer {
+            let use = NSButton(title: AppleIDSignInPage.useRecommendedServer, target: self, action: #selector(useRecommendedServer))
+            use.isBordered = false
+            use.contentTintColor = .linkColor
+            use.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+            shownTexts.append(AppleIDSignInPage.useRecommendedServer)
+            useRecommendedButton = use
+            views.append(use)
+        }
         primaryButton = buttons.last
         let bar = NSStackView(views: buttons)
         bar.spacing = 12
@@ -318,7 +348,15 @@ public final class AppleIDSheetController: NSWindowController, NSTextFieldDelega
 
     @objc func acknowledgeChanged(_ sender: NSButton) { model.serverAcknowledged = sender.state == .on }
 
-    public func controlTextDidChange(_ obj: Notification) { readFields() }
+    public func controlTextDidChange(_ obj: Notification) {
+        readFields()
+        // The warning follows the typed server without rebuilding the fields (the caret stays).
+        if let row = serverWarningRow, row.isHidden != (model.serverWarning == nil), let panel = window, let stack = panel.contentView {
+            row.isHidden = model.serverWarning == nil
+            stack.layoutSubtreeIfNeeded()
+            panel.setContentSize(NSSize(width: Self.width, height: stack.fittingSize.height))
+        }
+    }
 
     @objc func kindChosen(_ sender: NSButton) {
         model.kind = sender.tag == 0 ? .appleAccount : .apiKey
@@ -348,6 +386,8 @@ public final class AppleIDSheetController: NSWindowController, NSTextFieldDelega
     }
 
     @objc func sendText() { Task { await model.sendTextMessage() } }
+
+    @objc public func useRecommendedServer() { model.useRecommendedServer() }
 
     @objc public func cancel() {
         model.cancel()

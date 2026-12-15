@@ -84,18 +84,21 @@ import YcodeSettings
         #expect(swift?.label == "SWIFT_VERSION" && swift?.cells[.value] == "6.0")
     }
 
-    @Test func levelsShowResolvedTargetAndProjectOnly() throws {
+    @Test func levelsShowResolvedTargetProjectAndPlatformDefaults() throws {
         let (m, _) = try Self.hello()
-        #expect(m.levelsColumnTitles(target: "Hello") == ["Setting", "Resolved", "Hello", "Hello"])
+        // B7-F14-SETTINGS item 2: Resolved, the target, the project and the
+        // platform's defaults.
+        let titles = m.levelsColumnTitles(target: "Hello")
+        #expect(Array(titles.prefix(4)) == ["Setting", "Resolved", "Hello", "Hello"] && titles.count == 5 && titles[4].hasSuffix(" Default"))
         let table = m.buildSettingsTable(target: "Hello", configuration: "Debug", options: BuildSettingsOptions(filter: .all, view: .levels))
         let kinds = try #require(table.sections.first).columns.map(\.kind)
-        #expect(kinds == [.setting, .resolved, .target, .project])
+        #expect(kinds == [.setting, .resolved, .target, .project, .defaults])
         let gcc = table.sections.flatMap(\.rows).first { $0.name == "GCC_PREPROCESSOR_DEFINITIONS" }
         // Debug defines it, Release does not: multiple values, one row per configuration.
         #expect(gcc?.cells[.resolved] == ProjectEditorModel.multipleValues)
         #expect(gcc?.configurations.map(\.name) == ["Debug", "Release"])
         #expect(table.sections.flatMap(\.rows).first { $0.name == "SWIFT_VERSION" }?.providing == .target)
-        #expect(!BuildSettingsTable.showsPlatformDefaultColumn)
+        #expect(BuildSettingsTable.showsPlatformDefaultColumn && BuildSettingsTable.winningCellIsTinted && !BuildSettingsTable.winningCellOutlined)
     }
 
     @Test func valueDisplay() {
@@ -157,9 +160,9 @@ import YcodeSettings
         // The capture's 42 rules, in its order (workflows-observed.md §3).
         #expect(all.count == 42 && all.first?.title == "Compile Reality Assets" && all.last?.title == "System Assembler rule")
         #expect(all.contains { $0.title == "Swift Compiler" && $0.process == "Process: Swift source files" && $0.using == "Using: Swift Compiler" })
-        #expect(all.contains { $0.process == "Process: image.png" && $0.toolIdentifier == "com.apple.build-tasks.copy-png-file" })
+        #expect(all.contains { $0.process == "Process: PNG images" && $0.toolIdentifier == "com.apple.build-tasks.copy-png-file" })
         #expect(all.filter { $0.title == "Asset Catalog Compiler" }.count == 4)
-        #expect(all.contains { $0.detail == "image.tiff, image.tiff, *.tiff *.tif" })
+        #expect(all.contains { $0.detail == "TIFF images, image.tiff, *.tiff *.tif" })
         #expect(!all.contains { $0.title == "Rez" })
         #expect(m.buildRuleEntries(target: "Hello", scope: "Custom").isEmpty)
         #expect(m.buildRuleEntries(target: "Hello", scope: "All", filter: "metal").map(\.title) == ["Metal Compiler", "Metal Linker"])
@@ -284,9 +287,13 @@ import YcodeSettings
         #expect(ios.first == "5G Network Slicing" && ios.contains("Wallet Identity") && ios.contains("WeatherKit"))
         #expect(!ios.contains("App Sandbox") && !ios.contains("In-App Purchase"))
         #expect(CapabilityCatalog.library(platforms: ["macOS"], filter: "iCloud").map(\.name) == ["iCloud", "iCloud Extended Share Access"])
-        // Names without a known payload are listed but cannot be added.
-        let pending = CapabilityCatalog.definition(named: "Account Creation Requires Phone Number")
+        // Names without a known payload are listed but cannot be added
+        // (B7-F15-CAPLIB: the first row now has its documented payload).
+        #expect(CapabilityCatalog.definition(named: "Account Creation Requires Phone Number")?.canAdd == true)
+        let pending = CapabilityCatalog.definition(named: "App Attest Opt-In")
         #expect(pending?.canAdd == false && pending?.serviceNote == CapabilityCatalog.notYetSupportedNote)
+        // Each listed name has its own description (B7-F14-SETTINGS item 6).
+        #expect(pending?.summary.isEmpty == false)
         #expect(CapabilityCatalog.definition(named: "Push Notifications")?.serviceNote == CapabilityCatalog.serviceNote)
         #expect(CapabilityCatalog.definition(named: "App Sandbox")?.serviceNote == nil)
         // Option (a) keeps only what needs no service and writes something.

@@ -72,7 +72,7 @@ public final class WorkspaceSession {
     /// the editor and the toolbar capsule show.
     public var displayedIssues: [Diagnostic] {
         let live = includeLiveIssues ? (language?.liveIssues ?? [:]).keys.sorted().flatMap { language!.liveIssues[$0]! } : []
-        return IssueMerge.merge([projectIssues, packageIssues, conflictIssues, issues], live: live.filter { !isSupersededByBuild($0) },
+        return IssueMerge.merge([projectIssues, packageIssues, conflictIssues, buildIssuesStillStanding], live: liveIssuesInScope(live.filter { !isSupersededByBuild($0) }),   // B7-F15: outside the workspace, none
                                 liveHiddenFiles: liveIssuesHiddenFiles)
     }
 
@@ -768,6 +768,7 @@ public final class WorkspaceSession {
             adapterInitialized = true
             await syncBreakpoints()
             try? await client.configurationDone()
+            await takeLaunchThreadBaseline()   // B7-F15: the first stop reads every thread (+ThreadStacks.swift)
         case "output":
             if let text = e.body["output"]?.string {
                 let category = e.body["category"]?.string ?? "console"
@@ -847,7 +848,7 @@ public final class WorkspaceSession {
 
     /// Shows a frame's variables (a click in the Debug navigator).
     public func selectFrame(_ id: Int) async {
-        guard frames.contains(where: { $0.id == id }) else { return }
+        guard frames.contains(where: { $0.id == id }) else { await selectOtherThreadFrame(id); return }   // B7-F14 (+ThreadStacks.swift)
         await loadVariables(frameID: id)
         // Watch expressions and the disassembly follow the selected frame.
         await refreshWatches()

@@ -103,12 +103,15 @@ struct GitPackage {
         let m = try await model(g)
         let scm = m.sourceControl
         scm.mode = .repositories
-        // At first only Branches is open; no "(current)" (navigators.md round 3 §2).
+        // B7-F14: it opens collapsed; opened, no "(current)" (navigators.md round 3 §2).
+        #expect(scm.rows.map(\.title) == ["Demo"])
+        scm.setExpanded("repository", true)
+        scm.setExpanded("group:Branches", true, recursive: true)
         #expect(scm.rows.map(\.title) == ["Demo", "Branches", "feature", "observe", "main", "Recents", "Tags", "Stashes", "Remotes"])
         #expect(scm.rows.first { $0.id == "branch:main" }?.detail == nil)
         let groupRows = scm.rows.filter { $0.id.hasPrefix("group:") }
         #expect(groupRows.allSatisfy { $0.isExpandable })
-        scm.collapsed = []
+        scm.repositoriesExpanded = Set(SourceControlRows.repositoriesExpandableIDs(scm.snapshot))
         let titles = scm.rows.map(\.title)
         #expect(titles == ["Demo", "Branches", "feature", "observe", "main", "Recents", "Tags", "v1.0", "Stashes", "Remotes", "origin", "main"])
         #expect(scm.rows.contains { $0.id == "branch:feature/observe" })

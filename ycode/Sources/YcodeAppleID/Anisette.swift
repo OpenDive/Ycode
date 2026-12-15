@@ -59,7 +59,6 @@ public struct AnisetteData: Sendable {
     public var localUserID: String
     public var oneTimePassword: String
     public var device: AnisetteDeviceInfo
-    public var locale: Locale = .current
     public var timeZone: TimeZone = .current
 
     public init(clientTime: Date, routingInfo: UInt64, machineID: String, localUserID: String, oneTimePassword: String, device: AnisetteDeviceInfo) {
@@ -71,11 +70,8 @@ public struct AnisetteData: Sendable {
         self.device = device
     }
 
-    /// GrandSlam takes "en_US", not "en_US@rg=…" (xtool's note).
-    var localeIdentifier: String {
-        if let language = locale.language.languageCode?.identifier, let region = locale.region?.identifier { return "\(language)_\(region)" }
-        return "en_US"
-    }
+    /// GrandSlam takes "en_US", not "en_US@rg=…" (xtool's note); AppleLocale.swift.
+    var localeIdentifier: String { AppleLocale.identifier }
 
     static func clientTimeText(_ date: Date) -> String {
         let f = ISO8601DateFormatter()
@@ -175,6 +171,10 @@ public final class RemoteAnisetteProvider: AnisetteProvider, @unchecked Sendable
     let now: @Sendable () -> Date
     let lock = NSLock()
     var cachedClient: (clientInfo: String, userAgent: String)?
+    /// The provisioning state, read from `state` once: on Linux each read of the
+    /// sealed store can start `secret-tool`, and every request needs the state two
+    /// or three times (B7-F15-APPLEID).
+    var cachedState: AnisetteProvisioning?
 
     public init(server: URL, transport: any AppleIDTransport, sockets: any AppleIDWebSocketFactory, state: any AnisetteStateStore,
                 endpoints: GrandSlamEndpoints? = nil, now: @escaping @Sendable () -> Date = { Date() }) {
@@ -198,10 +198,21 @@ public final class RemoteAnisetteProvider: AnisetteProvider, @unchecked Sendable
 
     /// The provisioning state for this server (a new local user when the server changed).
     func provisioning() -> AnisetteProvisioning {
-        if let s = state.load(), s.server == server.absoluteString { return s }
-        let s = AnisetteProvisioning(server: server.absoluteString)
-        state.save(s)
+        if let s = lock.withLock({ cachedState }), s.server == server.absoluteString { return s }
+        let s: AnisetteProvisioning
+        if let loaded = state.load(), loaded.server == server.absoluteString {
+            s = loaded
+        } else {
+            s = AnisetteProvisioning(server: server.absoluteString)
+            state.save(s)
+        }
+        lock.withLock { cachedState = s }
         return s
+    }
+
+    func keep(_ s: AnisetteProvisioning) {
+        state.save(s)
+        lock.withLock { cachedState = s }
     }
 
     func client() async throws -> (clientInfo: String, userAgent: String) {
@@ -227,21 +238,23 @@ public final class RemoteAnisetteProvider: AnisetteProvider, @unchecked Sendable
 
     public func reset() async {
         state.save(nil)
+        lock.withLock { cachedState = nil }
     }
 
     public func anisette() async throws -> AnisetteData {
         var p = provisioning()
         if p.adiPb == nil || p.routingInfo == nil {
             p = try await provision(p)
-            state.save(p)
+            keep(p)
         }
         return try await headers(p)
     }
 
     /// POST /v3/get_headers → the machine ID and one-time password.
     func headers(_ p: AnisetteProvisioning) async throws -> AnisetteData {
+        let device = try await deviceInfo()
         let requested = now()
-        var r = URLRequest(url: url("v3/get_headers"))
+        var r = URLRequest(url: url("v3/get_headers"), timeoutInterval: GrandSlamClient.requestTimeout)
         r.httpMethod = "POST"
         r.setValue("application/json", forHTTPHeaderField: "Content-Type")
         r.httpBody = try JSONSerialization.data(withJSONObject: ["identifier": p.rawUUID.base64EncodedString(),
@@ -258,32 +271,68 @@ public final class RemoteAnisetteProvider: AnisetteProvider, @unchecked Sendable
         var rinfo = p.routingInfo ?? 0
         if let s = d[AnisetteData.routingInfoKey] as? String, let v = UInt64(s) { rinfo = v }
         return AnisetteData(clientTime: requested, routingInfo: rinfo, machineID: mid, localUserID: p.localUserID, oneTimePassword: otp,
-                            device: try await deviceInfo())
+                            device: device)
     }
 
-    /// A GrandSlam provisioning call (`Header`/`Request` property list).
-    func gsa(_ urlString: String, request: [String: Any], p: AnisetteProvisioning) async throws -> [String: Any] {
-        guard let url = URL(string: urlString) else { throw AnisetteError.provisioning("a bad provisioning URL") }
+    /// A GrandSlam provisioning request (midStartProvisioning, midFinishProvisioning):
+    /// POST of a `Header`/`Request` XML property list to the URL from the lookup,
+    /// with xtool's headers (Content-Type, Accept-Language, X-Apple-I-MD-LU,
+    /// X-MMe-Country, X-MMe-Client-Info, X-Mme-Device-Id). Both requests carry
+    /// the same device, the one whose UUID the provisioning session got as its
+    /// identifier. Ycode also names the akd User-Agent from the server's client
+    /// info and Accept, which xtool's HTTP clients always send and libcurl
+    /// (Ycode's Linux route to Apple) would leave out or choose itself.
+    func gsaRequest(_ url: URL, request: [String: Any], p: AnisetteProvisioning) async throws -> URLRequest {
+        let device = try await deviceInfo()
         var r = URLRequest(url: url)
         r.httpMethod = "POST"
         r.setValue("text/x-xml-plist", forHTTPHeaderField: "Content-Type")
+        r.setValue("*/*", forHTTPHeaderField: "Accept")
         r.setValue("en_US", forHTTPHeaderField: "Accept-Language")
+        r.setValue(device.userAgent, forHTTPHeaderField: "User-Agent")
         r.setValue(p.localUserID, forHTTPHeaderField: AnisetteData.localUserIDKey)
-        if let region = Locale.current.region?.identifier { r.setValue(region, forHTTPHeaderField: "X-MMe-Country") }
-        for (k, v) in try await deviceInfo().headers { r.setValue(v, forHTTPHeaderField: k) }
+        r.setValue(AppleLocale.region, forHTTPHeaderField: "X-MMe-Country")
+        for (k, v) in device.headers { r.setValue(v, forHTTPHeaderField: k) }
         r.httpBody = try GrandSlamPlist.encode(["Header": [String: Any](), "Request": request])
-        let (data, response) = try await transport.send(r)
-        guard response.isSuccess else { throw AnisetteError.provisioning("\(url.host ?? "") answered \(response.statusCode)") }
+        return r
+    }
+
+    func gsa(_ urlString: String, request: [String: Any], p: AnisetteProvisioning) async throws -> [String: Any] {
+        guard let url = URL(string: urlString) else { throw AnisetteError.provisioning("a bad provisioning URL") }
+        let (data, response) = try await transport.send(try await gsaRequest(url, request: request, p: p))
+        guard response.isSuccess else {
+            // Apple's refusals may still carry a Status (ec, em); a token-like run in em is not shown.
+            let status = GrandSlamPlist.status(data).map { " (\($0.code)\($0.message.isEmpty ? "" : ": \(AnisetteCheck.redact($0.message))"))" } ?? ""
+            throw AnisetteError.provisioning("\(url.host ?? "") answered \(response.statusCode)\(status)")
+        }
         return try GrandSlamPlist.operationResponse(data)
+    }
+
+    /// Base64 text (or plist data) as standard base64 of the same bytes: no line
+    /// breaks or other characters a sender may have added; nil when not base64.
+    static func base64Text(_ value: Any?) -> String? {
+        let bytes: Data?
+        switch value {
+        case let d as Data: bytes = d
+        case let s as String: bytes = Data(base64Encoded: s.filter { !$0.isWhitespace })
+        default: bytes = nil
+        }
+        guard let bytes, !bytes.isEmpty else { return nil }
+        return bytes.base64EncodedString()
     }
 
     /// Provisions a new local device: Apple's start data goes to the
     /// server, the server's answer back to Apple, Apple's to the server,
-    /// which returns the provisioning blob.
-    func provision(_ p: AnisetteProvisioning) async throws -> AnisetteProvisioning {
+    /// which returns the provisioning blob. `finished` hears each step as
+    /// it ends (`ycode appleid anisette-check` times them).
+    func provision(_ p: AnisetteProvisioning, finished: (AnisetteStage) -> Void = { _ in }) async throws -> AnisetteProvisioning {
         let endpoints = try await lookup.endpoints(device: try await deviceInfo())
+        finished(.lookup)
         let start = try await gsa(endpoints.midStartProvisioning, request: [:], p: p)
-        guard let spim = start["spim"] as? String else { throw AnisetteError.provisioning("no start data") }
+        // As xtool: Apple's spim and the server's cpim are read as bytes and passed on as
+        // standard base64 text (a plist <string>, a JSON string), never re-wrapped or as <data>.
+        guard let spim = Self.base64Text(start["spim"]) else { throw AnisetteError.provisioning("no start data") }
+        finished(.startProvisioning)
         var ws = URLComponents(url: url("v3/provisioning_session"), resolvingAgainstBaseURL: false)!
         ws.scheme = ws.scheme == "http" ? "ws" : "wss"
         let socket = try await sockets.open(ws.url!)
@@ -293,7 +342,11 @@ public final class RemoteAnisetteProvider: AnisetteProvider, @unchecked Sendable
             guard let d = try? JSONSerialization.jsonObject(with: data) as? [String: Any], let result = d["result"] as? String else {
                 throw AnisetteError.provisioning("an unreadable message")
             }
-            guard result == expected else { throw AnisetteError.provisioning("expected \(expected), got \(result)") }
+            guard result == expected else {
+                // The server's error results carry its reason (or Apple's) in "message".
+                let message = (d["message"] as? String).map { ": \($0)" } ?? ""
+                throw AnisetteError.provisioning("the server answered \(result)\(message) (expected \(expected))")
+            }
             return d
         }
         func send(_ object: [String: String]) async throws {
@@ -303,16 +356,19 @@ public final class RemoteAnisetteProvider: AnisetteProvider, @unchecked Sendable
         try await send(["identifier": p.rawUUID.base64EncodedString()])
         _ = try await receive("GiveStartProvisioningData")
         try await send(["spim": spim])
-        guard let cpim = try await receive("GiveEndProvisioningData")["cpim"] as? String else { throw AnisetteError.provisioning("no cpim") }
+        guard let cpim = Self.base64Text(try await receive("GiveEndProvisioningData")["cpim"]) else { throw AnisetteError.provisioning("no cpim") }
+        finished(.session)
         let end = try await gsa(endpoints.midFinishProvisioning, request: ["cpim": cpim], p: p)
         guard let ptm = end["ptm"] as? String, let tk = end["tk"] as? String,
               let rinfo = UInt64((end[AnisetteData.routingInfoKey] as? String) ?? (end[AnisetteData.routingInfoKey] as? NSNumber)?.stringValue ?? "") else {
             throw AnisetteError.provisioning("Apple's provisioning answer was incomplete")
         }
+        finished(.finishProvisioning)
         try await send(["ptm": ptm, "tk": tk])
         guard let pb = try await receive("ProvisioningSuccess")["adi_pb"] as? String, let adiPb = Data(base64Encoded: pb) else {
             throw AnisetteError.provisioning("no provisioning data")
         }
+        finished(.sessionResult)
         var out = p
         out.routingInfo = rinfo
         out.adiPb = adiPb

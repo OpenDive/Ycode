@@ -102,7 +102,7 @@ struct JumpBar: View {
                 // file's, LanguageViews.swift), "No Selection" for an image,
                 // and in a pane without focus what it showed last.
                 let focusedLast = isFocusedPane && (model.editor != nil || model.imagePath != nil)
-                let lastTitle = isFocusedPane ? nil : pane?.symbolTitle
+                let lastTitle = isFocusedPane ? model.shownProjectEditor?.jumpBarItems.last : pane?.symbolTitle   // B7-F14-SETTINGS item 8
                 // Each segment is a menu (P-074): the path's, then the
                 // symbol's with its tile and argument labels (P-075).
                 JumpBarPathView(components: model.jumpPath(for: path), isActive: isActive,

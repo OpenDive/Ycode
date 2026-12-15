@@ -7,8 +7,8 @@ import YcodeIDECore
 /// against a source (Last Commit by default), its changes tinted inline
 /// with each change's removed lines drawn above its new ones
 /// (`CodeReviewInline`), the "‹ n changes ›" stepper and the two sources
-/// in the debug bar only while Code Review is on, and an opening over
-/// `CodeReviewInline.openingMilliseconds`.
+/// in the debug bar only while Code Review is on, swapped in at once
+/// (`CodeReviewInline.openingProgress`, B7-F14).
 @MainActor
 @Observable
 public final class ShellCodeReview {
@@ -30,6 +30,9 @@ public final class ShellCodeReview {
     /// the view opens the menu on.
     public internal(set) var menuLine: Int?
     public internal(set) var menuRequests = 0
+    /// The change bar's popover is open at `menuLine` (B7-F14,
+    /// `ChangeBarPopover`): the commands beside the bar, the range outlined.
+    public internal(set) var isChangeBarPopoverOpen = false
     /// The baseline read (tests wait for it).
     @ObservationIgnored var loading: Task<Void, Never>?
     /// The file's editor text now (edits made while the baseline loads).

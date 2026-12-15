@@ -12,7 +12,22 @@ extension SourceControlCoordinator {
 
     /// The context menu of a navigator row.
     public func rowMenuItems(forKey key: String) -> [NSMenuItem] {
-        SourceControlRowMenu.items(forKey: key, in: .init(snapshot)).map { spec in
+        menuItems(SourceControlRowMenu.items(forKey: key, in: .init(snapshot)))
+    }
+
+    /// Menu items for specs; a spec with a submenu (the repository row's
+    /// groups, B7-F14) becomes a submenu.
+    func menuItems(_ specs: [SourceControlRowMenu.Item]) -> [NSMenuItem] {
+        specs.map { spec in
+            if let sub = spec.submenu {
+                let item = NSMenuItem(title: spec.title, action: nil, keyEquivalent: "")
+                let menu = NSMenu(title: spec.title)
+                menu.autoenablesItems = false
+                for i in menuItems(sub) { menu.addItem(i) }
+                item.submenu = menu
+                item.isEnabled = spec.isEnabled
+                return item
+            }
             guard let action = spec.action else { return .separator() }
             let item = SourceControlMenuItem(title: spec.title, action: #selector(SourceControlMenuItem.choose(_:)), keyEquivalent: "")
             item.target = item

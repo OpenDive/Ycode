@@ -151,7 +151,25 @@ public final class CommitEditorController: NSViewController, NSTextViewDelegate 
     }
 
     /// What `reload()` reads from git, off the main thread.
-    struct Loaded: Sendable {
+    /// The commit view's first read, started with the command that enters
+    /// commit mode (B7-F14: it settles within about 800 ms).
+    var prefetched: Task<Loaded, Never>?
+    /// Whether the first read was the command's (`prefetched`).
+    public private(set) var loadedFromCommand = false
+
+    /// Reads the changes, every shown file's diff in one pass
+    /// (`GitRepository.diffs(of:scope:)`), the committer, HEAD and whether
+    /// there is a remote, off the main thread.
+    nonisolated static func load(_ repo: GitRepository, scope: GitRepository.DiffScope) async -> Loaded {
+        await Task.detached { () -> Loaded in
+            let changes = (try? repo.changes()) ?? []
+            let diffs = repo.diffs(of: Self.shown(changes, scope: scope).map(\.path), scope: scope)
+            return Loaded(changes: changes, diffs: diffs, author: CommitMode.committer(repo), head: repo.headHash(),
+                          hasRemote: !((try? repo.remotes()) ?? []).isEmpty)
+        }.value
+    }
+
+    public struct Loaded: Sendable {
         var changes: [GitRepository.Change]
         var diffs: [String: String]
         var author: GitRepository.Author
@@ -167,13 +185,12 @@ public final class CommitEditorController: NSViewController, NSTextViewDelegate 
         loadGeneration += 1
         let generation = loadGeneration
         loading = Task { [weak self] in
-            let loaded = await Task.detached { () -> Loaded in
-                let changes = (try? repo.changes()) ?? []
-                var diffs: [String: String] = [:]
-                for c in Self.shown(changes, scope: scope) { diffs[c.path] = repo.diff(of: c.path, scope: scope) }
-                return Loaded(changes: changes, diffs: diffs, author: CommitMode.committer(repo), head: repo.headHash(),
-                              hasRemote: !((try? repo.remotes()) ?? []).isEmpty)
-            }.value
+            // B7-F14: the first read may have started with the command
+            // (`prefetched`), before this view was shown.
+            let first = self?.prefetched
+            self?.prefetched = nil
+            if first != nil, scope == .all { self?.loadedFromCommand = true }
+            let loaded = if let first, scope == .all { await first.value } else { await Self.load(repo, scope: scope) }
             guard let self, generation == self.loadGeneration else { return }
             self.show(loaded, scope: scope)
             self.loading = nil
@@ -201,7 +218,7 @@ public final class CommitEditorController: NSViewController, NSTextViewDelegate 
         changes = loaded.changes
         cards.forEach { $0.removeFromSuperview() }
         cards = Self.shown(changes, scope: scope).map { c in
-            let card = DiffCardView(change: c, root: repository.root, diff: loaded.diffs[c.path] ?? "")
+            let card = DiffCardView(change: c, root: repository.root, diff: loaded.diffs[c.path] ?? "", sideBySide: true)   // B7-F14
             card.onDiscard = { [weak self] path in self?.discard(path) }
             return card
         }
@@ -380,14 +397,23 @@ public final class DiffCardView: NSView {
     public let titleLabel: NSTextField
     public let statusLabel: NSTextField
     public let discardButton = NSButton()
-    public let body = NSTextView()
+    /// The diff: the unified lines, or (the commit view, B7-F14) the new
+    /// side, with `oldBody` and `bands` beside it.
+    public let body: NSTextView
+    /// The commit view's side-by-side diff: the old side and the bands
+    /// (nil for a unified card).
+    public private(set) var oldBody: NSTextView?
+    public private(set) var bands: SideBySideBandsView?
+    public let sideBySide: SideBySideDiff?
     private var bodyHeight: NSLayoutConstraint!
     public var onDiscard: ((String) -> Void)?
     public var isCollapsed: Bool { body.isHidden }
 
-    public init(change: GitRepository.Change, root: URL, diff: String) {
+    public init(change: GitRepository.Change, root: URL, diff: String, sideBySide: Bool = false) {
         self.change = change
         lines = UnifiedDiffLines.parse(diff)
+        self.sideBySide = sideBySide ? SideBySideDiff(lines) : nil
+        body = sideBySide ? SideBySideDiffText.sideView() : NSTextView()
         let rel = SourceControlNavigatorModel.relative(change.path, root: root)
         // A workspace inside a project reads "<project> / project.xcworkspace".
         let comps = rel.split(separator: "/")
@@ -427,14 +453,29 @@ public final class DiffCardView: NSView {
         body.isEditable = false
         body.drawsBackground = false
         body.textContainerInset = NSSize(width: 0, height: 4)
-        body.textStorage?.setAttributedString(Self.render(lines, fileName: change.path))
-        let text = body.textStorage?.string ?? ""
-        let lineCount = max(1, text.components(separatedBy: "\n").count - 1)
-        for v in [disclosure, icon, titleLabel, discardButton, statusLabel, body] as [NSView] {
+        var views: [NSView] = [disclosure, icon, titleLabel, discardButton, statusLabel, body]
+        if let d = self.sideBySide {
+            body.textStorage?.setAttributedString(SideBySideDiffText.render(d.right, removed: false, lines: lines, fileName: change.path))
+            (body as? SideBySideTextView)?.rows = d.right
+            let old = SideBySideDiffText.sideView()
+            old.textStorage?.setAttributedString(SideBySideDiffText.render(d.left, removed: true, lines: lines, fileName: change.path))
+            old.rows = d.left
+            old.removed = true
+            old.setAccessibilityLabel("Old")
+            body.setAccessibilityLabel("New")
+            let b = SideBySideBandsView()
+            b.bands = d.bands
+            oldBody = old
+            bands = b
+            views += [old, b]
+        } else {
+            body.textStorage?.setAttributedString(Self.render(lines, fileName: change.path))
+        }
+        for v in views {
             v.translatesAutoresizingMaskIntoConstraints = false
             addSubview(v)
         }
-        bodyHeight = body.heightAnchor.constraint(equalToConstant: CGFloat(lineCount) * 15 + 8)
+        bodyHeight = body.heightAnchor.constraint(equalToConstant: Self.bodyHeight(lines: lines, sideBySide: self.sideBySide))
         NSLayoutConstraint.activate([
             disclosure.topAnchor.constraint(equalTo: topAnchor, constant: 6),
             disclosure.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 6),
@@ -447,11 +488,32 @@ public final class DiffCardView: NSView {
             discardButton.trailingAnchor.constraint(equalTo: statusLabel.leadingAnchor, constant: -8),
             discardButton.centerYAnchor.constraint(equalTo: disclosure.centerYAnchor),
             body.topAnchor.constraint(equalTo: disclosure.bottomAnchor, constant: 6),
-            body.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 1),
             body.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -1),
             body.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -4),
             bodyHeight,
         ])
+        if let old = oldBody, let b = bands {
+            // Old | bands | new, the two sides as wide.
+            NSLayoutConstraint.activate([
+                old.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 1),
+                old.topAnchor.constraint(equalTo: body.topAnchor),
+                old.heightAnchor.constraint(equalTo: body.heightAnchor),
+                b.leadingAnchor.constraint(equalTo: old.trailingAnchor),
+                b.widthAnchor.constraint(equalToConstant: CGFloat(SideBySideDiff.bandWidth)),
+                b.topAnchor.constraint(equalTo: body.topAnchor),
+                b.heightAnchor.constraint(equalTo: body.heightAnchor),
+                body.leadingAnchor.constraint(equalTo: b.trailingAnchor),
+                old.widthAnchor.constraint(equalTo: body.widthAnchor),
+            ])
+        } else {
+            body.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 1).isActive = true
+        }
+    }
+
+    /// The diff's height: its rows and the text's inset.
+    static func bodyHeight(lines: [UnifiedDiffLines.Line], sideBySide: SideBySideDiff?) -> CGFloat {
+        if let d = sideBySide { return CGFloat(max(1, d.rowCount)) * CGFloat(SideBySideDiff.rowHeight) + 8 }
+        return CGFloat(max(1, lines.count)) * 15 + 8
     }
 
     @available(*, unavailable)
@@ -504,7 +566,9 @@ public final class DiffCardView: NSView {
 
     @objc func toggle() {
         body.isHidden = disclosure.state == .off
-        bodyHeight.constant = body.isHidden ? 0 : CGFloat(max(1, (body.textStorage?.string ?? "").components(separatedBy: "\n").count - 1)) * 15 + 8
+        oldBody?.isHidden = body.isHidden
+        bands?.isHidden = body.isHidden
+        bodyHeight.constant = body.isHidden ? 0 : Self.bodyHeight(lines: lines, sideBySide: sideBySide)
     }
 
     public func setCollapsed(_ c: Bool) { disclosure.state = c ? .off : .on; toggle() }

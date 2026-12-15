@@ -20,11 +20,12 @@ the left, each with its configuration as subtitle (Build: "N targets");
 the scheme's icon and name as the header; the selected action's pane on
 the right; at the bottom "Duplicate Scheme" (disabled), "Manage
 Schemes…", a "Shared" checkbox (moves the file as in Manage Schemes) and
-"Close". The sheet reopens on the window's last action and tab.
+"Close". The sheet reopens on the action and tab last shown in this
+workspace (kept in the preferences per workspace path; B7-F14-SCHEME).
 
 | Action | Element | Pane in Ycode |
 |---|---|---|
-| Build | `BuildAction` | Build Order, Build Options ▸ Find Implicit Dependencies (`buildImplicitDependencies`), Override Architectures, Build Debugging; Targets table Targets / Analyze / Test / Run / Profile / Archive (`buildFor<Action>` on each `BuildActionEntry`) |
+| Build | `BuildAction` | Build Order, Build Options ▸ Find Implicit Dependencies (`buildImplicitDependencies`), Override Architectures, Build Debugging; Targets table Targets / Analyze / Test / Run / Profile / Archive (`buildFor<Action>` on each `BuildActionEntry`), see below |
 | Run | `LaunchAction` | tabs Info, Arguments, Options, Diagnostics |
 | Test | `TestAction` | Build Configuration, Debugger, Debug Process As, LLDB Init File, Test Plans / Default |
 | Profile | `ProfileAction` | tabs Info (configuration, Executable, Instrument), Arguments, Options |
@@ -36,15 +37,34 @@ attribute (§Options) are editable; rows whose attribute is not in Ycode's
 evidence (§Options, "Still disabled") show their observed default and are
 disabled.
 
+Build ▸ Targets lists every `BuildActionEntry`, then each Test action
+testable that has no entry (Test checked and fixed, the others off; turning
+one on writes an entry with Test and that action). The subtitle counts
+these rows. Analyze, Test, Run, Profile and Archive have fixed widths and
+stay visible at the sheet's default size; the Targets column takes the
+remaining width (B7-F14-SCHEME, level 3). Product ▸ Scheme ▸ Build in
+Active Scheme (the target-list menu) is checked for the same rows.
+
 Run ▸ Info: Build Configuration pop-up (the container's configuration names,
 read from the project's build configuration list), Executable (the
 `BuildableProductRunnable`'s `BuildableName`, or "None").
 Run ▸ Arguments: "Arguments Passed On Launch" and "Environment Variables"
 tables; each row has an enable checkbox and editable text (name and value
-for variables); + and − add and remove rows.
+for variables); + and − add and remove rows. "+" adds an empty row and
+starts editing its first field at once. Escape in a row discards the typed
+text, and a row left with every field empty (a "+" not typed into) is
+removed, never saved as `argument = ""` (B7-F15-SCHEME, level 3). The
+"+" and "−" are labelled for accessibility "Add argument" / "Remove
+argument" and "Add environment variable" / "Remove environment variable"
+(Ycode's wording, following the HIG).
 Run ▸ Options: "Use custom working directory" (`useCustomWorkingDirectory`,
 `customWorkingDirectory` on `LaunchAction`; placeholder
-`$(BUILT_PRODUCTS_DIR)`).
+`$(BUILT_PRODUCTS_DIR)`). For a scheme whose targets are all macOS, the
+iOS-only rows are left out: Core Location (Allow Location Simulation,
+Default Location), App Data, Routing App Coverage File and Distribution
+(B7-F14-SCHEME, level 3; which rows count as iOS-only is Ycode's reading,
+following the HIG). The tab strip's selected segment is the neutral
+selected-segment colour, not the accent.
 
 On Run, the enabled arguments (each split into words as a shell would),
 the enabled environment variables and the custom working directory are
@@ -133,26 +153,56 @@ Zombie and memory-graph rows, the Metal sub-options, Core AI, and Allow
 Archiving for Simulator.
 
 **Escape** (P-110): the first Escape (or ⌘.) ends a text field's editing
-and discards the typed value; with nothing being edited it closes the
-sheet as Close does.
+and discards the typed value (an argument or variable row left empty is
+removed); with nothing being edited it closes the sheet as Close does.
 
-## Autocreated schemes (P-108)
+**Test ▸ Info's table** (B7-F15-SCHEME): Included (78 pt) and the
+targets' column, which takes the width left over, so a test target's
+name, its parallel-mode subtitle and its Options pull-down are fully
+visible at the sheet's default width. In every scheme-editor table the
+title column flexes and the check and radio columns keep their width
+(`SchemeEditorSpec.flexibleColumn`).
 
-A project with no scheme files shows one scheme per target (the toolbar
-already listed them). Edit Scheme… opens such a scheme from the model
-(`WorkspaceModel.schemeForEditing`): it builds the target, tests itself
-or the test bundles it hosts, runs an application or tool, and asks for an
-automatic test plan (the scheme `xcodebuild -list` autocreates). It has
-the current user's scheme URL but no file: Close writes it only when it
-changed, and then writes the project's other autocreated schemes too, so
-the list stays the same. Manage Schemes lists autocreated schemes with
-their container; turning Shared on writes the file first, then moves it.
+## Autocreated schemes (P-108, B7-F15-SCHEME)
+
+With Manage Schemes ▸ "Autocreate schemes" on (the default; the
+workspace's `IDEWorkspaceSharedSettings_AutocreateContextsIfNeeded` in
+`xcshareddata/WorkspaceSettings.xcsettings`), every buildable target that
+has no scheme gets one, whether or not the project has scheme files
+(observed: a project with only `Parity.xcscheme` lists Parity, ParityKit
+and ParityPhone in Manage Schemes and the scheme menu). A target has a
+scheme when a scheme file has its name, builds it first or runs it; a
+test-only target (unit or UI tests) is part of its app's scheme, not a
+scheme of its own, when a scheme tests it or it has a host
+(`TestTargetID`). The rule is `SchemeAutocreation`, shared with
+`ycodebuild -list` (`specs/xcodebuild/info-commands.md` §2.1).
+
+Such a scheme is built from the target's defaults: it builds the target,
+tests itself or the test bundles it hosts, runs an application or tool,
+and asks for an automatic test plan. It is listed like the others, with
+**Shared** checked, and has the shared scheme URL
+(`xcshareddata/xcschemes/<target>.xcscheme`) but no file. The user's
+`xcschememanagement.plist` names it with the shared key form
+`<Name>.xcscheme_^#shared#^_`. It is written only when the user changes
+it (Close with a change, Shared, Duplicate, Build in Active Scheme,
+Exclude from a test row); no other scheme is written with it. Show is a
+plist change and writes no scheme. Edit Scheme… opens it from the model
+(`WorkspaceModel.schemeForEditing`).
+
+Manage Schemes and the toolbar's scheme menu list the schemes in the same
+order: by `orderHint` in the user's `xcschememanagement.plist`, then by
+name; the menu leaves out the ones whose Show is off. Turning Autocreate
+schemes off removes the autocreated schemes from both (scheme files stay);
+"Autocreate Schemes Now" (enabled only then) writes them, shared.
 
 ## Writing
 
 Edits change the in-memory XML tree; Close writes the file if the
 serialized text differs from what is on disk (so an unchanged scheme is
-never rewritten, and the writer's byte-exact round trip holds).
+never rewritten, and the writer's byte-exact round trip holds). A scheme
+is written back to the file it was read from: editing a shared scheme
+keeps it in `xcshareddata/xcschemes` and "Shared" checked
+(B7-F15-SCHEME); only the Shared box moves it.
 
 - `buildConfiguration` is set on the action element (the element is created
   in canonical child order if missing).
@@ -167,7 +217,12 @@ never rewritten, and the writer's byte-exact round trip holds).
 
 ## Manage Schemes
 
-A list of the container's schemes with columns Name, Container and Shared.
+Every scheme of every container in the workspace: shared
+(`xcshareddata/xcschemes`) and the current user's
+(`xcuserdata/<user>.xcuserdatad/xcschemes`), plus the autocreated ones
+(§Autocreated schemes). Columns Show (`isShown` in the user's
+`xcschememanagement.plist`, absent: shown), Scheme, Container ("<project>
+project") and Shared (the folder the file is in).
 Turning Shared on moves the file from the user directory to
 `xcshareddata/xcschemes` (creating directories); off moves it back to the
 current user's directory. The file's bytes are unchanged by a move.

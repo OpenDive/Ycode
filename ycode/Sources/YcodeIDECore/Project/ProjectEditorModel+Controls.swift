@@ -144,9 +144,10 @@ extension ProjectEditorModel {
             let input = isPattern ? (r.string("filePatterns") ?? "") : (r.string("fileType") ?? r.string("filePatterns") ?? "?")
             let tool = r.string("compilerSpec") ?? "com.apple.compilers.proxy.script"
             // A new rule is "Files '' using Script" (workflows-observed.md §3).
-            let shown = isPattern ? "'\(input)'" : input
+            let shown = isPattern ? "'\(input)'" : BuildRuleFileTypes.name(input)
             let title = r.string("name") ?? "Files \(shown) using \(tool == "com.apple.compilers.proxy.script" ? "Script" : tool)"
-            return (id, RuleSection(title: title, process: "Process: \(input)", using: "Using: \(tool)"))
+            // The file type's name, not its identifier (B7-F14-SETTINGS item 5).
+            return (id, RuleSection(title: title, process: "Process: \(isPattern ? input : BuildRuleFileTypes.name(input))", using: "Using: \(tool)"))
         }.sorted { $0.1.title.localizedStandardCompare($1.1.title) == .orderedAscending }
     }
 

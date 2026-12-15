@@ -111,6 +111,29 @@ struct ReportModelTests {
         #expect(TestReportModel.testRows(r, text: "circle").count == 2)
     }
 
+    /// B7-F14-TESTS (bug 3): the header reads "Ran for <duration>", and the
+    /// run destination is named once (the host's name already ends with
+    /// its OS).
+    @Test func testSummaryRanForAndDestinationOnce() {
+        let saved = TestReportModel.hostName
+        TestReportModel.hostName = "MacBook Pro macOS 27.2"
+        defer { TestReportModel.hostName = saved }
+        var r = report("Test", at: 0, ok: true, errors: 0)
+        r.context.destination = TestReportModel.localName
+        r.context.sdk = "macOS 27.2"
+        r.context.duration = 1.44
+        r.context.tests = [TestOutcome(suite: "DemoTests", name: "testA", status: .passed)]
+        let m = TestReportModel.summary(r)
+        #expect(m.ranFor == "Ran for 1.4 seconds")
+        #expect(m.configurations.map(\.name) == ["MacBook Pro macOS 27.2", "Test Scheme Action"])
+        r.context.destination = "iPhone 17"
+        r.context.sdk = "iOS 27.0"
+        #expect(TestReportModel.summary(r).configurations.first?.name == "iPhone 17 iOS 27.0")
+        #expect(TestReportModel.ranFor(60) == "Ran for 1 minute")
+        #expect(TestReportModel.ranFor(125) == "Ran for 2 minutes 5 seconds")
+        #expect(TestReportModel.Card.ringDiameter == 72)
+    }
+
     @Test func coverageRowsAndExport() throws {
         let json = #"{"data":[{"files":[{"filename":"/p/Sources/Demo/a.swift","summary":{"lines":{"count":10,"covered":8}}},{"filename":"/p/Sources/Demo/b.swift","summary":{"lines":{"count":10,"covered":2}}},{"filename":"/p/Tests/DemoTests/t.swift","summary":{"lines":{"count":5,"covered":5}}}]}]}"#
         let items = CoverageModel.parseLLVMCovExport(Data(json.utf8))

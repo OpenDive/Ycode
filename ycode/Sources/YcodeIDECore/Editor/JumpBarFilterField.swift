@@ -13,4 +13,18 @@ extension JumpBarSegmentMenus {
     /// macOS menu's 30-point row, the Linux list's 26-point row keeps its
     /// own until measured).
     public static let filterFieldRowHeight: Double = 30
+
+    /// The field inside its row (x, y from the row's bottom left, width,
+    /// height): 10 points in from each side, 22 high, centred in a shown
+    /// row so it is whole (B7-F15-EDITOR: it was clipped); below a hidden
+    /// (zero-height) row, where it keeps the keyboard unseen.
+    public static func filterFieldFrame(rowHeight: Double, rowWidth: Double) -> (x: Double, y: Double, width: Double, height: Double) {
+        let h = filterFieldHeight, inset = filterFieldInset
+        let y = rowHeight > 0 ? ((rowHeight - h) / 2).rounded(.down) : -(h + 4)
+        return (inset, y, max(0, rowWidth - 2 * inset), h)
+    }
+
+    /// The field's height and side inset in its row.
+    public static let filterFieldHeight = 22.0
+    public static let filterFieldInset = 10.0
 }

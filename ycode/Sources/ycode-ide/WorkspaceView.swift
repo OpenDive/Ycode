@@ -108,6 +108,7 @@ struct WorkspaceView: View {
         .overlay { BreakpointEditorLayer(model: model) }   // DebugEditors.swift
         .overlay { MergeOverlayLayer(scm: model.sourceControl, app: app) }   // MergeOverlay.swift: the merge alert and sheet
         .overlay(alignment: .top) { OpenQuicklyLayer(model: model) }   // OpenQuicklyPanel.swift (row 215)
+        .overlay { CapabilityLibraryLayer(model: model) }   // CapabilityLibraryLayer.swift (B7-F15-CAPLIB)
         .modifier(WorkspacePopovers(model: model, app: app))   // PopoverOverlay.swift: choosers, capsules, New Scheme (beta 5)
         .navigationTitle(model.windowTitle)
         .modifier(EditorPrompts(model: model))

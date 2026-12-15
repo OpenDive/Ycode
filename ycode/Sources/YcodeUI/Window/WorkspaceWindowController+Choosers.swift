@@ -130,7 +130,7 @@ extension WorkspaceWindowController {
 
     /// Lists the new scheme and makes it the active one.
     func schemeCreated(_ name: String) {
-        let names = session.model.loadSchemes().map(\.name)
+        let names = session.model.shownSchemeNames()
         if !names.isEmpty { session.model.schemeNames = names }
         session.scheme = name
         reloadSchemes()

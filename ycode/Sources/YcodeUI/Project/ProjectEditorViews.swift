@@ -11,7 +11,7 @@ final class CollapsibleSection: NSStackView {
     let body: NSView
     var onToggle: ((Bool) -> Void)?
 
-    init(title: String, body: NSView, collapsed: Bool, accessory: [NSView] = []) {
+    init(title: String, body: NSView, collapsed: Bool, accessory: [NSView] = [], leading: [NSView] = []) {
         self.title = title
         self.body = body
         disclosure = NSButton(title: "", target: nil, action: nil)
@@ -24,7 +24,7 @@ final class CollapsibleSection: NSStackView {
         disclosure.setAccessibilityLabel(title)
         let label = NSTextField(labelWithString: title)
         label.font = .boldSystemFont(ofSize: 12)
-        let header = NSStackView(views: [disclosure, label] + accessory)
+        let header = NSStackView(views: [disclosure] + leading + [label] + accessory)
         header.spacing = 4
         orientation = .vertical
         alignment = .leading

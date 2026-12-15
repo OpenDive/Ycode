@@ -102,7 +102,7 @@ final class HoverCapableAdapter: DAPTransport, @unchecked Sendable {
         #expect(!tips.isPresented && tips.opacity == 0 && tips.rows.isEmpty)
         clock.t = 50.540   // the first change (workflows-observed §8)
         tips.frame(origin: .zero, revision: 1)
-        #expect(tips.isPresented && tips.opacity == 0 && tips.rows.map(\.text) == ["count = 2"],
+        #expect(tips.isPresented && tips.opacity == 0 && tips.rows.map(\.text) == ["count: Int = 2"],
                 "phase \(tips.controller.phase), closed by \(String(describing: tips.controller.lastCloseReason))")
         clock.t = 50.646   // "ease": 80 % at the fade's middle
         tips.frame(origin: .zero, revision: 1)
@@ -121,17 +121,17 @@ final class HoverCapableAdapter: DAPTransport, @unchecked Sendable {
 
         // A member through the aggregate's children.
         await show(tips, expression("stats.round", plus: 7), clock, main: main)
-        #expect(tips.rows.map(\.text) == ["stats.round = 1"])
+        #expect(tips.rows.map(\.text) == ["stats.round: Int = 1"])
         // An edit under it closes it.
         tips.frame(origin: .zero, revision: 2)
         #expect(!tips.isPresented && tips.controller.lastCloseReason == .typing)
 
         // The aggregate expands as in the variables view.
         await show(tips, expression("stats.round", plus: 1), clock, main: main)
-        #expect(tips.rows.map(\.text) == ["stats"] && tips.rows[0].isExpandable && DataTipLayout.showsValueButtons(tips.rows[0]))
+        #expect(tips.rows.map(\.text) == ["stats: Demo.Stats = (round = 1)"] && tips.rows[0].isExpandable && DataTipLayout.showsValueButtons(tips.rows[0]))
         tips.setExpanded("stats", true)
         await wait("the children") { tips.rows.count == 2 }
-        #expect(tips.rows.map(\.text) == ["stats", "round = 1"] && tips.rows[1].level == 1)
+        #expect(tips.rows.map(\.text) == ["stats: Demo.Stats = (round = 1)", "round: Int = 1"] && tips.rows[1].level == 1)
         tips.setExpanded("stats", false)
         await wait("collapsed") { tips.rows.count == 1 }
         // Its "i": `po stats` in the console (context repl); the tip stays.
@@ -150,7 +150,7 @@ final class HoverCapableAdapter: DAPTransport, @unchecked Sendable {
         // (An expression no frame variable names, over `count` in line 1.)
         let product = DataTipExpression(text: "count * 2", path: ["product"], word: NSRange(location: 4, length: 5), range: NSRange(location: 4, length: 5))
         await show(tips, product, clock, main: main)
-        #expect(tips.rows.map(\.text) == ["count * 2 = 4"] && tips.controller.value?.source == .evaluate)
+        #expect(tips.rows.map(\.text) == ["count * 2: Int = 4"] && tips.controller.value?.source == .evaluate)
         let args = try #require(adapter.arguments(of: "evaluate").last)
         #expect(args["context"]?.string == "hover" && args["frameId"]?.int == 9)
         // A name the adapter does not know: no tip.
@@ -178,7 +178,7 @@ final class HoverCapableAdapter: DAPTransport, @unchecked Sendable {
         await show(tips, expression("answer", plus: 1), clock, main: main)
         #expect(!tips.isPresented && adapter.arguments(of: "evaluate").isEmpty)
         await show(tips, expression("count, stats", plus: 1), clock, main: main)
-        #expect(tips.rows.map(\.text) == ["count = 2"])
+        #expect(tips.rows.map(\.text) == ["count: Int = 2"])
         // A keyword: checked once, nothing asked (the shown tip closed first:
         // the pointer is still in the region that keeps it).
         #expect(tips.escape())

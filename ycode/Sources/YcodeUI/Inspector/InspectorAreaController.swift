@@ -452,7 +452,8 @@ public final class InspectorAreaController: NSViewController {
         let identity = heading("Identity and Type")
         content.addArrangedSubview(identity)
         content.setCustomSpacing(InspectorStyle.firstHeadingRaise, after: identity)
-        let name = NSTextField(string: file.lastPathComponent)
+        // B7-F14-SETTINGS item 8: a project's name without ".xcodeproj".
+        let name = NSTextField(string: FileInspectorIdentity.name(for: file))
         name.font = .systemFont(ofSize: 11)
         InspectorStyle.fill(name)
         name.target = self
@@ -686,8 +687,10 @@ public final class InspectorAreaController: NSViewController {
     }
 
     @objc private func nameCommitted(_ f: NSTextField) {
-        guard let file, !f.stringValue.isEmpty, f.stringValue != file.lastPathComponent else { return }
-        onRename?(file, f.stringValue)
+        guard let file else { return }
+        let newName = FileInspectorIdentity.fileName(forTypedName: f.stringValue, of: file)
+        guard !newName.isEmpty, newName != file.lastPathComponent else { return }
+        onRename?(file, newName)
     }
 
     /// The folder button: choose the file's new location.

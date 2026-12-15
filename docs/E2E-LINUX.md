@@ -179,6 +179,15 @@ If the destination menu has no **Ycode Simulator (This Computer)** group,
 run `ycrun remote setup --local` again. It lists what is still missing.
 `YCODE_IDE_LOCAL_SIMULATORS=0` hides the group.
 
+## Sign with an Apple Account
+
+To sign with your own Apple Account's teams (Settings ▸ Accounts ▸ **+** ▸
+Apple Account) instead of an App Store Connect API key, Linux needs an
+anisette server that you run. See
+[APPLE-ACCOUNT-LINUX.md](APPLE-ACCOUNT-LINUX.md): run the server in Docker on
+`127.0.0.1`, check it with
+`ycode appleid anisette-check --server http://127.0.0.1:6969`, then sign in.
+
 ## From a source build
 
 ```sh

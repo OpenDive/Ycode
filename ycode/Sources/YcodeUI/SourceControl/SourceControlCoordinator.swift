@@ -31,6 +31,9 @@ public final class SourceControlCoordinator {
     public internal(set) var commitDetailsAnchor: (view: NSView, edge: NSRectEdge)?
     /// Commit mode's timed entrance while it runs (`+CommitMode.swift`).
     var entrance: Task<Void, Never>?
+    /// The commit view's first read, started with the command (B7-F14);
+    /// the commit view takes it when it is made.
+    public internal(set) var commitPrefetch: Task<CommitEditorController.Loaded, Never>?
     /// The entrance's steps and when each was taken (milliseconds after
     /// the command): tests compare them with `CommitMode.entranceSteps`.
     public internal(set) var entranceLog: [(step: CommitMode.EntranceStep, milliseconds: Double)] = []
@@ -54,6 +57,11 @@ public final class SourceControlCoordinator {
         owner.navigator.onSourceControlRow = { [weak self] key in self?.handleRow(key) }
         owner.navigator.onSourceControlMode = { [weak self] m in self?.setMode(m) }
         owner.navigator.sourceControlRowMenu = { [weak self] key in self?.rowMenuItems(forKey: key) ?? [] }
+        // B7-F14: the Repositories tree's open rows, per workspace.
+        owner.navigator.savedSourceControlExpansion = owner.userState.sourceControlExpandedRows.map(Set.init)
+        owner.navigator.onSourceControlExpansionChange = { [weak owner] keys in
+            owner?.updateUserState { $0.sourceControlExpandedRows = RepositoriesExpansion.saved(keys) }
+        }
         guard watchesForChanges else { return }
         let center = NotificationCenter.default
         observers.append(center.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
@@ -212,6 +220,8 @@ public final class SourceControlCoordinator {
         guard let repo = repository else { return nil }
         try? owner.editor.save()
         let c = CommitEditorController(repository: repo)
+        c.prefetched = commitPrefetch   // B7-F14: read since the command
+        commitPrefetch = nil
         c.focusPath = focus
         c.onChanged = { [weak self] in self?.owner.refreshFileStatus(nil) }
         install(c)
@@ -277,10 +287,8 @@ public final class SourceControlCoordinator {
     }
 
     /// Removes the commit editor or history (a file was opened from a
-    /// navigator). Commit mode stays when the file was selected in the
-    /// Project navigator (P-133, `CommitMode.projectNavigatorSelectionLeaves`):
-    /// the file opens behind the commit view. A double-click there, or a
-    /// row of another navigator, still leaves it.
+    /// navigator): selecting a file in the Project navigator leaves commit
+    /// mode and shows the file (B7-F14, `CommitMode.projectNavigatorSelectionLeaves`).
     public func hideEditor() {
         var clicks = 1
         if let e = NSApp.currentEvent, [.leftMouseDown, .leftMouseUp].contains(e.type) { clicks = e.clickCount }

@@ -257,8 +257,9 @@ public final class TestShellModel {
         return out
     }
 
-    /// The pages the shell has: the tests and the log.
-    public static let shownPages: Set<String> = ["Tests", "Log"]
+    /// The pages the shell has: a test run's Insights (B7-F14) and tests,
+    /// and the log.
+    public static let shownPages: Set<String> = ["Insights", "Tests", "Log"]
 
     /// The shell's symbols for the report model's.
     static func reportSymbol(_ s: String) -> String {

@@ -34,7 +34,8 @@ extension WorkspaceShellModel {
     /// inspector follows it. False when nothing changed.
     @discardableResult
     public func renameInspectedFile(to name: String) -> Bool {
-        let name = name.trimmingCharacters(in: .whitespaces)
+        guard let shown = inspectedPath else { return false }
+        let name = FileInspectorIdentity.fileName(forTypedName: name, of: URL(fileURLWithPath: shown))
         guard inspectedFiles.isEmpty, let path = inspectedPath, !name.isEmpty, !name.contains("/"), name != (path as NSString).lastPathComponent,
               let id = root.idPath(to: path)?.last else { return false }
         return renameNavigatorRow(id, to: name) != nil

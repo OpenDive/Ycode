@@ -34,7 +34,6 @@ final class JumpBarFilterMenu: NSObject, NSMenuDelegate, NSSearchFieldDelegate {
         field.delegate = self
         field.sendsSearchStringImmediately = true
         field.font = .menuFont(ofSize: 0)
-        field.frame = NSRect(x: 10, y: 4, width: 240, height: 22)
         field.autoresizingMask = [.width]
         box.autoresizingMask = [.width]
         box.addSubview(field)
@@ -50,16 +49,25 @@ final class JumpBarFilterMenu: NSObject, NSMenuDelegate, NSSearchFieldDelegate {
     /// Whether the field's row shows now (tests).
     var isFieldRowShown: Bool { fieldRow.frame.height > 0 && menu.items.count > 1 && !menu.items[1].isHidden }
 
-    /// The field's row shows once something is typed; AppKit resizes an
-    /// open menu when an item's view changes height.
+    /// The field's row shows once something is typed. An open menu keeps
+    /// an item's height until it is told the item changed: the row grew to
+    /// 30 points but the menu still gave it none, so the field showed
+    /// clipped (B7-F15-EDITOR, item 5). The row is resized first, then the
+    /// menu is told, and the rows that follow are added after that.
     private func showFieldRow() {
         let shown = JumpBarSegmentMenus.showsFilterField(query: query)
-        var f = fieldRow.frame
-        f.size.height = shown ? JumpBarSegmentMenus.filterFieldRowHeight : 0
-        fieldRow.frame = f
-        field.frame.origin.y = shown ? 4 : -26
+        let height = shown ? CGFloat(JumpBarSegmentMenus.filterFieldRowHeight) : 0
+        let field = JumpBarSegmentMenus.filterFieldFrame(rowHeight: Double(height), rowWidth: Double(fieldRow.frame.width))
+        self.field.frame = NSRect(x: field.x, y: field.y, width: field.width, height: field.height)
+        guard fieldRow.frame.height != height || menu.items[1].isHidden == shown else { return }
+        fieldRow.setFrameSize(NSSize(width: fieldRow.frame.width, height: height))
         menu.items[1].isHidden = !shown
+        menu.itemChanged(menu.items[0])
+        menu.itemChanged(menu.items[1])
     }
+
+    /// The field's frame in its row now (tests).
+    var fieldFrameInRow: NSRect { field.frame }
 
     /// The rows after the field.
     private func fill(_ items: [JumpBarMenuItem]) {
@@ -70,8 +78,8 @@ final class JumpBarFilterMenu: NSObject, NSMenuDelegate, NSSearchFieldDelegate {
     /// Narrows the rows to `q` (the field's text).
     func filter(_ q: String) {
         query = q
-        fill(JumpBarSegmentMenus.filtered(rows, query: q))
         showFieldRow()
+        fill(JumpBarSegmentMenus.filtered(rows, query: q))
     }
 
     /// The rows shown now (tests): their titles.

@@ -4,7 +4,8 @@ import YcodeIDECore
 /// Editor ▸ Authors on the right of the text (P-073, `AuthorsColumn`): a
 /// view inside the text view, so it scrolls with the lines, ending at the
 /// minimap; the text is not re-wrapped. Each block: the author with the
-/// date at the right, then the message; "• Not Committed" for local
+/// date at the right, then the message, wrapped over the block's rows
+/// (B7-F14); "• Not Committed" for local
 /// changes. The pointer over a block fills it; a click selects every block
 /// of that commit and shows the commit. Each block is a "Show details"
 /// button for assistive technologies.
@@ -57,10 +58,42 @@ final class AuthorsColumnView: NSView {
             let titleWidth = bounds.width - 2 * pad - (e.date.isEmpty ? 0 : dateSize.width + 6)
             draw(e.title, in: NSRect(x: pad, y: r.minY, width: titleWidth, height: lh), attributes: e.isUncommitted ? dim : title)
             if !e.date.isEmpty { draw(e.date, in: NSRect(x: bounds.width - pad - dateSize.width, y: r.minY, width: dateSize.width, height: lh), attributes: date) }
-            if let m = e.message { draw(m, in: NSRect(x: pad, y: r.minY + lh, width: bounds.width - 2 * pad, height: lh), attributes: dim) }
+            if let m = e.message {
+                // B7-F14: the message wraps over the block's rows.
+                let lines = AuthorsColumn.messageLineLimit(blockLines: e.lineCount)
+                drawWrapped(m, in: NSRect(x: pad, y: r.minY + lh, width: bounds.width - 2 * pad, height: lh * CGFloat(lines)), lineHeight: lh, attributes: dim)
+            }
         }
         color(AuthorsColumn.border, light: .separatorColor).setFill()
         NSRect(x: 0, y: dirtyRect.minY, width: 1, height: dirtyRect.height).fill()
+    }
+
+    /// `s` word-wrapped from the top of `r`, one line per `lineHeight`,
+    /// the last line that fits ending in an ellipsis when cut.
+    private func drawWrapped(_ s: String, in r: NSRect, lineHeight lh: CGFloat, attributes: [NSAttributedString.Key: Any]) {
+        let para = NSMutableParagraphStyle()
+        para.lineBreakMode = .byWordWrapping
+        para.minimumLineHeight = lh
+        para.maximumLineHeight = lh
+        var a = attributes
+        a[.paragraphStyle] = para
+        let font = (attributes[.font] as? NSFont) ?? .systemFont(ofSize: 11)
+        a[.baselineOffset] = (lh - (font.ascender - font.descender)) / 2
+        (s as NSString).draw(with: r, options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], attributes: a)
+    }
+
+    /// The message's lines as drawn in a block (tests): word-wrapped to the
+    /// column's width.
+    func messageLines(_ e: AuthorsColumn.Entry) -> Int {
+        guard let m = e.message else { return 0 }
+        let font = NSFont.systemFont(ofSize: CGFloat(AuthorsColumn.messageFontSize))
+        let para = NSMutableParagraphStyle()
+        para.lineBreakMode = .byWordWrapping
+        para.minimumLineHeight = Theme.lineHeight
+        para.maximumLineHeight = Theme.lineHeight
+        let h = (m as NSString).boundingRect(with: NSSize(width: bounds.width - 16, height: 10_000), options: [.usesLineFragmentOrigin],
+                                             attributes: [.font: font, .paragraphStyle: para]).height
+        return min(AuthorsColumn.messageLineLimit(blockLines: e.lineCount), max(1, Int((h / Theme.lineHeight).rounded())))
     }
 
     private func draw(_ s: String, in r: NSRect, attributes: [NSAttributedString.Key: Any]) {

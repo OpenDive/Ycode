@@ -166,7 +166,7 @@ enum KDFCheck {
         let s = AppleIDSignIn(appleID: "dev@example.com", password: "correct horse", client: client)
         let got1 = try await s.start()
         #expect(got1 == .needsCode(.textMessage))
-        #expect(gs.codesRequested == ["sms"])
+        #expect(gs.codesRequested == ["list", "sms"])
         guard case .signedIn = try await s.submit(code: "123456") else { Issue.record("not signed in"); return }
         let check = try #require(net.requests.last { $0.url.path == "/auth/verify/phone/securitycode" })
         let body = try JSONSerialization.jsonObject(with: check.body) as? [String: Any]
@@ -179,7 +179,7 @@ enum KDFCheck {
         _ = try await s.start()
         let got1 = try await s.sendTextMessage()
         #expect(got1 == .needsCode(.textMessage))
-        #expect(gs.codesRequested == ["trusted", "sms"])
+        #expect(gs.codesRequested == ["trusted", "list", "sms"])
         guard case .signedIn = try await s.submit(code: "123456") else { Issue.record("not signed in"); return }
     }
 
@@ -444,6 +444,9 @@ final class NamesBox: @unchecked Sendable {
         #expect(m.showsServer && m.unavailableReason == nil && m.credentialsProblem == "Enter your Apple Account.")
         m.appleID = "dev@example.com"
         m.password = "pw"
+        // The macOS-based server is filled in (B7-F15); emptied, its address is asked for.
+        #expect(m.serverAddress == AnisetteServers.recommended && m.credentialsProblem?.contains("third party") == true)
+        m.serverAddress = ""
         #expect(m.credentialsProblem == "Enter the anisette server's address.")
         m.serverAddress = "https://anisette.test"
         #expect(m.credentialsProblem?.contains("third party") == true)

@@ -146,15 +146,17 @@ extension WorkspaceShellModel {
         // `MultipleFileInspector`.
         typealias M = MultipleFileInspector
         let types = zip(urls, infos).map { WorkspaceChrome.fileTypeName(for: $0, recordedType: $1.recordedType) }
+        // B7-F14-SETTINGS item 7: what the files share, else "Multiple Values".
+        let shared = M.identity(urls: urls, infos: infos, typeNames: types)
         var identity = [
-            InspectorRow(key: "Name", value: .field("")),
-            InspectorRow(key: "Type", value: .popUp(M.type(types)), ruleAfter: true),
-            InspectorRow(key: "Location", value: .popUp(M.location, button: "folder", enabled: false)),
-            InspectorRow(key: "Full Path", value: .text(M.multipleValues), ruleAfter: true),
+            InspectorRow(key: "Name", value: .field(shared.name)),
+            InspectorRow(key: "Type", value: .popUp(shared.type), ruleAfter: true),
+            InspectorRow(key: "Location", value: .popUp(shared.location, button: "folder", enabled: false)),
+            InspectorRow(key: "Full Path", value: .text(shared.fullPath), ruleAfter: true),
         ]
-        if let wc = infos.first?.workingCopy {
+        if let wc = shared.workingCopy, let rel = shared.relativePath {
             identity.append(InspectorRow(key: "Working Copy", value: .text(wc)))
-            identity.append(InspectorRow(key: "Relative Path", value: .text(M.multipleValues)))
+            identity.append(InspectorRow(key: "Relative Path", value: .text(rel)))
         }
         var sections = [InspectorSection(title: M.sections[0], rows: identity),
                         InspectorSection(title: M.sections[1],

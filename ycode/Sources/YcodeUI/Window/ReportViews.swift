@@ -309,22 +309,26 @@ public final class TestReportView: NSView {
         return s
     }
 
+    /// Insights: the plan and "Built with …" on the left, "Ran for …" on
+    /// the right; the results in one card (B7-F14): the Tests ring (72
+    /// points) with its legend, then Devices & Configurations with each
+    /// run destination once; then the failures.
     private func summary(into s: NSStackView) {
         let m = TestReportModel.summary(report)
         let head = NSStackView(views: [label(m.title, bold: true, size: 16), label(m.builtWith, secondary: true)])
         head.orientation = .vertical
         head.alignment = .leading
-        let top = spaced(head, label(m.started, secondary: true))
+        let top = spaced(head, label(m.ranFor, secondary: true))
         s.addArrangedSubview(top)
         top.widthAnchor.constraint(equalTo: s.widthAnchor, constant: -40).isActive = true
         lines.append(m.total)
         let legend = NSStackView(views: [label("Passed  \(m.passed)"), label("Failure  \(m.failed)")])
         legend.orientation = .vertical
         legend.alignment = .leading
-        let card = NSStackView(views: [label("Tests", bold: true), NSStackView(views: [RingView(passed: m.passed, failed: m.failed), legend])])
-        card.orientation = .vertical
-        card.alignment = .leading
-        s.addArrangedSubview(card)
+        let ring = RingView(passed: m.passed, failed: m.failed)
+        ringView = ring
+        let tests = NSStackView(views: [ring, legend])
+        tests.spacing = 16
         var rows: [[NSView]] = [[label("Devices & Configurations", bold: true), label("Passed", bold: true), label("Failure", bold: true)]]
         for r in m.configurations {
             rows.append([label((r.isDevice ? "" : "    ") + r.name),
@@ -334,10 +338,21 @@ public final class TestReportView: NSView {
         }
         let grid = NSGridView(views: rows)
         grid.columnSpacing = 24
-        s.addArrangedSubview(grid)
+        let content = NSStackView(views: [label("Tests", bold: true), tests, grid])
+        content.orientation = .vertical
+        content.alignment = .leading
+        content.spacing = CGFloat(TestReportModel.Card.spacing)
+        let card = ReportCardView(content: content)
+        resultsCard = card
+        s.addArrangedSubview(card)
+        card.widthAnchor.constraint(equalTo: s.widthAnchor, constant: -40).isActive = true
         s.addArrangedSubview(label(m.failuresHeader, bold: true))
         for f in m.failures { s.addArrangedSubview(label(f)) }
     }
+
+    /// Insights: the card holding the results, and its ring (tests).
+    public private(set) weak var resultsCard: NSView?
+    public private(set) weak var ringView: NSView?
 
     private func tests(into s: NSStackView) {
         s.addArrangedSubview(label(TestReportModel.testsTitle(report), bold: true, size: CGFloat(TestReportModel.testsTitleSize)))
@@ -468,15 +483,48 @@ final class ShareBar: NSView {
     }
 }
 
-/// The Tests card's ring: passed and failed shares around the total.
+/// The Insights page's results card: grouped content on a rounded,
+/// quietly filled background (`TestReportModel.Card`).
+final class ReportCardView: NSView {
+    init(content: NSView) {
+        super.init(frame: .zero)
+        translatesAutoresizingMaskIntoConstraints = false
+        content.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(content)
+        let pad = CGFloat(TestReportModel.Card.padding)
+        NSLayoutConstraint.activate([
+            content.topAnchor.constraint(equalTo: topAnchor, constant: pad),
+            content.leadingAnchor.constraint(equalTo: leadingAnchor, constant: pad),
+            content.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -pad),
+            content.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -pad),
+        ])
+    }
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+    override func draw(_ dirtyRect: NSRect) {
+        let r = CGFloat(TestReportModel.Card.cornerRadius)
+        let path = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.25, dy: 0.25), xRadius: r, yRadius: r)
+        NSColor.quaternarySystemFill.setFill()
+        path.fill()
+        NSColor.separatorColor.setStroke()
+        path.lineWidth = 0.5
+        path.stroke()
+    }
+}
+
+/// The Tests card's ring: passed and failed shares around the total,
+/// `TestReportModel.Card.ringDiameter` (72) points across.
 final class RingView: NSView {
     let passed: Int, failed: Int
     init(passed: Int, failed: Int) {
         self.passed = passed
         self.failed = failed
-        super.init(frame: NSRect(x: 0, y: 0, width: 72, height: 72))
-        widthAnchor.constraint(equalToConstant: 72).isActive = true
-        heightAnchor.constraint(equalToConstant: 72).isActive = true
+        let d = CGFloat(TestReportModel.Card.ringDiameter)
+        super.init(frame: NSRect(x: 0, y: 0, width: d, height: d))
+        widthAnchor.constraint(equalToConstant: d).isActive = true
+        heightAnchor.constraint(equalToConstant: d).isActive = true
+        setContentCompressionResistancePriority(.required, for: .horizontal)
+        setContentCompressionResistancePriority(.required, for: .vertical)
     }
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
@@ -488,8 +536,9 @@ final class RingView: NSView {
         for (n, color) in [(passed, NSColor.systemGreen), (failed, Theme.errorColor)] where n > 0 {
             let sweep = 360 * CGFloat(n) / CGFloat(total)
             let p = NSBezierPath()
-            p.appendArc(withCenter: c, radius: 30, startAngle: start, endAngle: start - sweep, clockwise: true)
-            p.lineWidth = 8
+            let w = CGFloat(TestReportModel.Card.ringLineWidth)
+            p.appendArc(withCenter: c, radius: bounds.width / 2 - w / 2, startAngle: start, endAngle: start - sweep, clockwise: true)
+            p.lineWidth = w
             color.setStroke()
             p.stroke()
             start -= sweep

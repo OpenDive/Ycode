@@ -28,13 +28,17 @@ extension InspectorAreaController {
         typealias M = MultipleFileInspector
         fileControls = [:]
         content.edgeInsets.top = Self.contentTopInset - InspectorStyle.firstHeadingRaise
-        let identity = heading("Identity and Type")
-        content.addArrangedSubview(identity)
-        content.setCustomSpacing(InspectorStyle.firstHeadingRaise, after: identity)
+        let identityHeading = heading("Identity and Type")
+        content.addArrangedSubview(identityHeading)
+        content.setCustomSpacing(InspectorStyle.firstHeadingRaise, after: identityHeading)
         let infos = shownFiles.map { fileInfo?($0) ?? FileInspectorInfo() }
         shownInfo = nil
-        // Name: the files' names differ, an empty field with "Multiple Values".
-        let name = NSTextField(string: "")
+        let typeNames = zip(shownFiles, infos).map { Self.typeName(for: $0, recordedType: $1.recordedType) }
+        // B7-F14-SETTINGS item 7: each field shows what the files share,
+        // "Multiple Values" where they differ.
+        let identity = M.identity(urls: shownFiles, infos: infos, typeNames: typeNames)
+        // Name: empty with the "Multiple Values" placeholder when the names differ.
+        let name = NSTextField(string: identity.name)
         name.font = .systemFont(ofSize: 11)
         InspectorStyle.fill(name)
         name.placeholderString = M.multipleValues
@@ -42,9 +46,8 @@ extension InspectorAreaController {
         name.widthAnchor.constraint(greaterThanOrEqualToConstant: 60).isActive = true
         nameField = name
         content.addArrangedSubview(row("Name", name))
-        rowValues.append(("Name", ""))
-        let typeNames = zip(shownFiles, infos).map { Self.typeName(for: $0, recordedType: $1.recordedType) }
-        let type = M.type(typeNames)
+        rowValues.append(("Name", identity.name))
+        let type = identity.type
         let typeRow = row("Type", popUp("Type", [type]))
         content.addArrangedSubview(typeRow)
         rowValues.append(("Type", type))
@@ -61,20 +64,30 @@ extension InspectorAreaController {
         let locationRow = row("Location", NSStackView(views: [location, choose]))
         content.addArrangedSubview(locationRow)
         content.setCustomSpacing(InspectorStyle.afterLocation, after: locationRow)
-        let path = InspectorStyle.pathLabel(M.multipleValues)
+        let path = InspectorStyle.pathLabel(identity.fullPath)
+        if identity.isMultiple("Full Path") { path.textColor = .placeholderTextColor }
         content.addArrangedSubview(row("Full Path", path))
-        rowValues.append(("Full Path", M.multipleValues))
+        rowValues.append(("Full Path", identity.fullPath))
         addInnerRule()
-        if let wc = infos.first?.workingCopy {
-            content.addArrangedSubview(row("Working Copy", wc))
-            rowValues.append(("Working Copy", wc))
-            content.addArrangedSubview(row("Relative Path", M.multipleValues))
-            rowValues.append(("Relative Path", M.multipleValues))
+        if let wc = identity.workingCopy, let rel = identity.relativePath {
+            for (k, v) in [("Working Copy", wc), ("Relative Path", rel)] {
+                let r = row(k, v)
+                // "Multiple Values" is drawn in the placeholder style.
+                if v == M.multipleValues { Self.dimValue(in: r) }
+                content.addArrangedSubview(r)
+                rowValues.append((k, v))
+            }
         }
         onDemandResourceTags(resource: false)
         multipleMembershipTable(M.targets(infos))
         // The first file's settings stand for the selection.
         if let first = shownFiles.first { textSettings(first) }
+    }
+
+    /// Draws a row's value text in the placeholder style ("Multiple Values").
+    static func dimValue(in row: NSView) {
+        guard let value = (row as? NSStackView)?.arrangedSubviews.last as? NSTextField else { return }
+        value.textColor = .placeholderTextColor
     }
 
     /// Target Membership: a bordered table, one row per target (checkbox,

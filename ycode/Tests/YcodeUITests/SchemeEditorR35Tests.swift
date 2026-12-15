@@ -27,20 +27,23 @@ private let ycodeDir = URL(fileURLWithPath: #filePath).deletingLastPathComponent
 
     @Test func buildTargetsTableHasPlusMinusAndFilter() throws {
         let e = try editor()
+        e.availableTargets.append(.init(blueprintIdentifier: "0E0000000000000000000003", buildableName: "Tool", blueprintName: "Tool",
+                                        referencedContainer: "container:App.xcodeproj"))
         e.select(action: 0)
         let t = try #require(e.buildTargetsTable)
-        #expect(t.titles == ["App"] && t.table.tableColumns.map(\.title) == ["Targets", "Analyze", "Test", "Run", "Profile", "Archive"])
+        // The Test action's AppTests is a row too (B7-F14-SCHEME item 4).
+        #expect(t.titles == ["App", "AppTests"] && t.table.tableColumns.map(\.title) == ["Targets", "Analyze", "Test", "Run", "Profile", "Archive"])
         #expect(t.filterField.placeholderString == "Filter" && t.plusButton.isEnabled)
-        #expect(e.addableBuildTargets.map(\.blueprintName) == ["AppTests"])
+        #expect(e.addableBuildTargets.map(\.blueprintName) == ["Tool"])
         e.addBuildTarget(e.addableBuildTargets[0])
         let t2 = try #require(e.buildTargetsTable)
-        #expect(t2.titles == ["App", "AppTests"] && !t2.plusButton.isEnabled)
-        #expect(e.scheme.buildEntries[1].actions == [.testing])
-        #expect(e.subtitle(forAction: 0) == "2 targets")
+        #expect(t2.titles == ["App", "Tool", "AppTests"] && !t2.plusButton.isEnabled)
+        #expect(e.scheme.buildEntries[1].actions == Set(Scheme.Action.allCases))
+        #expect(e.subtitle(forAction: 0) == "3 targets")
         // Filter.
-        t2.filterField.stringValue = "tests"
+        t2.filterField.stringValue = "tool"
         t2.filterChanged()
-        #expect(e.buildTargetsTable?.titles == ["AppTests"] && e.buildTargetsTable?.filterField.stringValue == "tests")
+        #expect(e.buildTargetsTable?.titles == ["Tool"] && e.buildTargetsTable?.filterField.stringValue == "tool")
         // − removes the selected row.
         let t3 = try #require(e.buildTargetsTable)
         t3.table.selectRowIndexes([0], byExtendingSelection: false)

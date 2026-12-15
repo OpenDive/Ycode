@@ -22,6 +22,10 @@ extension NavigatorAreaController {
         rebuildFilterOptionsMenu()
     }
 
+    /// The other threads' stacks for the Debug navigator (B7-F14), from
+    /// the window's session (`threadStacksSource`).
+    func debugThreadStacks() -> [Int: [StackFrame]] { threadStacksSource?() ?? [:] }
+
     /// Rebuilds the Debug navigator from the last state.
     func refreshDebugTree() {
         let s = lastDebugState

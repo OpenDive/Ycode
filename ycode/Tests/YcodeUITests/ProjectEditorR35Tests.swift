@@ -162,7 +162,7 @@ import YcodeProject
         pe.select(tab: .buildRules)
         let scope = try #require(all(pe.content).compactMap { $0 as? NSSegmentedControl }.first { $0.identifier?.rawValue == "buildRuleScope" })
         #expect((0..<scope.segmentCount).map { scope.label(forSegment: $0) } == ["All", "Custom"])
-        #expect(pe.sectionViews["Alpha"] != nil)
+        #expect(pe.ruleCards["Alpha"] != nil)
         #expect(all(pe.content).contains { ($0 as? NSButton)?.title == "Copy to Target" })
         let id = try #require(pe.addBuildRule())
         let w1 = try #require(written)
@@ -177,7 +177,7 @@ import YcodeProject
         #expect(pe.model.ruleSections(target: "App").map(\.title) == ["Alpha"] && pe.model.proj[id] == nil)
         pe.tabFilters["buildRules"] = "zzz"
         pe.select(tab: .buildRules)
-        #expect(pe.sectionViews["Alpha"] == nil)
+        #expect(pe.ruleCards["Alpha"] == nil)
     }
 
     @Test func projectInfoControls() throws {

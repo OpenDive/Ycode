@@ -87,7 +87,8 @@ import YcodeProject
         pe.filter = .all
         pe.search = "SWIFT_OPTIMIZATION_LEVEL"
         pe.settingsView = .levels
-        #expect(pe.settingsTable.tableColumns.map(\.title) == ["Setting", "Resolved", "App", "App"])
+        #expect(Array(pe.settingsTable.tableColumns.map(\.title).prefix(4)) == ["Setting", "Resolved", "App", "App"]
+                && pe.settingsTable.tableColumns.last?.title.hasSuffix("Default") == true)
         let opt = try #require(pe.settingsLines.firstIndex(of: .setting("SWIFT_OPTIMIZATION_LEVEL")))
         #expect(pe.hasMultipleValues("SWIFT_OPTIMIZATION_LEVEL"))
         #expect(pe.settingsCellText(row: opt, column: "resolved") == ProjectEditorModel.multipleValues)
@@ -96,10 +97,10 @@ import YcodeProject
         let dbg = try #require(pe.settingsLines.firstIndex(of: .configuration(setting: "SWIFT_OPTIMIZATION_LEVEL", name: "Release")))
         // P-101: title-cased values.
         #expect(pe.settingsCellText(row: dbg, column: "resolved") == "Optimize for Speed [-O]")
-        // The providing level's cell is outlined.
+        // The winning level's cell is tinted green, not outlined (B7-F14-SETTINGS item 2).
         let projectCol = try #require(pe.settingsTable.tableColumns.first { $0.identifier.rawValue == "project" })
-        let outlined = pe.tableView(pe.settingsTable, viewFor: projectCol, row: dbg) as? NSTextField
-        #expect(outlined?.layer?.borderWidth == 1)
+        let winner = pe.tableView(pe.settingsTable, viewFor: projectCol, row: dbg) as? NSTextField
+        #expect(winner?.layer?.borderWidth ?? 0 == 0 && winner?.layer?.backgroundColor != nil)
     }
 
     @Test func signingScopeWritesOneConfiguration() throws {
@@ -140,7 +141,8 @@ import YcodeProject
         lib.filter = "iCloud"
         #expect(lib.items.first?.name == "iCloud" && lib.items.allSatisfy { $0.name.contains("iCloud") })
         lib.select(named: "iCloud")
-        #expect(lib.detailName.stringValue == "iCloud" && !lib.detailText.stringValue.isEmpty && lib.detailIcon.image != nil)
+        // The capability's badge (B7-F14-SETTINGS item 6) draws over the detail image's place.
+        #expect(lib.detailName.stringValue == "iCloud" && !lib.detailText.stringValue.isEmpty && lib.detailBadge != nil)
         #expect(lib.detailNote.stringValue == CapabilityCatalog.serviceNote && !lib.detailNote.isHidden)
         lib.setLayout(.grid)
         #expect(lib.layout == .grid && !lib.grid.isHidden)

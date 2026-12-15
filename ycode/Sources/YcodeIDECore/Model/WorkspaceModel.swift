@@ -269,7 +269,7 @@ public struct WorkspaceModel: Sendable {
             let proj = try PBXProj(contentsOf: url)
             projects[url.path] = proj
             root = NavigatorTree.project(proj, xcodeprojURL: url)
-            schemeNames = Self.schemes(in: [url], projects: [url.path: proj])
+            schemeNames = []
         case "xcworkspace":
             kind = .workspace
             let ws = try Workspace(contentsOf: url.path)
@@ -283,7 +283,7 @@ public struct WorkspaceModel: Sendable {
             }
             projects = loaded
             root = NavigatorNode(name: url.deletingPathExtension().lastPathComponent, kind: .container, path: url.path, children: rows)
-            schemeNames = Self.schemes(in: [url] + ws.projectPaths.map { URL(fileURLWithPath: $0) }, projects: loaded)
+            schemeNames = []
         default:
             guard FileManager.default.fileExists(atPath: url.appendingPathComponent("Package.swift").path) else {
                 throw CocoaError(.fileReadUnsupportedScheme, userInfo: [
@@ -296,22 +296,9 @@ public struct WorkspaceModel: Sendable {
             root = NavigatorTree.package(at: url)
             schemeNames = [url.lastPathComponent]
         }
-    }
-
-    /// Shared and user schemes; when a project has none, one per target
-    /// (the schemes Xcode would autocreate).
-    static func schemes(in containers: [URL], projects: [String: PBXProj]) -> [String] {
-        var names: [String] = []
-        for c in containers {
-            let found = Scheme.discover(in: c).map(\.name)
-            if found.isEmpty, let proj = projects[c.path] {
-                names += proj.targets.compactMap { $0.string("name") }
-            } else {
-                names += found
-            }
-        }
-        var seen = Set<String>()
-        return names.filter { seen.insert($0).inserted }
+        // Shared and user schemes and the autocreated ones, in Manage
+        // Schemes' order, without the hidden ones (B7-F15-SCHEME item 1).
+        if kind != .package { schemeNames = shownSchemeNames() }
     }
 
     public func buildRequest(scheme: String?, destination: Destination?, action: BuildRequest.Action) -> BuildRequest {

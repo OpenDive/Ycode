@@ -300,6 +300,7 @@ final class PointerModifierProbe {
         static let shift = Keys(rawValue: 1)
         static let control = Keys(rawValue: 2)
         static let command = Keys(rawValue: 4)
+        static let option = Keys(rawValue: 8)
     }
 
     var current: Keys {
@@ -309,6 +310,7 @@ final class PointerModifierProbe {
         if m.contains(.shift) { k.insert(.shift) }
         if m.contains(.control) { k.insert(.control) }
         if m.contains(.command) { k.insert(.command) }
+        if m.contains(.option) { k.insert(.option) }
         return k
         #else
         return []

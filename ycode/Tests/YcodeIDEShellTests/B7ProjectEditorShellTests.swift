@@ -155,10 +155,11 @@ func sortedKeys(_ v: PlistValue) -> PlistValue {
         e.setSearch("PRODUCT_NAME")
         let names = e.settingsTable.lines.compactMap { if case .setting(let n) = $0 { n } else { nil } }
         #expect(names.contains("PRODUCT_NAME"))
-        // Levels view has a column per level, without the platform default.
+        // Levels view has a column per level and the platform default
+        // (B7-F14-SETTINGS item 2).
         e.setSettingsView(.levels)
         let levels = e.settingsTable
-        #expect(levels.columns.count > 1 && !levels.columns.contains { $0.id == "defaults" })
+        #expect(levels.columns.count > 1 && levels.columns.contains { $0.id == "defaults" })
         // Each section's row repeats the column titles (P-101).
         if let first = levels.lines.first {
             #expect(e.settingsCellText(first, column: "resolved", in: levels) == levels.columns[1].title)
@@ -322,7 +323,7 @@ func sortedKeys(_ v: PlistValue) -> PlistValue {
         let names = library.items.map(\.name)
         #expect(names == names.sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending })
         // A listed-only capability (nothing known to write) cannot be added.
-        if let listed = CapabilityCatalog.listedOnly.first {
+        if let listed = CapabilityCatalog.listedOnly.first(where: { !$0.canAdd }) {
             library.selected = listed
             #expect(!library.canAdd && !library.add(listed))
             library.selected = library.items.first

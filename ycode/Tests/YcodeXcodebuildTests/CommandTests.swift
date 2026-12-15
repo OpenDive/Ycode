@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+import YcodeProject
 @testable import YcodeXcodebuild
 
 /// Expected texts come from specs/xcodebuild/ (black-box observations).
@@ -39,6 +40,28 @@ import Testing
         #expect(obj?["project"]?["targets"] as? [String] == ["Lib", "App"])
         #expect(r.out.contains("\"name\" : \"Multi\""))
         #expect(!r.out.contains("Command line invocation"))
+    }
+
+    /// A target without a scheme gets one even when the project has scheme
+    /// files (info-commands.md §2.1, observed 2026-12-15).
+    @Test func listAddsSchemesForTargetsWithoutOne() throws {
+        let proj = try writeMultiProject()
+        let dir = proj.deletingLastPathComponent().path
+        let list = runTool(["-list", "-json"], cwd: dir)
+        let auto = try JSONSerialization.jsonObject(with: Data(list.out.utf8)) as? [String: [String: Any]]
+        #expect(auto?["project"]?["schemes"] as? [String] == ["App", "Lib"])
+        // A shared scheme "Main" made for App: Lib keeps its own.
+        let app = try #require(try PBXProj(contentsOf: proj).targets.first { $0.string("name") == "App" })
+        let ref = "<BuildableReference BuildableIdentifier = \"primary\" BlueprintIdentifier = \"\(app.id)\" BuildableName = \"App\" "
+            + "BlueprintName = \"App\" ReferencedContainer = \"container:Multi.xcodeproj\"></BuildableReference>"
+        let main = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<Scheme version = \"1.7\"><BuildAction><BuildActionEntries><BuildActionEntry "
+            + "buildForRunning = \"YES\">\(ref)</BuildActionEntry></BuildActionEntries></BuildAction></Scheme>\n"
+        let schemes = proj.appendingPathComponent("xcshareddata/xcschemes")
+        try FileManager.default.createDirectory(at: schemes, withIntermediateDirectories: true)
+        try main.write(to: schemes.appendingPathComponent("Main.xcscheme"), atomically: true, encoding: .utf8)
+        let r = runTool(["-list", "-json"], cwd: dir)
+        let obj = try JSONSerialization.jsonObject(with: Data(r.out.utf8)) as? [String: [String: Any]]
+        #expect(obj?["project"]?["schemes"] as? [String] == ["Lib", "Main"])
     }
 
     @Test func containerErrors() throws {

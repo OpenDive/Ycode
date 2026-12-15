@@ -54,10 +54,13 @@ extension SourceEditorPainter {
                 layer.draw(t, at: CGPoint(x: x0 + pad, y: y + lh / 2), anchor: .leading)
             }
             if let m = e.message {
+                // B7-F14: the message wraps over the block's rows.
+                let lines = AuthorsColumn.messageLineLimit(blockLines: e.lineCount)
+                let box = CGRect(x: x0 + pad, y: y + lh, width: w - 2 * pad, height: lh * CGFloat(lines))
                 let mt = ctx.resolve(Text(verbatim: m).font(dimFont).foregroundStyle(dimColor))
                 ctx.drawLayer { layer in
-                    layer.clip(to: Path(CGRect(x: x0 + pad, y: y + lh, width: w - 2 * pad, height: lh)))
-                    layer.draw(mt, at: CGPoint(x: x0 + pad, y: y + lh * 1.5), anchor: .leading)
+                    layer.clip(to: Path(box))
+                    layer.draw(mt, in: box)
                 }
             }
         }

@@ -103,6 +103,8 @@ final class SourceEditorController {
     /// A double-click on a breakpoint opens its editor (DebugEditors.swift).
     var onGutterDoubleClick: ((Int) -> Void)?
     private var gutterPressCount = 1
+    /// What the last gutter click toggled (a double click puts it back).
+    var breakpointClicks = BreakpointGutterClicks()
     private var lastClick: (time: TimeInterval, point: CGPoint, count: Int)?
     private var dragStart: (range: Range<Int>, lines: Bool)?
     private var isPressed = false
@@ -130,6 +132,8 @@ final class SourceEditorController {
     private var seenTextRevision = -1
     /// Escape outside the buffer's own use (closes the find bar).
     var onEscape: () -> Bool = { false }
+    /// A jump-bar key (⌃1–⌃6) with its View ▸ Editor action (B7-F15).
+    var onJumpBarMenuKey: (String) -> Void = { _ in }
     /// The caret moved or the text changed (Quick Help follows; set by the view).
     var onActivity: (() -> Void)?
     /// A press in the editor (its pane takes focus; EditorPanes.swift).
@@ -492,9 +496,18 @@ final class SourceEditorController {
                 return
             }
         }
+        if gutterPressCount == 2, hasBreakpoint(line) {
+            // A double click: its first press enabled or disabled the
+            // breakpoint; put it back, then edit (B7-F14,
+            // `BreakpointGutterClicks`). A breakpoint the first press made
+            // stays as it is.
+            if breakpointClicks.doubleClicked(line: line) { onGutterClick?(line) }
+            onGutterDoubleClick?(line)
+            return
+        }
+        let had = hasBreakpoint(line)
         onGutterClick?(line)
-        // The double-click's second click restored what its first changed.
-        if gutterPressCount == 2, hasBreakpoint(line) { onGutterDoubleClick?(line) }
+        breakpointClicks.clicked(line: line, hadBreakpoint: had)
     }
 
     private func press(_ p: CGPoint, time: TimeInterval, shift: Bool) {
@@ -908,6 +921,13 @@ extension SourceEditorController {
         if p.modifiers.contains(.shift) { m.insert(.shift) }
         if p.modifiers.contains(.command) { m.insert(.primary) }
         if p.modifiers.contains(.option) { m.insert(.alt) }
+        // ⌃1–⌃6 are View ▸ Editor's jump-bar keys, never text (B7-F15, `JumpBarMenuKeys`).
+        if p.modifiers.contains(.control), !p.modifiers.contains(.command), !p.modifiers.contains(.option), !p.modifiers.contains(.shift) {
+            if case .character(let ch) = key, let a = JumpBarMenuKeys.action(key: String(ch).lowercased(), modifiers: .control) {
+                onJumpBarMenuKey(a)
+                return .handled
+            }
+        }
         if completion != nil, completionKey(key, m) { return .handled }
         if let c = EditorKeyBindings.command(key, m) {
             let done = perform(c, clipboard: (get: { NSPasteboard.general.string(forType: .string) },

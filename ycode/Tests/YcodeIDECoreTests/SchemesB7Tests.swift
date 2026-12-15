@@ -31,7 +31,8 @@ import YcodeWorkspace
         #expect(ManageSchemesModel.columns == ["Show", "Scheme", "Container", "Shared"])
         #expect(m.rows.map(\.name).contains("Parity"))
         let row = try #require(m.rows.first { $0.name == "Parity" })
-        #expect(row.isShown && !row.isShared && row.isAutocreated && row.container == "Parity.xcodeproj")
+        // Autocreated schemes are listed shared (B7-F15-SCHEME).
+        #expect(row.isShown && row.isShared && row.isAutocreated && row.container == "Parity.xcodeproj")
         m.filter = "zzz"
         #expect(m.rows.isEmpty)
         m.filter = "par"
@@ -42,11 +43,17 @@ import YcodeWorkspace
         let (dir, url, ws) = try project()
         defer { try? FileManager.default.removeItem(at: dir) }
         let m = ManageSchemesModel(model: ws, user: "tester")
+        // The automatic scheme is shared; Show writes only the plist.
         try m.setShown(false, name: "Parity")
         let plist = SchemeManagementFile.url(container: url, user: "tester")
-        #expect(SchemeManagementFile.state(SchemeManagementFile.read(plist), name: "Parity", shared: false).isShown == false)
+        #expect(SchemeManagementFile.state(SchemeManagementFile.read(plist), name: "Parity", shared: true).isShown == false)
+        #expect(!FileManager.default.fileExists(atPath: url.appendingPathComponent("xcshareddata/xcschemes/Parity.xcscheme").path))
         #expect(!m.visibleNames().contains("Parity"))
-        // Shared moves the file and keeps Show off under the shared key.
+        // Un-sharing writes the user's file and keeps Show off under its key.
+        try m.setShared(false, name: "Parity")
+        #expect(FileManager.default.fileExists(atPath: Scheme.fileURL(container: url, name: "Parity", shared: false, user: "tester").path))
+        #expect(SchemeManagementFile.state(SchemeManagementFile.read(plist), name: "Parity", shared: false).isShown == false)
+        // Shared moves it back.
         try m.setShared(true, name: "Parity")
         #expect(FileManager.default.fileExists(atPath: url.appendingPathComponent("xcshareddata/xcschemes/Parity.xcscheme").path))
         #expect(SchemeManagementFile.state(SchemeManagementFile.read(plist), name: "Parity", shared: true).isShown == false)
@@ -69,7 +76,7 @@ import YcodeWorkspace
         // No selection: only Import... (observed).
         #expect(ManageSchemesModel.Action.allCases.filter(m.isEnabled) == [.importScheme])
         m.selection = m.rows.firstIndex { $0.name == "Parity" }
-        #expect(Set(ManageSchemesModel.Action.allCases.filter(m.isEnabled)) == [.hide, .share, .duplicate, .importScheme])
+        #expect(Set(ManageSchemesModel.Action.allCases.filter(m.isEnabled)) == [.hide, .unshare, .duplicate, .importScheme])
         try m.perform(.hide)
         #expect(!m.visibleNames().contains("Parity"))
         m.selection = m.rows.firstIndex { $0.name == "Parity" }
@@ -78,8 +85,12 @@ import YcodeWorkspace
         #expect(m.visibleNames().contains("Parity"))
         #expect(ManageSchemesModel.containerTitle("Parity.xcodeproj") == "Parity project")
         #expect(ManageSchemesModel.containerTitle("All.xcworkspace") == "All workspace")
-        // Import...: a copy under a free name, byte for byte the source.
-        let source = try #require(m.selectedScheme?.url)
+        // Import...: a copy under a free name, byte for byte the source
+        // (the automatic scheme, saved elsewhere).
+        var exported = try #require(m.selectedScheme)
+        let source = dir.appendingPathComponent("export/Parity.xcscheme")
+        exported.url = source
+        try exported.save()
         let bytes = try String(contentsOf: source, encoding: .utf8)
         let imported = try #require(try m.importScheme(from: source))
         #expect(imported.name == "Parity 2" && m.selectedScheme?.name == "Parity 2")
