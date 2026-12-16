@@ -22,10 +22,12 @@ let package = Package(
     ],
     targets: [
         // Sources/YcodeSigning is a symbolic link to ycode/Sources/YcodeSigning
-        // (Foundation only): the signing logic is tested in the Ycode package.
-        .target(name: "YcodeSigning"),
+        // (Foundation and YcodeSubprocess): the signing logic is tested in the Ycode package.
+        .target(name: "YcodeSigning", dependencies: ["YcodeSubprocess"]),
         // Sources/YcodeRelease is a link to ycode/Sources/YcodeRelease, the release's version.
-        .target(name: "YcodeRelease"),
+        .target(name: "YcodeRelease", dependencies: ["YcodeSubprocess"]),
+        // Sources/YcodeSubprocess is a link to ycode/Sources/YcodeSubprocess, which both of them use.
+        .target(name: "YcodeSubprocess"),
         .executableTarget(name: "ycode-swb", dependencies: [.product(name: "SwiftBuild", package: "swift-build"), "YcodeSigning", "YcodeRelease"]),
     ]
 )
