@@ -73,9 +73,11 @@ enum AppleAnswer {
         return short(raw)
     }
 
-    /// At most 160 characters, with token-like runs hidden.
+    /// At most 160 characters, with token-like runs hidden (before the cut, so a
+    /// secret is never left in part).
     static func short(_ raw: String) -> String {
-        AnisetteCheck.redact(raw.count > 160 ? String(raw.prefix(157)) + "…" : raw)
+        let text = AnisetteCheck.redact(raw)
+        return text.count > 160 ? String(text.prefix(157)) + "…" : text
     }
 
     /// "Apple answered 403: Could not connect to iCloud" (or without the reason).

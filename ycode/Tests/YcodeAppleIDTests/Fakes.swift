@@ -391,6 +391,10 @@ final class FakeAnisetteServer: @unchecked Sendable {
     var getHeaders = 0
     var messages: [String] = []
     var grandSlamMid: [String] = []
+    /// The provisioning session answers its second message with an error result carrying this message.
+    var sessionError: String?
+    /// The provisioning session's socket closes with this reason on its first receive.
+    var closeReason: String?
 
     func handle(_ r: SeenRequest) throws -> (Int, Data) {
         try lock.withLock {
@@ -416,6 +420,7 @@ final class FakeAnisetteServer: @unchecked Sendable {
             if let text { messages.append(text) }
             switch messages.count {
             case 0: return #"{"result":"GiveIdentifier"}"#
+            case 1 where sessionError != nil: return String(decoding: FakeNetwork.json(["result": "ProvisioningError", "message": sessionError!]), as: UTF8.self)
             case 1: return #"{"result":"GiveStartProvisioningData"}"#
             case 2: return #"{"result":"GiveEndProvisioningData","cpim":"\#(Data("CPIM".utf8).base64EncodedString())"}"#
             case 3:
@@ -435,7 +440,10 @@ final class FakeSocket: AppleIDWebSocket, @unchecked Sendable {
         pending = server.reply(to: nil)
     }
     func send(text: String) async throws { pending = server.reply(to: text) }
-    func receive() async throws -> Data { Data((pending ?? "{}").utf8) }
+    func receive() async throws -> Data {
+        if let reason = server.lock.withLock({ server.closeReason }) { throw WebSocketError.closed(code: 1011, reason: reason) }
+        return Data((pending ?? "{}").utf8)
+    }
     func close() {}
 }
 

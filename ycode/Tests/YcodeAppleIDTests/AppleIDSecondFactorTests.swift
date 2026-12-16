@@ -432,6 +432,51 @@ import FoundationNetworking
         #expect(lines.all.last == "ycode appleid: sign-in failed: Apple's server answered 503 (busy or refused). Try again later.")
         #expect(!lines.all.contains { $0.contains("sign-in failed") && $0.contains("https://") })
     }
+
+    /// Spec §2: text a server controls (Apple's em, an anisette server's error message, a
+    /// WebSocket close reason) never brings a code, token or anisette value into the sign-in
+    /// log or the anisette check; Apple's error codes and HTTP statuses stay.
+    @Test func reflectedSecretsAreRedacted() async throws {
+        let secrets = ["482913", "9f86d081884c7d65", "AAAABQAAABAxNzEwNjE3Ng=="]
+        let reflected = "code \(secrets[0]) token \(secrets[1]) md \(secrets[2])"
+        let refusal = FakeNetwork.plist(["Response": ["Status": ["ec": -29003, "em": "Refused: " + reflected]]])
+        let anisette: [(FakeAnisetteServer) -> Void] = [{ $0.sessionError = reflected }, { $0.closeReason = reflected }]
+        var logs: [String] = []
+        var checks: [String] = []
+        for index in 0..<4 {
+            let (m, gs, dir) = Self.model()
+            defer { try? FileManager.default.removeItem(at: dir) }
+            let net = try #require(m.accounts.transport as? FakeNetwork)
+            switch index {
+            case 0: net.provisioningRefusal = (401, refusal)
+            case 1, 2: anisette[index - 1](net.anisetteServer!)
+            default: gs.afterCodeStatus = 503
+            }
+            let lines = AppleIDLogTests.Lines()
+            await AppleIDLog.$capture.withValue({ lines.add($0) }) {
+                await m.signIn()
+                m.code = "123456"
+                await m.submitCode()
+            }
+            #expect(m.stage == .credentials && lines.all.last?.contains("sign-in failed: ") == true, "\(lines.all)")
+            logs.append(lines.all.joined(separator: "\n"))
+            if index < 3 {
+                let server = try #require(net.anisetteServer)
+                server.lock.withLock { server.messages = [] } // a new provisioning session
+                let report = await AnisetteCheck.run(server: URL(string: "https://anisette.test")!, network: net, state: MemoryAnisetteState(),
+                                                     saved: false, stateNote: "memory", verbose: true)
+                checks.append(AnisetteCheck.text(report).joined(separator: "\n"))
+            }
+        }
+        for text in logs + checks {
+            for secret in secrets { #expect(!text.contains(secret), "\(text)") }
+        }
+        #expect(logs[0].contains("Status ec -29003") && logs[0].contains("sign-in failed: Provisioning with the anisette server failed: gsa.apple.com answered 401 (-29003: Refused: code <redacted>"))
+        #expect(checks[0].contains("Status ec -29003") && checks[0].contains("answered 401 (-29003: Refused: code <redacted> token <redacted> md <redacted>)"))
+        #expect(logs[1].contains("the server answered ProvisioningError: code <redacted> token <redacted> md <redacted>"))
+        #expect(checks[2].contains("closed the WebSocket (1011): code <redacted>"))
+        #expect(logs[3].contains(" → 503 in ") && logs[3].hasSuffix("sign-in failed: Apple's server answered 503 (busy or refused). Try again later."))
+    }
 }
 
 /// B7-F15 owner decisions: the macOS-based server in the field, a warning for known

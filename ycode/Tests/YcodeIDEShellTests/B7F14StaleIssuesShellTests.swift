@@ -161,4 +161,30 @@ final class B7F14FakeServer: DAPTransport, @unchecked Sendable {
         #expect(await poll { !m.allIssues.contains { $0.file == main } }, "\(m.allIssues.map(\.message))")
         #expect(m.editorIssues.isEmpty)
     }
+
+    /// After ordinary edits (v2, v3), a late answer for v2 is dropped: it neither
+    /// shows its error nor marks the file checked; v3's answer is taken.
+    @Test func aLateAnswerForAnEditedTextIsDropped() async throws {
+        let pkg = try TempPackage()
+        defer { pkg.remove() }
+        let main = URL(fileURLWithPath: pkg.path("Sources/Demo/main.swift"))
+        let other = URL(fileURLWithPath: pkg.path("Sources/Demo/other.swift"))
+        let server = B7F14FakeServer()
+        let service = try await LanguageService(transport: server, root: pkg.url)
+        service.open(main, text: "print(1)\n")
+        service.open(other, text: "print(2)\n")
+        service.change(main, text: "print(1)\noops()\n")
+        service.change(main, text: "print(1)\n")
+        #expect(await poll { server.version(main.path) == 3 })
+        server.publish(main.path, errorsAt: [1], version: 2)
+        // An answer without a version for another file, after it: once it is in, v2's was read.
+        server.publish(other.path, errorsAt: [], version: nil)
+        #expect(await poll { service.checkedPaths.contains(other.standardizedFileURL.path) })
+        let path = main.standardizedFileURL.path
+        #expect(service.liveDiagnostics[path] == nil && !service.checkedPaths.contains(path))
+        server.publish(main.path, errorsAt: [], version: 3)
+        #expect(await poll { service.checkedPaths.contains(path) })
+        #expect(service.liveDiagnostics[path]?.isEmpty == true)
+        await service.stop()
+    }
 }

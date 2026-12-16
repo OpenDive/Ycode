@@ -71,9 +71,9 @@ public final class LanguageService {
                     continue
                 }
                 guard n.method == "textDocument/publishDiagnostics", let (url, d) = LSPDiagnostic.published(n.params) else { continue }
-                // Diagnostics of a text older than a reload from disk describe
-                // text that is gone (B7-F14, bug 5).
-                if let v = n.params["version"]?.int, let floor = self?.reloadedVersions[url.standardizedFileURL.path], v < floor { continue }
+                // Diagnostics of a text older than the last one sent (an edit, or a
+                // reload from disk) describe text that is gone (B7-F14, bug 5).
+                if let v = n.params["version"]?.int, self?.isStale(url, version: v) == true { continue }
                 self?.publish(url: url, d)
             }
         }
@@ -244,6 +244,16 @@ public final class LanguageService {
     /// Per path, the version a reload from disk sent: older diagnostics are
     /// dropped.
     private(set) var reloadedVersions: [String: Int] = [:]
+
+    /// Whether diagnostics for `version` of `url` describe an older text than
+    /// the last one sent, or one older than a reload from disk. Compared by
+    /// standardized path, as the server may spell the URL differently.
+    private func isStale(_ url: URL, version: Int) -> Bool {
+        let path = url.standardizedFileURL.path
+        if let floor = reloadedVersions[path], version < floor { return true }
+        guard let sent = versions.first(where: { $0.key.standardizedFileURL.path == path })?.value else { return false }
+        return version < sent
+    }
 
     /// The file was read again from disk (a git checkout or revert outside
     /// Ycode, File ▸ Revert to Saved): the live issues of its old text go

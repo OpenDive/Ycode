@@ -271,10 +271,19 @@ public enum AnisetteCheck {
         }
     }
 
-    /// Long runs of token-like characters (base64, hex) in a message, replaced.
+    /// Server-supplied text with anything that may be a secret replaced: runs of
+    /// token-like characters (base64, hex) of 24 or more, or of 16 or more with a
+    /// digit in them, and runs of 6 or more digits (a reflected code). Error codes
+    /// and statuses (-29003, 503) are 5 digits or fewer and stay.
     static func redact(_ text: String) -> String {
-        guard let re = try? NSRegularExpression(pattern: "[A-Za-z0-9+/=_-]{24,}") else { return text }
-        return re.stringByReplacingMatches(in: text, range: NSRange(text.startIndex..., in: text), withTemplate: "<redacted>")
+        guard let tokens = try? NSRegularExpression(pattern: "[A-Za-z0-9+/=_-]{16,}"),
+              let digits = try? NSRegularExpression(pattern: "[0-9]{6,}") else { return text }
+        var out = text
+        for m in tokens.matches(in: text, range: NSRange(text.startIndex..., in: text)).reversed() {
+            guard let r = Range(m.range, in: out) else { continue }
+            if out[r].count >= 24 || out[r].contains(where: \.isNumber) { out.replaceSubrange(r, with: "<redacted>") }
+        }
+        return digits.stringByReplacingMatches(in: out, range: NSRange(out.startIndex..., in: out), withTemplate: "<redacted>")
     }
 
     /// Runs every stage against `server`. Provisioning is skipped (and said
@@ -311,7 +320,7 @@ public enum AnisetteCheck {
         }
         func fail(_ stage: AnisetteStage, _ error: Error, _ code: Int32) -> AnisetteCheckReport {
             record(stage, .failed)
-            report.error = message(error)
+            report.error = redact(message(error))
             report.exitCode = code
             report.totalMilliseconds = ms(clock.now - start)
             return report

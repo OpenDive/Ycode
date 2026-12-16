@@ -257,7 +257,7 @@ public final class AppleIDSignInModel {
         do {
             try await finish(try await s.sendTextMessage())
         } catch {
-            AppleIDLog.line("text message failed: " + AppleIDErrorText.message(for: error).replacingOccurrences(of: "\n", with: " "))
+            AppleIDLog.line("text message failed: " + AnisetteCheck.redact(AppleIDErrorText.message(for: error).replacingOccurrences(of: "\n", with: " ")))
             code = ""
             let refused = await s.textRefused
             let suggest = suggestsServer(for: error) || (canSuggestServer && refused)
@@ -300,7 +300,7 @@ public final class AppleIDSignInModel {
             } catch {
                 // Signed in, but the teams could not be read: keep the account and say why in the log
                 // (`ycode appleid teams` reads them again).
-                AppleIDLog.line("teams not read: " + AppleIDErrorText.message(for: error).replacingOccurrences(of: "\n", with: " "))
+                AppleIDLog.line("teams not read: " + AnisetteCheck.redact(AppleIDErrorText.message(for: error).replacingOccurrences(of: "\n", with: " ")))
                 account = accounts.account(credentials.appleID)
             }
             set(.finished(credentials.appleID))
@@ -311,7 +311,7 @@ public final class AppleIDSignInModel {
     /// on one line; the failed request's own line above it has its URL and status.
     public func fail(_ error: Error) {
         let message = AppleIDErrorText.message(for: error)
-        AppleIDLog.line("sign-in failed: " + message.replacingOccurrences(of: "\n", with: " "))
+        AppleIDLog.line("sign-in failed: " + AnisetteCheck.redact(message.replacingOccurrences(of: "\n", with: " ")))
         session = nil
         password = ""
         let suggest = suggestsServer(for: error)
