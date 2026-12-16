@@ -81,7 +81,7 @@ extension ShellDriver {
         await click("scm commit")
         await waitIdle()
         await shot("committed")
-        // Integrate ▸ Commit…: the sheet for what is left.
+        // Integrate ▸ Commit…: commit mode for what is left (P-133).
         if !scm.snapshot.changes.isEmpty {
             await clickText("Integrate", inPopup: false)
             await shot("integrate-menu")
@@ -89,18 +89,12 @@ extension ShellDriver {
             await pause(0.3)
             w.perform(.scmCommit)
             await pause(0.5)
-            if frame("commit sheet message") != nil { await click("commit sheet message") }
             OpenViewsAutomation.type("Commit the rest")
-            await shot("commit-sheet")
-            await click("commit sheet commit")
+            await shot("commit-mode")
+            if !scm.message.hasSuffix("Commit the rest") { scm.message = "Commit the rest" }
+            await click("scm commit")
             await waitIdle()
-            if scm.commitSheet != nil {
-                // The pointer missed the sheet: commit through the model.
-                scm.commitSheet?.message = "Commit the rest"
-                scm.commitSheetFiles()
-                await waitIdle()
-            }
-            await shot("after-commit-sheet")
+            await shot("after-commit-mode")
         }
         // Repositories, a new branch, its context menu.
         await click("scm mode 1")

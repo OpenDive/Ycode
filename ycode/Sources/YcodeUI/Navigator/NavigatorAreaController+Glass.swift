@@ -122,6 +122,7 @@ extension NavigatorAreaController {
         } else {
             setOutlineInsets(NSEdgeInsets(top: Self.clipToFirstRow - pad, left: 0, bottom: 0, right: 0))
         }
+        updateBottomEdgeFade()   // B7-F15: rows fade out under the filter capsule (+EdgeFade.swift)
     }
 
     /// The scroll bar's track ends: 3 below the selector capsule, 11 above

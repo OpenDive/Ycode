@@ -41,11 +41,14 @@ public enum TestHostProtocol {
             public var module: String
             public var only: [String]
             public var skip: [String]
-            public init(path: String, module: String, only: [String] = [], skip: [String] = []) {
+            /// A UI test bundle: the agent installs Ycode's UI automation first.
+            public var ui = false
+            public init(path: String, module: String, only: [String] = [], skip: [String] = [], ui: Bool = false) {
                 self.path = path
                 self.module = module
                 self.only = only
                 self.skip = skip
+                self.ui = ui
             }
         }
         public var session: String
@@ -62,7 +65,11 @@ public enum TestHostProtocol {
         public var json: String {
             var o: [String: Any] = [
                 "session": session, "launchTimeout": launchTimeout,
-                "bundles": bundles.map { ["path": $0.path, "module": $0.module, "only": $0.only, "skip": $0.skip] as [String: Any] },
+                "bundles": bundles.map { b -> [String: Any] in
+                    var o: [String: Any] = ["path": b.path, "module": b.module, "only": b.only, "skip": b.skip]
+                    if b.ui { o["ui"] = true }
+                    return o
+                },
             ]
             if let r = repetition, r.mode != .none { o["repetition"] = ["mode": r.mode.rawValue, "count": r.count] }
             let data = (try? JSONSerialization.data(withJSONObject: o, options: [.sortedKeys])) ?? Data("{}".utf8)
@@ -279,6 +286,7 @@ extension TestActions {
         p.environment = environment
         p.currentDirectoryURL = URL(fileURLWithPath: exe).deletingLastPathComponent()
         let pipe: SpawnPipe
+        let exited = ProcessExit(of: p)
         do {
             pipe = try SpawnPipe(childReads: false)
             p.standardOutput = pipe.childEnd
@@ -314,7 +322,7 @@ extension TestActions {
         }
         watchdog.start()
         readLines(pipe.fileHandleForReading, into: collector.feed)
-        p.waitUntilExit()
+        exited.wait()
         return verdict.value ?? .exited(p.terminationStatus)
     }
 

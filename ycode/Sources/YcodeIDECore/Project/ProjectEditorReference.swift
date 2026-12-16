@@ -106,6 +106,8 @@ extension ProjectEditorModel {
         public var certificate: String
         /// Status lines; a warning pair when no team is set.
         public var status: [String]
+        /// The status is an error (red; B7-SIGNBUILD's resolver status), not a warning.
+        public var statusIsError = false
     }
 
     /// One box per platform the target supports.
@@ -139,7 +141,7 @@ extension ProjectEditorModel {
     /// The capability library's footer error, when no team is set.
     public func capabilityLibraryError(target: String, configuration: String) -> [String]? {
         resolve(target: target, configuration: configuration)?.settings["DEVELOPMENT_TEAM"].isEmpty ?? true
-            ? ["Error Loading Capabilities", "No development team is set. Select a team in the Signing & Capabilities editor."] : nil
+            ? [CapabilityCatalog.noTeamBannerTitle, CapabilityCatalog.noTeamBannerText] : nil
     }
 
     /// The library list: alphabetical, filtered by name.
@@ -183,14 +185,13 @@ extension ProjectEditorModel {
 
     /// "Custom iOS Target Properties" etc.
     public func infoSectionTitle(target: String, configuration: String) -> String {
-        "Custom \(supportedDestinations(target: target, configuration: configuration).first?.sdk ?? "macOS") Target Properties"
+        infoTableTitle(target: target, configuration: configuration)
     }
 
     /// The collapsed sections below the table, with their counts.
     public func infoTypeSections(target: String, configuration: String) -> [String] {
         let dict = infoDictionary(target: target, configuration: configuration)
-        return [("Document Types", "CFBundleDocumentTypes"), ("Exported Type Identifiers", "UTExportedTypeDeclarations"),
-                ("Imported Type Identifiers", "UTImportedTypeDeclarations"), ("URL Types", "CFBundleURLTypes")].map { title, key in
+        return infoTypeKeys(target: target, configuration: configuration).map { title, key in
             let n: Int = if case .array(let a)? = dict.first(where: { $0.key == key })?.value { a.count } else { 0 }
             return "\(title) (\(n))"
         }
@@ -280,16 +281,20 @@ extension ProjectEditorModel {
             if let i = entries.firstIndex(where: { $0.key == e.key }) { entries[i] = e } else { entries.append(e) }
         }
         let generated = generatesInfoPlist(target: target, configuration: configuration)
+        let platform = supportedDestinations(target: target, configuration: configuration).first?.sdk ?? "macOS"
         if generated {
             let ios = supportedDestinations(target: target, configuration: configuration).contains { $0.sdk == "iOS" }
             for g in Self.generatedInfoKeys where ios || g.key != "LSRequiresIPhoneOS" { put(.init(key: g.key, value: g.value)) }
+            // A Mac app's generated Info.plist names its minimum system.
+            if platform == "macOS" { put(.init(key: "LSMinimumSystemVersion", value: .string("$(MACOSX_DEPLOYMENT_TARGET)"))) }
             for n in r.settings.names where n.hasPrefix("INFOPLIST_KEY_") {
                 if let e = Self.generatedInfoEntry(setting: n, definition: definition(n, in: r.settings) ?? r.settings[n]) { put(e) }
             }
         }
         for e in infoDictionary(target: target, configuration: configuration) { put(e) }
         if generated {
-            let rank = Dictionary(uniqueKeysWithValues: Self.infoKeyOrder.enumerated().map { ($1, $0) })
+            let order = Self.infoKeyOrderByPlatform[platform] ?? Self.infoKeyOrder
+            let rank = Dictionary(uniqueKeysWithValues: order.enumerated().map { ($1, $0) })
             entries = entries.enumerated().sorted { a, b in
                 (rank[a.element.key] ?? Int.max, a.offset) < (rank[b.element.key] ?? Int.max, b.offset)
             }.map(\.element)
@@ -332,9 +337,8 @@ extension ProjectEditorModel {
         ("Swift Compiler - Language", [("SWIFT_VERSION", "Swift Language Version")]),
     ]
 
-    public static var settingTitles: [String: String] {
-        Dictionary(basicSections.flatMap(\.settings).map { ($0.name, $0.title) }, uniquingKeysWith: { a, _ in a })
-    }
+    /// Every setting title the tab knows (`BuildSettingsCatalog`).
+    public static var settingTitles: [String: String] { BuildSettingsCatalog.titles }
 
     public struct SettingSection: Equatable, Sendable {
         public var title: String
@@ -348,10 +352,11 @@ extension ProjectEditorModel {
     /// Basic view sections; User-Defined lists customized settings with no
     /// known title, by raw name.
     public func basicSettingSections(target: String?, configuration: String) -> [SettingSection] {
-        var out = Self.basicSections.map { SettingSection(title: $0.section, names: $0.settings.map(\.name)) }
+        let platform = settingsPlatform(target: target, configuration: configuration)
+        var out = BuildSettingsCatalog.basicSections(platform: platform).map { SettingSection(title: $0.section, names: $0.settings.map(\.name)) }
         guard let s = resolve(target: target, configuration: configuration)?.settings else { return out }
         let levels = target == nil ? Set(["project"]) : Set(["target", "project"])
-        let titled = Set(Self.settingTitles.keys)
+        let titled = Set(Self.settingTitles.keys).union(BuildSettingsCatalog.basicSections(platform: platform).flatMap(\.settings).map(\.name))
         let user = s.names.filter { s.isAssigned($0, inLevels: levels) && !titled.contains($0) && !Self.knownSettingNames.contains($0) }.sorted()
         if !user.isEmpty { out.append(SettingSection(title: "User-Defined", names: user)) }
         return out
@@ -377,9 +382,12 @@ extension ProjectEditorModel {
         return s.isAssigned(name, inLevels: target == nil ? ["project", "project-xcconfig"] : ["target", "target-xcconfig"])
     }
 
-    /// Levels view column titles: Setting | Resolved | target | project | platform default.
+    /// Levels view column titles: Setting | Resolved | target | project
+    /// (P-101: no platform-default column unless
+    /// `BuildSettingsTable.showsPlatformDefaultColumn`).
     public func levelsColumnTitles(target: String?) -> [String] {
-        ["Setting", "Resolved"] + (target.map { [$0] } ?? []) + [projectName, Self.platformDefaultTitle(proj: proj, target: target, model: self)]
+        ["Setting", "Resolved"] + (target.map { [$0] } ?? []) + [projectName]
+            + (BuildSettingsTable.showsPlatformDefaultColumn ? [Self.platformDefaultTitle(proj: proj, target: target, model: self)] : [])
     }
 
     static func platformDefaultTitle(proj: PBXProj, target: String?, model: ProjectEditorModel) -> String {
@@ -452,13 +460,13 @@ extension ProjectEditorModel {
     }
 
     /// The Build Phases "+" menu. Kinds that exist once per target are
-    /// disabled when present; Headers applies only to library/framework
-    /// targets; Carbon resources never apply to modern targets.
+    /// disabled when present; New Headers Phase is enabled for every
+    /// target that has none (P-104: the reference enables it for an app);
+    /// Carbon resources never apply to modern targets.
     public func addPhaseMenu(target name: String) -> [PhaseMenuItem] {
         let t = target(named: name)
         let present = Set((t.map { proj.buildPhases(ofTarget: $0.id) } ?? []).map(\.isa))
-        let type = t?.string("productType") ?? ""
-        let headersApply = type.contains("framework") || type.contains("library")
+        let headersApply = t != nil
         return [
             PhaseMenuItem(title: "New Copy Files Phase", isa: "PBXCopyFilesBuildPhase", enabled: true, separatorAfter: false),
             PhaseMenuItem(title: "New Run Script Phase", isa: "PBXShellScriptBuildPhase", enabled: true, separatorAfter: true),

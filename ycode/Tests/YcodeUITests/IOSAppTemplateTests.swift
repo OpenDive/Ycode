@@ -4,6 +4,7 @@ import Testing
 @testable import YcodeIDECore
 import YcodePlist
 import YcodeProject
+import YcodeSubprocess
 @testable import YcodeUI
 
 @MainActor
@@ -64,9 +65,10 @@ import YcodeProject
         let pipe = Pipe()
         p.standardOutput = pipe
         p.standardError = pipe
+        let pExit = ProcessExit(of: p)
         guard (try? p.run()) != nil else { return nil }
         let data = pipe.fileHandleForReading.readDataToEndOfFile()
-        p.waitUntilExit()
+        pExit.wait()
         return (p.terminationStatus, String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines))
     }
 }

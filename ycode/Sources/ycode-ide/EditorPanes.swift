@@ -73,6 +73,7 @@ struct EditorPaneView: View {
         let c = ShellColors(colorScheme)
         VStack(spacing: 0) {
             JumpBar(model: model, pane: closable ? pane : nil, isActive: focused || !closable, closable: closable)
+                .overlay(alignment: .trailing) { if model.isAssistantPane(pane) { AssistantModeMenu(model: model).padding(.trailing, 70) } }   // P-067
             JumpBarRule()
             if focused, model.editor != nil {
                 EditorFindBarSlot(model: model)   // EditorBars.swift: slides (P-079)
@@ -97,7 +98,9 @@ struct EditorPaneView: View {
 
     /// The focused pane: the window's document.
     @ViewBuilder func focusedContent(palette: SourcePalette, prefs: Int, colors c: ShellColors) -> some View {
-        if let doc = model.document {
+        if let disassembly = model.debug.disassemblyDocument {
+            DisassemblyEditor(model: model, pane: pane, document: disassembly, palette: palette, prefs: prefs)   // P-130
+        } else if let doc = model.document {
             if let s = model.structuredEditor, s.path == doc.path {
                 StructuredEditorView(model: model, editor: s)
             } else if let image = model.imagePath {
@@ -112,6 +115,7 @@ struct EditorPaneView: View {
                     SourcePaneText(model: model, pane: pane, controller: controller, palette: palette, prefs: prefs, focused: true)
                         .overlay { InlineRenameLayer(model: model, controller: controller, palette: palette) }   // P-084
                         .overlay { QuickHelpPopoverLayer(model: model, controller: controller) }
+                        .overlay { DataTipLayer(model: model, controller: controller) }   // P-124 (DataTipView.swift)
                 }
             }
         } else {
@@ -139,6 +143,7 @@ struct EditorPaneView: View {
         case .text(let d):
             let controller = PaneControllers.controller(pane: pane.id, document: d, focused: false)
             SourcePaneText(model: model, pane: pane, controller: controller, palette: palette, prefs: prefs, focused: false)
+                .overlay { DataTipLayer(model: model, controller: controller) }   // P-124: every pane (DataTipView.swift)
         case .image(let path):
             ImageEditorView(path: path, palette: palette)
                 .id(path)
@@ -147,6 +152,11 @@ struct EditorPaneView: View {
         case .message(let m):
             Text(verbatim: m).font(Font.system(size: 15)).foregroundStyle(c.secondaryLabel)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .contentShape(Rectangle())
+                .onTapGesture { model.focusPane(pane.id) }
+        case .none where model.isAssistantPane(pane):
+            // An assistant with nothing to show (P-067), as the AppKit assistant's.
+            NoEditorPlaceholder(shown: true, colors: c)
                 .contentShape(Rectangle())
                 .onTapGesture { model.focusPane(pane.id) }
         case .none:

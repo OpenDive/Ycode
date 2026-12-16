@@ -66,10 +66,13 @@ private let ycodeDir = URL(fileURLWithPath: #filePath).deletingLastPathComponent
         defer { w.orderOut(nil) }
         let lib = pe.capabilityLibrary()
         let panel = try #require(libraryPanel(w))
-        let row = try #require(lib.items.firstIndex(of: .hardenedRuntime))
+        // The App target is iOS: the reference's iOS list has no Hardened
+        // Runtime (workflows-observed.md §5), so add Background Modes.
+        #expect(!lib.items.contains { $0.name == Capability.hardenedRuntime.rawValue })
+        let row = try #require(lib.items.firstIndex { $0.name == "Background Modes" })
         lib.table.selectRowIndexes([row], byExtendingSelection: false)
         _ = lib.table.target?.perform(lib.table.doubleAction, with: lib.table)
-        #expect(pe.model.capabilities(target: "App", configuration: "Debug").contains(.hardenedRuntime))
+        #expect(pe.model.presentCapabilities(target: "App", configuration: "Debug").map(\.name).contains("Background Modes"))
         #expect(!panel.isVisible)
     }
 

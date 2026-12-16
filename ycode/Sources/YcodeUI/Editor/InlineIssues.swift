@@ -91,7 +91,12 @@ extension SourceTextView {
     /// the text's end; a warning's straight underline, an error's dotted
     /// one; the message right-aligned at the text's end in a brighter band
     /// that starts with the severity's filled icon tile.
-    func drawIssueAnnotations(in rect: NSRect) {
+    /// `boxes` false: the row tint, the underline and the minimized icon,
+    /// drawn under the text (`drawBackground`). `boxes` true: the
+    /// annotation's box, drawn opaque above the text by
+    /// `IssueAnnotationOverlay` (B7-F15, item 1), so code under it on its
+    /// line is hidden, never shown through it.
+    func drawIssueAnnotations(in rect: NSRect, boxes: Bool = false) {
         guard showsIssues else { return }
         let ns = string as NSString
         let dark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
@@ -99,9 +104,12 @@ extension SourceTextView {
         for (line, list) in issues {
             guard let first = InlineIssueLayout.primary(list), let r = lineRect(line), r.intersects(rect) else { continue }
             let error = first.severity == .error
+            // A failed test's line (P-118): its own band and annotation.
+            let failed = error && testFailureMessages.contains(first.message)
             let color = InlineIssueLayout.color(first.severity, stale: issuesStale)
             // Issue presentation ▸ Show Minimized: the icon alone, at the line's right end.
             if displayState.minimizedIssues {
+                if boxes { continue }
                 let size: CGFloat = 12
                 if let img = NSImage(systemSymbolName: InlineIssueLayout.symbolName(first.severity), accessibilityDescription: first.severity.rawValue) {
                     let tinted = img.withSymbolConfiguration(.init(paletteColors: [color])) ?? img
@@ -109,12 +117,14 @@ extension SourceTextView {
                 }
                 continue
             }
-            let row = NSRect(x: 0, y: r.minY, width: end, height: Theme.lineHeight)
-            InlineIssueLayout.tint(first.severity, stale: issuesStale, dark: dark).setFill()
-            row.fill()
+            if !boxes {
+                let row = NSRect(x: 0, y: r.minY, width: end, height: Theme.lineHeight)
+                InlineIssueLayout.tint(first.severity, stale: issuesStale, dark: dark, testFailure: failed).setFill()
+                row.fill()
+            }
 
             // The underline under the offending range.
-            if let lr = lineIndex.range(ofLine: line),
+            if !boxes, let lr = lineIndex.range(ofLine: line),
                let u = InlineIssueLayout.underlineRange(column: first.location?.column ?? 0, lineRange: lr, in: ns) {
                 color.setFill()
                 let t = CGFloat(EditorAnnotationLook.underlineThickness)
@@ -135,8 +145,10 @@ extension SourceTextView {
             }
 
             // The band: tile, message, right-aligned at the text's end.
+            guard boxes else { continue }
             let font = NSFont.systemFont(ofSize: CGFloat(EditorAnnotationLook.messageFontSize))
-            let attrs: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: issuesStale ? NSColor.secondaryLabelColor : Theme.textColor]
+            let ink = failed ? EditorAnnotationLook.testFailureText(dark: dark).map { NSColor(editorHex: $0) } : nil
+            let attrs: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: issuesStale ? NSColor.secondaryLabelColor : ink ?? Theme.textColor]
             let textEnd = lineIndex.range(ofLine: line).flatMap { lr -> CGFloat? in
                 var e = NSMaxRange(lr)
                 while e > lr.location, [10, 13].contains(ns.character(at: e - 1)) { e -= 1 }
@@ -153,13 +165,25 @@ extension SourceTextView {
             let boxW = pad + tile + (msg.isEmpty ? 0 : gap + size.width) + pad
             let box = NSRect(x: max(textEnd + 16, bandEnd - boxW), y: r.minY, width: boxW, height: Theme.lineHeight)
             guard box.maxX <= bandEnd + 0.5 else { continue }
-            InlineIssueLayout.band(first.severity, stale: issuesStale, dark: dark).setFill()
-            box.fill()
+            // Opaque: the editor's background first, so a translucent band
+            // colour (stale, note) still hides the code under the box.
+            EditorVeil.opaqueFill.setFill()
+            box.fill(using: .copy)
+            InlineIssueLayout.band(first.severity, stale: issuesStale, dark: dark, testFailure: failed).setFill()
+            box.fill(using: .sourceOver)
+            if failed, !issuesStale, let divider = EditorAnnotationLook.testFailureDivider(dark: dark) {
+                NSColor(editorHex: divider).setFill()
+                NSRect(x: box.minX, y: box.minY, width: 1, height: box.height).fill()
+            }
             let tileRect = NSRect(x: box.minX + pad, y: box.midY - tile / 2, width: tile, height: tile)
             let corner = CGFloat(EditorAnnotationLook.tileCorner)
-            InlineIssueLayout.tile(first.severity, stale: issuesStale, dark: dark).setFill()
-            NSBezierPath(roundedRect: tileRect, xRadius: corner, yRadius: corner).fill()
-            if let img = NSImage(systemSymbolName: InlineIssueLayout.symbolName(first.severity), accessibilityDescription: first.severity.rawValue) {
+            if failed && !issuesStale {
+                InlineIssueLayout.drawTestFailureIcon(in: tileRect, dark: dark)
+            } else {
+                InlineIssueLayout.tile(first.severity, stale: issuesStale, dark: dark).setFill()
+                NSBezierPath(roundedRect: tileRect, xRadius: corner, yRadius: corner).fill()
+            }
+            if !(failed && !issuesStale), let img = NSImage(systemSymbolName: InlineIssueLayout.symbolName(first.severity), accessibilityDescription: first.severity.rawValue) {
                 let tinted = img.withSymbolConfiguration(.init(paletteColors: [color])) ?? img
                 tinted.draw(in: tileRect.insetBy(dx: 2, dy: 2))
             }
@@ -171,14 +195,16 @@ extension SourceTextView {
 }
 
 extension InlineIssueLayout {
-    @MainActor static func tint(_ s: Diagnostic.Severity, stale: Bool, dark: Bool) -> NSColor {
+    @MainActor static func tint(_ s: Diagnostic.Severity, stale: Bool, dark: Bool, testFailure: Bool = false) -> NSColor {
         if stale { return NSColor.systemGray.withAlphaComponent(0.10) }
+        if testFailure { return NSColor(editorHex: EditorAnnotationLook.testFailureTint(dark: dark)) }
         if s == .note || s == .remark { return NSColor.systemBlue.withAlphaComponent(0.12) }
         return NSColor(editorHex: EditorAnnotationLook.tint(error: s == .error, dark: dark))
     }
 
-    @MainActor static func band(_ s: Diagnostic.Severity, stale: Bool, dark: Bool) -> NSColor {
+    @MainActor static func band(_ s: Diagnostic.Severity, stale: Bool, dark: Bool, testFailure: Bool = false) -> NSColor {
         if stale { return NSColor.systemGray.withAlphaComponent(0.18) }
+        if testFailure { return NSColor(editorHex: EditorAnnotationLook.testFailureBand(dark: dark)) }
         if s == .note || s == .remark { return NSColor.systemBlue.withAlphaComponent(0.2) }
         return NSColor(editorHex: EditorAnnotationLook.band(error: s == .error, dark: dark))
     }
@@ -187,5 +213,33 @@ extension InlineIssueLayout {
         if stale { return NSColor.systemGray.withAlphaComponent(0.3) }
         if s == .note || s == .remark { return NSColor.systemBlue.withAlphaComponent(0.32) }
         return NSColor(editorHex: EditorAnnotationLook.tile(error: s == .error, dark: dark))
+    }
+}
+
+extension InlineIssueLayout {
+    /// A failed test's icon in its annotation (P-118): a red diamond with a
+    /// white cross (`TestMarkStyle`'s shape at 15 × 15), centred in `r`.
+    @MainActor static func drawTestFailureIcon(in r: NSRect, dark: Bool) {
+        let side = CGFloat(EditorAnnotationLook.testFailureIconSize)
+        let c = NSPoint(x: r.midX, y: r.midY)
+        let (w, h) = (side / 2, side / 2)
+        let p = NSBezierPath()
+        p.move(to: NSPoint(x: c.x, y: c.y - h))
+        p.line(to: NSPoint(x: c.x + w, y: c.y))
+        p.line(to: NSPoint(x: c.x, y: c.y + h))
+        p.line(to: NSPoint(x: c.x - w, y: c.y))
+        p.close()
+        NSColor(editorHex: EditorAnnotationLook.testFailureIcon(dark: dark)).setFill()
+        p.fill()
+        let k = side * 0.15
+        let x = NSBezierPath()
+        x.lineWidth = 1.4
+        x.lineCapStyle = .round
+        x.move(to: NSPoint(x: c.x - k, y: c.y - k))
+        x.line(to: NSPoint(x: c.x + k, y: c.y + k))
+        x.move(to: NSPoint(x: c.x - k, y: c.y + k))
+        x.line(to: NSPoint(x: c.x + k, y: c.y - k))
+        NSColor.white.setStroke()
+        x.stroke()
     }
 }

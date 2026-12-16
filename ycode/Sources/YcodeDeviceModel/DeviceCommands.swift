@@ -23,6 +23,10 @@ public enum DeviceCommand: String, Sendable, CaseIterable {
     case poseClosed, posePartiallyOpen, poseOpen
     // A watch's hardware controls in its capsule (council round 9 row 234)
     case sideButton, digitalCrown
+    // An Apple TV's remote in its capsules (b7-tvos; TVRemoteGeometry.swift)
+    case remoteTV, remoteBack, remotePlayPause, remoteLeft, remoteUp, remoteDown, remoteRight, remoteSelect
+    // View ▸ Show / Hide Remote (an Apple TV; Ycode decision)
+    case toggleRemote
 
     /// The menu title (exact where the reference's is known, §7).
     public var title: String {
@@ -54,6 +58,9 @@ public enum DeviceCommand: String, Sendable, CaseIterable {
         case .poseOpen: DevicePosture.openFlat.title
         case .sideButton: "Side Button"
         case .digitalCrown: "Digital Crown"
+        case .remoteTV, .remoteBack, .remotePlayPause, .remoteLeft, .remoteUp, .remoteDown, .remoteRight, .remoteSelect:
+            remoteControl.map(\.title) ?? rawValue
+        case .toggleRemote: "Hide Remote"
         }
     }
 

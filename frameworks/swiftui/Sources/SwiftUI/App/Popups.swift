@@ -34,11 +34,11 @@ final class WindowPopupPresenter: PopupPresenting {
         self.window = window
     }
 
-    func presentPopup(content: AnyView, origin: CGPoint, anchor: CGRect?, minWidth: CGFloat, chrome: PopupChrome,
+    func presentPopup(content: AnyView, origin: CGPoint, anchor: CGRect?, minWidth: CGFloat, chrome: PopupChrome, upward: Bool,
                       fallbackKeys: ((KeyEvent) -> Bool)?, onDismiss: @escaping () -> Void) -> PopupHandle? {
         guard let host, let window else { return nil }
         return host.presentPopup(from: window, content: content, origin: origin, anchor: anchor, minWidth: minWidth, chrome: chrome,
-                                 fallbackKeys: fallbackKeys, onDismiss: onDismiss)
+                                 upward: upward, fallbackKeys: fallbackKeys, onDismiss: onDismiss)
     }
 
     func presentPopover(content: AnyView, anchor: CGRect, edge: Edge?, geometry: PopoverGeometry,
@@ -104,7 +104,7 @@ extension AppHost {
     }
 
     func presentPopup(from owner: WindowHost, content: AnyView, origin requested: CGPoint, anchor: CGRect? = nil, minWidth: CGFloat,
-                      chrome kind: PopupChrome = .menu, fallbackKeys: ((KeyEvent) -> Bool)? = nil,
+                      chrome kind: PopupChrome = .menu, upward: Bool = false, fallbackKeys: ((KeyEvent) -> Bool)? = nil,
                       popover: (edge: Edge?, geometry: PopoverGeometry)? = nil,
                       onDismiss: @escaping () -> Void) -> PopupHandle? {
         // One pop-up per owner window at a time: a new one replaces the
@@ -164,7 +164,7 @@ extension AppHost {
         } else {
             let area = main.platform.popupArea ?? CGRect(origin: .zero, size: main.size)
             let placed = PopupPlacement.origin(requested.offsetBy(offset), size: size, anchor: anchor.map { $0.offsetBy(dx: offset.x, dy: offset.y) },
-                                               area: area)
+                                               area: area, upward: upward)
             origin = CGPoint(x: placed.x - offset.x, y: placed.y - offset.y)
         }
 
@@ -311,10 +311,21 @@ enum PopupPlacement {
     /// The pop-up's origin: `o` moved so that a pop-up of `size` stays in
     /// `area` (above its anchor when it does not fit below; on the anchor's
     /// other side when a submenu does not fit beside it).
-    static func origin(_ o: CGPoint, size: CGSize, anchor: CGRect?, area: CGRect) -> CGPoint {
+    /// `upward` (B7, `menuPlacement(.above)`): `o` is the bottom-leading
+    /// corner; the pop-up goes above its anchor, below it when it does not
+    /// fit above.
+    static func origin(_ o: CGPoint, size: CGSize, anchor: CGRect?, area: CGRect, upward: Bool = false) -> CGPoint {
         var p = o
         let beside = anchor.map { o.x >= $0.maxX - 4 && o.y < $0.maxY } ?? false
-        if p.y + size.height > area.maxY {
+        if upward {
+            let a = anchor ?? CGRect(origin: o, size: .zero)
+            let gap = max(0, a.minY - o.y)
+            p.y = a.minY - gap - size.height
+            if p.y < area.minY {
+                let below = a.maxY + gap
+                p.y = below + size.height <= area.maxY ? below : area.minY
+            }
+        } else if p.y + size.height > area.maxY {
             if let a = anchor, !beside {
                 let gap = max(0, o.y - a.maxY)
                 let above = a.minY - gap - size.height

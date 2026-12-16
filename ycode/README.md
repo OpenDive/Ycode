@@ -141,9 +141,15 @@ when the test bundle loads, before any test:
   it stays there. A visible window that moves, resizes or changes screen by
   any other path (AppKit's own, the window server's, a display added or
   rearranged) is moved off again at once. Every window is also fully
-  transparent on the window server (`alphaValue` reads what was set), so
-  one that reaches a display anyway shows nothing; a `screencapture -l`
-  helper wraps the capture in `YcodeOffscreenOpaqueDuringCapture`.
+  transparent on the window server, so one that reaches a display anyway
+  shows nothing. Tests, Ycode and key-value coding read the `alphaValue`
+  that was set; AppKit's own reads (when it creates a deferred window's
+  server window, when it fades a sheet, popover or panel) get the real
+  value, 0. A `screencapture -l` helper wraps the capture in
+  `YcodeOffscreenOpaqueDuringCapture`.
+- Sheets and child windows (`beginSheet:`, `beginCriticalSheet:`,
+  `addChildWindow:ordered:`), which reach the window server through their
+  parent, take the same path: parked first, transparent, checked after.
   Ordering in and out runs without AppKit's window animations,
   which draw a document window's fade on a display even when the window is
   off every display. Tests still order windows in when they need the window
@@ -156,9 +162,24 @@ when the test bundle loads, before any test:
   than relying on this. A process that loads several test bundles shares one
   guard.
 - A sentinel checks the window server every 100 ms, from the first window
-  on, for a window of the test process on a display. It moves the window
-  off, prints `OffscreenGuard: …`, and at exit fails the run (status 1),
-  naming the window. `OffscreenGuardTests` checks each of the above.
+  on, for a window of the test process on a display. The window server's
+  view decides, not AppKit's frame: the sentinel moves the window off on
+  the window server itself, from its own thread, then has the main thread
+  give the window server AppKit's frame again (a run-loop block, so it
+  also runs inside a test's nested run loop), every tick the window is
+  there. It prints `OffscreenGuard: …`, and at exit fails the run
+  (status 1), naming the window.
+- A display that drops out and comes back makes the window server put
+  windows that are on no display at the main display's top left without
+  telling AppKit. After any display change every visible window gets its
+  frame again (at once, 0.5 s and 2 s later), frames are checked against
+  both AppKit's and the window server's display lists, and from then on
+  each order-in is committed at once and, if the window server put the
+  window on a display, moved off before the call returns
+  (`docs/beta7/b7-guard.md`).
+- `OffscreenGuardTests` and `OffscreenGuardStressTests` check each of the
+  above; `YcodeOffscreenMoveOnWindowServerForTesting` moves a window on the
+  window server alone, as a drop-out does.
 
 Measure positions against the window (`convert`, `contentLayoutRect`) or
 against `NSScreen` frames computed by hand, never against where a window
@@ -185,6 +206,19 @@ share the machine. What made tests pass alone and fail in full runs:
   `Thread` of its own, never `DispatchQueue.global()`: when waiting callers
   fill that queue's pool, the work never starts. `Subprocess.run` hung the
   3-core CI runner this way.
+- **The main run loop must not stop.** Swift Testing's async main runs the
+  main run loop once and exits when that run returns, with status 0 and
+  without its "Test run with" line. A `CFRunLoopStop` meant for a nested
+  run can reach it: AppKit's event thread queues one to wake an event wait,
+  and `Process.waitUntilExit()` queues one when the child ends. Wait for a
+  child with `ProcessExit` (YcodeSubprocess), never `waitUntilExit()`, in
+  the IDE and in tests. On macOS `Tests/CYcodeTestOffscreen/RunLoopGuard.m`
+  runs the main run loop itself and runs it again after a stray stop (it
+  prints "RunLoopGuard: the main run loop was stopped N time(s)" at exit);
+  if the run ends anyway it prints "RunLoopGuard: FAILED" and exits with
+  status 1. `YCODE_TESTS_PLAIN_MAIN_LOOP=1` turns the keeper off. After a
+  full run, `scripts/test-run-check.py` checks that every run wrote its
+  summary and every listed suite ran.
 - **Host state moves.** Volume free space, clocks and the process list
   change while a test runs; compare only what the code under test decides.
 - **Fixed pauses race.** Wait for the state itself (a thread blocked in the

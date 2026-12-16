@@ -23,11 +23,13 @@ extension WorkspaceWindowController {
         c.windowTabCount = window?.tabbedWindows?.count ?? 1
         c.isWindowTabBarVisible = window?.tabGroup?.isTabBarVisible ?? false
         c.isFullScreen = window?.styleMask.contains(.fullScreen) ?? false
+        c.toolbarShown = window?.toolbar?.isVisible ?? false
         c.repositoryHasRemote = sourceControl.hasRemote
         c.integrationVerb = sourceControl.snapshot.integration.verb
         c.hasConflicts = sourceControl.snapshot.changes.contains { $0.status == .conflicted }
         c.isDebugging = session.debugClient != nil
         c.isPaused = session.stoppedThread != nil
+        c.debuggedProcessName = session.debugProcessInfo?.product   // Detach from <process> (§8)
         c.breakpointsActive = session.breakpoints.isActive
         if let caret = debugCaret { c.caretLineBreakpointsEnabled = session.breakpoints.lineIsEnabled(file: caret.file, line: caret.line) }
         c.navigatorShown = !navigatorItem.isCollapsed

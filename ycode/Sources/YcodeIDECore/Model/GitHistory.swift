@@ -68,7 +68,8 @@ extension GitRepository {
     /// Working-tree changes, both columns (porcelain v1).
     public func changes() throws -> [Change] {
         var out: [Change] = []
-        let entries = try git(["status", "--porcelain=v1", "-z", "--untracked-files=all"]).split(separator: "\0", omittingEmptySubsequences: true)
+        let entries = try git(["status", "--porcelain=v1", "-z", "--untracked-files=all", "--"] + OwnUserStateFiles.excludingPathspecs)
+            .split(separator: "\0", omittingEmptySubsequences: true)
         let flat = try status()
         var i = 0
         while i < entries.count {
@@ -206,8 +207,9 @@ extension GitRepository {
     /// `git add` the given absolute or repository-relative paths. Throws
     /// `GitError` with git's message when git fails.
     public func stage(_ paths: [String]) throws { guard !paths.isEmpty else { return }; _ = try git(["add", "--"] + paths.map(repoRelative)) }
-    /// Stages every change, including deletions and untracked files.
-    public func stageAll() throws { _ = try git(["add", "-A"]) }
+    /// Stages every change, including deletions and untracked files, but
+    /// not the IDE's own interface state (`OwnUserStateFiles`).
+    public func stageAll() throws { _ = try git(["add", "-A", "--"] + OwnUserStateFiles.excludingPathspecs) }
 
     /// Removes paths from the index, keeping the working-tree files. Before
     /// the first commit this is `git rm --cached`, else `git reset`.
@@ -255,7 +257,7 @@ extension GitRepository {
     /// git name the stash.
     public func stash(message: String) throws {
         let m = message.trimmingCharacters(in: .whitespacesAndNewlines)
-        _ = try git(["stash", "push", "--include-untracked"] + (m.isEmpty ? [] : ["-m", m]))
+        _ = try git(["stash", "push", "--include-untracked"] + (m.isEmpty ? [] : ["-m", m]) + ["--"] + OwnUserStateFiles.excludingPathspecs)
     }
 
     /// Applies commit `hash` on top of the current branch.

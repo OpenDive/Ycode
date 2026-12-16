@@ -44,12 +44,16 @@ struct EditorOptionsMenuItems: View {
             layout("Canvas on Bottom", .canvasLayoutBottom)
         }
         Divider()
-        Button("Inline Comparison") {}.disabled(true)
+        // P-067: Code Review is inline on Linux (side by side: B7-SCM candidate).
+        Toggle("Inline Comparison", isOn: Binding(get: { true }, set: { _ in if !model.codeReview.isOn { model.toggleCodeReview() } }))
+            .disabled(model.editor == nil || model.sourceControl.repository == nil)
         Button("Side By Side Comparison") {}.disabled(true)
         Divider()
         Toggle("Minimap", isOn: Binding(get: { prefs.showMinimap }, set: { prefs.showMinimap = $0 }))
             .keyboardShortcut("m", modifiers: [.control, .shift, .command])
-        Toggle("Authors", isOn: .constant(false)).keyboardShortcut("a", modifiers: [.control, .shift, .command]).disabled(true)
+        Toggle("Authors", isOn: Binding(get: { model.authors.isShown }, set: { _ in model.toggleAuthors() }))   // P-073 (ShellAuthors.swift)
+            .keyboardShortcut("a", modifiers: [.control, .shift, .command])
+            .disabled(model.sourceControl.repository == nil)
         Toggle("Code Coverage", isOn: Binding(get: { prefs.showCodeCoverage }, set: { prefs.showCodeCoverage = $0 }))
         Divider()
         Toggle("Invisibles", isOn: Binding(get: { prefs.showInvisibles }, set: { prefs.showInvisibles = $0 }))

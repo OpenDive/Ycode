@@ -118,8 +118,9 @@ public enum LLDBDAP {
         let out = try? SpawnPipe(childReads: false)
         p.standardOutput = out?.childEnd
         p.standardError = FileHandle.nullDevice
+        let exited = ProcessExit(of: p)
         if let out, (try? p.runWithSignalsUnblocked(closingChildEndsOf: out)) != nil {
-            p.waitUntilExit()
+            exited.wait()
             let path = String(decoding: out.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
                 .trimmingCharacters(in: .whitespacesAndNewlines)
             if p.terminationStatus == 0, !path.isEmpty { return path }

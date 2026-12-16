@@ -113,10 +113,32 @@ public struct SigningEnvironment: Sendable {
         self.now = now
     }
 
-    /// The user's keychain and installed profiles (read-only).
+    /// The user's identities and installed profiles (read-only): the
+    /// keychain's identities on macOS, Ycode's identity store
+    /// (`IdentityIndex`) elsewhere (signing.md §10.4).
     public static func user(environment: [String: String] = ProcessInfo.processInfo.environment) -> SigningEnvironment {
         let dirs = ProfileStore.directories(environment: environment)
+        #if os(macOS)
         return SigningEnvironment(identities: { Keychain.identities() }, profiles: { ProfileStore.load(directories: dirs) })
+        #else
+        let store = IdentityIndex.directory(environment: environment)
+        return SigningEnvironment(identities: { IdentityIndex.identities(in: store) }, profiles: { ProfileStore.load(directories: dirs) })
+        #endif
+    }
+
+    /// Where identities come from, as the messages name it: "the keychain"
+    /// on macOS, "Ycode's identity store" elsewhere.
+    public static var identitySourceName: String {
+        #if os(macOS)
+        "the keychain"
+        #else
+        "Ycode's identity store"
+        #endif
+    }
+
+    /// What to do when no certificate matches.
+    public static var addIdentityAdvice: String {
+        "import one in Settings \u{203A} Accounts \u{203A} Manage Certificates, or sign to run locally"
     }
 }
 
@@ -218,7 +240,7 @@ public enum ProvisioningResolver {
             return "Provisioning profile \"\(p.name)\" has app ID \"\(p.applicationIdentifier ?? "")\", which does not match the bundle ID \"\(r.bundleIdentifier)\"."
         }
         if !identities.contains(where: { p.certificateHashes.contains($0.hash) }) {
-            return "Provisioning profile \"\(p.name)\" doesn't include a signing certificate \"\(r.identity)\" from the keychain."
+            return "Provisioning profile \"\(p.name)\" doesn't include a signing certificate \"\(r.identity)\" from \(SigningEnvironment.identitySourceName)."
         }
         if r.debuggable && platform.isMac == false && p.kind != .development {
             // A device build that is debugged needs a development profile.
@@ -248,7 +270,7 @@ public enum ProvisioningResolver {
         let candidates = IdentitySelector.candidates(r.identity, team: team, in: env.identities(), now: env.now)
         guard !candidates.isEmpty else {
             let teamText = team.map { " matching team ID \"\($0)\"" } ?? ""
-            return .failure("No signing certificate \"\(r.identity)\" found: No \"\(r.identity)\" signing certificate\(teamText) with a private key was found in the keychain. Ycode does not create certificates; add one to the keychain, or sign to run locally.")
+            return .failure("No signing certificate \"\(r.identity)\" found: No \"\(r.identity)\" signing certificate\(teamText) with a private key was found in \(SigningEnvironment.identitySourceName). Ycode does not create certificates; \(SigningEnvironment.addIdentityAdvice).")
         }
         let base = base(r)
         let restricted = r.takesEntitlements ? EntitlementPolicy.restrictedKeys(base, on: platform) : []
@@ -274,7 +296,7 @@ public enum ProvisioningResolver {
                 let usable = profiles.filter { problem(with: $0, r, team: team, platform: platform, identities: candidates, now: env.now) == nil }
                 profile = usable.min { better($0, $1, debuggable: r.debuggable) }
                 if profile == nil && needsProfile {
-                    return .failure("No profiles for '\(r.bundleIdentifier)' were found: Ycode found no installed provisioning profile for team '\(team ?? "")' matching '\(r.bundleIdentifier)'\(restricted.isEmpty ? "" : " with the entitlements the target needs"). Ycode does not create or download profiles (automatic provisioning through Apple's developer services is not supported); install a matching profile, or sign to run locally.")
+                    return .failure("No profiles for '\(r.bundleIdentifier)' were found: Ycode found no installed provisioning profile for team '\(team ?? "")' matching '\(r.bundleIdentifier)'\(restricted.isEmpty ? "" : " with the entitlements the target needs"). Ycode does not create or download profiles (automatic provisioning through Apple's developer services is not supported); install a matching profile (Settings \u{203A} Accounts \u{203A} Import Profiles\u{2026}), or sign to run locally.")
                 }
             }
         }

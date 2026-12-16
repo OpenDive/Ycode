@@ -115,5 +115,7 @@ exit 0. The export folder contains only the application.
 - OPEN QUESTION: whether the default archive name pads month and day
   (observed only for a two-digit month and day).
 - OPEN QUESTION: re-signing with a real identity, provisioning profiles,
-  `developer-id`, `app-store-connect`, `.pkg` installers, `ExportOptions.plist`
-  and `DistributionSummary.plist` outputs of other methods.
+  `developer-id`, `.pkg` installers. iOS methods (`app-store-connect`,
+  `release-testing`, `enterprise`, `debugging`, `validation`), their
+  messages and the `ExportOptions.plist`/`DistributionSummary.plist`
+  outputs: `specs/ide/distribution.md`.

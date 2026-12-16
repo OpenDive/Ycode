@@ -21,6 +21,8 @@ final class EditorDisplayState {
     var minimizedIssues = false
     var scrollObserver: NSObjectProtocol?
     var pending: DispatchWorkItem?
+    /// A structure header update waits for the text view's layout to return.
+    var headerAfterLayout = false
     /// Code folding (+Folding.swift): the folded lines as drawn, the
     /// motion in flight and the braces' flash.
     var foldedLines: [Int: EditorFolding.FoldedLine] = [:]
@@ -184,6 +186,11 @@ extension SourceEditorController {
     /// (`editor-area.md` §C.3): its rows sit under the jump bar, each with
     /// its line number and syntax colours.
     func updateStructureHeader() {
+        // Called from inside the text view's own layout (a scroll TextKit
+        // makes there posts the bounds change this follows), a character
+        // index would lay the viewport out again inside that pass, which
+        // crashed (SourceTextView+LayoutPass.swift). Once it has returned.
+        if textView.isLayingOutText { return updateStructureHeaderAfterLayout() }
         let header = stickyHeader
         func hide() {
             header.show([])
@@ -225,6 +232,23 @@ extension SourceEditorController {
         header.baseline = gutter.baselineOffset
         header.show(rows)
         if stickyHeaderHeight.constant != header.totalHeight { stickyHeaderHeight.constant = header.totalHeight }
+    }
+
+    /// The structure header, on the run loop's next pass: outside any
+    /// layout pass (a run-loop block, not the main queue, so it also runs
+    /// while a main-queue job pumps the run loop). Several requests make
+    /// one update; none for an editor that has left its window.
+    private func updateStructureHeaderAfterLayout() {
+        guard !displayState.headerAfterLayout else { return }
+        displayState.headerAfterLayout = true
+        RunLoop.main.perform(inModes: [.common]) { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.displayState.headerAfterLayout = false
+                guard self.textView.window != nil, !self.textView.isLayingOutText else { return }
+                self.updateStructureHeader()
+            }
+        }
     }
 
     /// The code structure header lines shown (tests).

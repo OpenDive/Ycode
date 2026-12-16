@@ -15,9 +15,9 @@ extension ProjectEditorController {
         return title
     }
 
-    func section(_ title: String, _ body: NSView, accessory: [NSView] = []) -> CollapsibleSection {
+    func section(_ title: String, _ body: NSView, accessory: [NSView] = [], leading: [NSView] = []) -> CollapsibleSection {
         let key = Self.sectionKey(title)
-        let s = CollapsibleSection(title: title, body: body, collapsed: collapsedSections.contains(key), accessory: accessory)
+        let s = CollapsibleSection(title: title, body: body, collapsed: collapsedSections.contains(key), accessory: accessory, leading: leading)
         s.onToggle = { [weak self] collapsed in
             if collapsed { self?.collapsedSections.insert(key) } else { self?.collapsedSections.remove(key) }
         }
@@ -31,9 +31,9 @@ extension ProjectEditorController {
     }
 
     func table(_ key: String, columns: [String], rows: [[NSView]], empty: String? = nil, plus: Selector? = nil, minus: Selector? = nil,
-               width: CGFloat = 520) -> NSView {
+               width: CGFloat = 520, boxed: Bool = true, barExtras: [NSView] = []) -> NSView {
         let t = StaticTable(columns: columns, rows: rows, emptyText: empty, plusMinus: (plus != nil || minus != nil) || empty != nil ? (self, plus, minus) : nil,
-                            width: width)
+                            width: width, boxed: boxed, barExtras: barExtras)
         tables[key] = t
         return t.container
     }
@@ -61,18 +61,28 @@ extension ProjectEditorController {
         return scroll
     }
 
+    /// A label/control form (P-102: 11-point labels, right-aligned in a
+    /// `formLabelColumnWidth` column).
     func grid(_ rows: [(String, NSView)]) -> NSGridView {
-        let g = NSGridView(views: rows.map { [label($0.0), $0.1] })
+        let g = NSGridView(views: rows.map { r -> [NSView] in
+            let l = label(r.0)
+            l.font = .systemFont(ofSize: ProjectEditorChrome.formLabelFontSize)
+            l.alignment = .right
+            return [l, r.1]
+        })
         g.column(at: 0).xPlacement = .trailing
+        g.column(at: 0).width = ProjectEditorChrome.formLabelColumnWidth
         g.rowAlignment = .firstBaseline
         g.rowSpacing = 8
         return g
     }
 
-    func settingField(_ key: String, target t: String, placeholder: String? = nil, width: CGFloat = 300) -> NSTextField {
+    func settingField(_ key: String, target t: String, placeholder: String? = nil, width: CGFloat = ProjectEditorChrome.formFieldWidth) -> NSTextField {
         let f = NSTextField(string: resolved(key, target: t))
         f.identifier = .init(key)
-        f.placeholderString = placeholder
+        f.placeholderString = placeholder ?? ProjectEditorChrome.formPlaceholders[key]
+        f.controlSize = .small
+        f.font = .systemFont(ofSize: ProjectEditorChrome.formLabelFontSize)
         f.delegate = self
         f.widthAnchor.constraint(equalToConstant: width).isActive = true
         return f
@@ -83,16 +93,21 @@ extension ProjectEditorController {
     func generalView(_ t: String) -> NSView {
         var sections: [NSView] = []
         let devices = model.deploymentInfoDevices(target: t, configuration: configuration)
-        for title in model.generalSections(target: t, configuration: configuration) {
+        for title in model.generalSectionTitles(target: t, configuration: configuration) {
             let body: NSView
             switch title {
+            case "Testing":
+                body = testingBody(t)
             case "Supported Destinations":
                 let dests = model.supportedDestinations(target: t, configuration: configuration)
                 let rows = dests.map { [NSTextField.cell($0.name), NSTextField.cell($0.sdk)] as [NSView] }
                 body = table(title, columns: ["Destination", "SDK"], rows: rows, plus: #selector(destinationPlusClicked(_:)),
                              minus: #selector(destinationMinusClicked(_:)))
                 tables[title]?.itemIDs = dests.map(\.name)
-            case "Minimum Deployments":
+            case "Minimum Deployments", "Deployment Info" where model.isTestTarget(t):
+                // B7-F14-SETTINGS item 4: a test bundle's Deployment Info is
+                // its platform's deployment target only (the app calls it
+                // Minimum Deployments), never the iOS app rows.
                 body = grid(model.minimumDeployments(target: t, configuration: configuration).map { d in
                     let combo = NSComboBox()
                     combo.addItems(withObjectValues: ProjectEditorModel.deploymentVersions)
@@ -160,6 +175,20 @@ extension ProjectEditorController {
             case "Supported Intents":
                 body = table(title, columns: ["Class Name", "Authentication"], rows: [], empty: ProjectEditorModel.generalEmptyTexts[title],
                              plus: #selector(noAction), minus: #selector(noAction))
+            case "Frameworks and Libraries":
+                // A test bundle's linked frameworks (P-106), with the Embed
+                // column (B7-F14-SETTINGS item 4).
+                let link = model.phaseSections(target: t).first { $0.title == "Link Binary With Libraries" }
+                let embedded = model.embeddedAndSigned(target: t)
+                let rows = (link?.items ?? []).map { item -> [NSView] in
+                    let embed = NSPopUpButton(frame: .zero, pullsDown: false)
+                    embed.addItems(withTitles: ["Do Not Embed", "Embed & Sign", "Embed Without Signing"])
+                    embed.selectItem(withTitle: embedded.contains(item.name) ? "Embed & Sign" : "Do Not Embed")
+                    embed.controlSize = .small
+                    return [NSTextField.cell(item.name), embed]
+                }
+                body = table(title, columns: ["Name", "Embed"], rows: rows, empty: ProjectEditorModel.frameworksAndLibrariesEmptyText,
+                             plus: #selector(noAction), minus: #selector(noAction))
             default:
                 body = table(title, columns: ["Name"], rows: [], empty: ProjectEditorModel.generalEmptyTexts[title],
                              plus: #selector(noAction), minus: #selector(noAction))
@@ -169,6 +198,14 @@ extension ProjectEditorController {
                 let info = NSButton(image: NSImage(systemSymbolName: "info.circle", accessibilityDescription: "Info")!, target: nil, action: nil)
                 info.isBordered = false
                 accessory.append(info)
+            }
+            // P-102: a one-point rule between sections.
+            if ProjectEditorChrome.drawsRulesBetweenSections, !sections.isEmpty {
+                let rule = NSBox()
+                rule.boxType = .separator
+                rule.translatesAutoresizingMaskIntoConstraints = false
+                rule.widthAnchor.constraint(equalToConstant: 640).isActive = true
+                sections.append(rule)
             }
             sections.append(section(title, body, accessory: accessory))
         }
@@ -231,7 +268,8 @@ extension ProjectEditorController {
         for item in model.infoItems(target: t, configuration: configuration) { add(item, path: item.rawKey, depth: 0) }
         let title = model.infoSectionTitle(target: t, configuration: configuration)
         var views: [NSView] = [section(title, table(title, columns: ["Key", "Type", "Value"], rows: rows, width: 640))]
-        for (s, (title, key)) in zip(model.infoTypeSections(target: t, configuration: configuration), ProjectEditorModel.infoTypeKeys) {
+        // P-106: a Mac target adds Services.
+        for (s, (title, key)) in zip(model.infoTypeSections(target: t, configuration: configuration), model.infoTypeKeys(target: t, configuration: configuration)) {
             views.append(section(s, infoTypeSection(title: title, key: key, target: t)))
         }
         return page(views)
@@ -267,7 +305,15 @@ extension ProjectEditorController {
 
     func signingView(_ t: String) -> NSView {
         let cfg = signingConfiguration
+        // The bar (workflows-observed.md §4): "+ Capability" (76 × 18),
+        // then All / Debug / Release.
         let addCap = NSButton(title: "+ Capability", target: self, action: #selector(addCapabilityClicked))
+        addCap.controlSize = .small
+        addCap.bezelStyle = .recessed
+        addCap.font = .systemFont(ofSize: ProjectEditorChrome.tabFontSize)
+        addCap.identifier = .init("addCapabilityButton")
+        addCap.widthAnchor.constraint(equalToConstant: 76).isActive = true
+        addCap.heightAnchor.constraint(equalToConstant: 18).isActive = true
         let scopes = ["All"] + model.configurations(of: t).names
         let scope = NSSegmentedControl(labels: scopes, trackingMode: .selectOne, target: self, action: #selector(signingScopeChosen(_:)))
         scope.selectedSegment = scopes.firstIndex(of: signingScope) ?? 0
@@ -282,28 +328,43 @@ extension ProjectEditorController {
         let autoStack = NSStackView(views: [auto, caption])
         autoStack.orientation = .vertical
         autoStack.alignment = .leading
-        let team = NSComboBox()
-        team.addItems(withObjectValues: model.teams)
-        team.stringValue = signingResolved("DEVELOPMENT_TEAM", target: t)
-        team.placeholderString = "None"
+        // P-097: Team is a pop-up (None, then the known teams).
+        let team = NSPopUpButton(frame: .zero, pullsDown: false)
+        team.addItems(withTitles: model.teamChoices())
+        team.selectItem(withTitle: model.selectedTeam(target: t, configuration: cfg))
         team.identifier = .init("DEVELOPMENT_TEAM")
-        team.delegate = self
-        team.widthAnchor.constraint(equalToConstant: 220).isActive = true
+        team.target = self
+        team.action = #selector(teamChosen(_:))
+        team.widthAnchor.constraint(equalToConstant: 271).isActive = true
         let bundle = NSTextField(string: signingResolved("PRODUCT_BUNDLE_IDENTIFIER", target: t))
         bundle.identifier = .init("PRODUCT_BUNDLE_IDENTIFIER")
         bundle.delegate = self
-        bundle.widthAnchor.constraint(equalToConstant: 320).isActive = true
+        bundle.widthAnchor.constraint(equalToConstant: 271).isActive = true
         var signingViews: [NSView] = [grid([("", autoStack), ("Team", team), ("Bundle Identifier", bundle)])]
-        for b in model.signingBoxes(target: t, configuration: cfg) {
+        for b in model.signingBoxes(target: t, configuration: cfg, environment: SigningStatusSource.shared.environment) {
             let box = NSBox()
             box.title = b.platform
+            // P-097: the certificate is a pop-up of the platform's kinds.
+            let platform = b.platform
+            let cert = NSPopUpButton(frame: .zero, pullsDown: false)
+            let choices = ProjectEditorModel.certificateChoices(platform: platform).map(\.title)
+            cert.addItems(withTitles: choices)
+            if !choices.contains(b.certificate) { cert.addItem(withTitle: b.certificate) }
+            cert.selectItem(withTitle: ProjectEditorModel.certificateSelection(b))
+            cert.identifier = .init("signingCertificate:" + platform)
+            cert.target = self
+            cert.action = #selector(certificateChosen(_:))
+            cert.isEnabled = signingResolved("CODE_SIGN_STYLE", target: t) == "Manual" || platform == "macOS"
             var rows: [(String, NSView)] = [("Provisioning Profile", NSTextField.cell(b.provisioningProfile)),
-                                            ("Signing Certificate", NSTextField.cell(b.certificate))]
+                                            ("Signing Certificate", cert)]
             if !b.status.isEmpty {
-                let icon = NSImageView(image: NSImage(systemSymbolName: "exclamationmark.triangle.fill", accessibilityDescription: "Warning")!)
-                icon.contentTintColor = .systemYellow
+                // B7-SIGNBUILD: resolver errors are red, warnings yellow.
+                let icon = NSImageView(image: NSImage(systemSymbolName: b.statusIsError ? "xmark.octagon.fill" : "exclamationmark.triangle.fill",
+                                                      accessibilityDescription: b.statusIsError ? "Error" : "Warning")!)
+                icon.contentTintColor = b.statusIsError ? .systemRed : .systemYellow
                 let text = NSTextField(wrappingLabelWithString: b.status.joined(separator: "\n"))
                 text.preferredMaxLayoutWidth = 360
+                text.widthAnchor.constraint(equalToConstant: 360).isActive = true   // wrap at the width it gets, so no line is cut
                 rows.append(("Status", NSStackView(views: [icon, text])))
             }
             let g = grid(rows)
@@ -320,21 +381,48 @@ extension ProjectEditorController {
         signingBody.orientation = .vertical
         signingBody.alignment = .leading
         var views: [NSView] = [bar, section("Signing", signingBody)]
-        let caps = model.capabilities(target: t, configuration: cfg)
+        // P-099: the catalog's capabilities on the target; App Sandbox
+        // shows its options; service-backed ones carry Ycode's note.
+        let caps = model.presentCapabilities(target: t, configuration: cfg)
         if caps.isEmpty {
             let empty = NSTextField(labelWithString: ProjectEditorModel.emptyCapabilitiesText)
             empty.textColor = .secondaryLabelColor
             views.append(empty)
         }
-        for c in caps {
-            let detail = NSTextField(labelWithString: (c.entitlements + c.settings).joined(separator: ", "))
-            detail.font = .systemFont(ofSize: 10)
-            detail.textColor = .secondaryLabelColor
+        let options = Set(model.capabilities(target: t, configuration: cfg))
+        for d in caps {
+            var lines: [NSView] = []
+            if d.name == Capability.appSandbox.rawValue {
+                for o in CapabilityCatalog.appSandboxOptions {
+                    let b = NSButton(checkboxWithTitle: o.rawValue, target: self, action: #selector(sandboxOptionToggled(_:)))
+                    b.identifier = .init("sandboxOption:" + o.rawValue)
+                    b.state = options.contains(o) ? .on : .off
+                    b.controlSize = .small
+                    lines.append(b)
+                }
+            } else {
+                let detail = NSTextField(labelWithString: (d.entitlements.map(\.key) + d.settings.map(\.name)).joined(separator: ", "))
+                detail.font = .systemFont(ofSize: 10)
+                detail.textColor = .secondaryLabelColor
+                lines.append(detail)
+            }
+            if let note = d.serviceNote {
+                let n = NSTextField(wrappingLabelWithString: note)
+                n.font = .systemFont(ofSize: 11)
+                n.textColor = .secondaryLabelColor
+                n.preferredMaxLayoutWidth = 520
+                n.identifier = .init("capabilityServiceNote")
+                lines.append(n)
+            }
+            let body = NSStackView(views: lines)
+            body.orientation = .vertical
+            body.alignment = .leading
             let remove = NSButton(image: NSImage(systemSymbolName: "trash", accessibilityDescription: "Delete capability")!,
                                   target: self, action: #selector(removeCapabilityClicked(_:)))
             remove.isBordered = false
-            remove.identifier = .init(c.rawValue)
-            views.append(section(c.rawValue, detail, accessory: [remove]))
+            remove.identifier = .init(d.name)
+            // The capability's badge, as the library draws it (B7-F14-SETTINGS item 6).
+            views.append(section(d.name, body, accessory: [remove], leading: [CapabilityBadgeView(d, side: CapabilityBadge.cardSide)]))
         }
         return page(views)
     }
@@ -343,10 +431,12 @@ extension ProjectEditorController {
     @discardableResult
     public func capabilityLibrary() -> CapabilityLibraryController {
         let t = selectedTarget
-        let present = Set(t.map { model.capabilities(target: $0, configuration: signingConfiguration) } ?? [])
-        let lib = CapabilityLibraryController(present: present, error: t.flatMap { model.capabilityLibraryError(target: $0, configuration: signingConfiguration) })
-        lib.onAdd = { [weak self] c in
-            do { try self?.addCapability(c); return nil } catch { return "\(error)" }
+        let present = Set((t.map { model.presentCapabilities(target: $0, configuration: signingConfiguration) } ?? []).map(\.name))
+        let platforms = t.map { model.capabilityPlatforms(target: $0, configuration: signingConfiguration) } ?? []
+        let lib = CapabilityLibraryController(present: present, platforms: platforms,
+                                              error: t.flatMap { model.capabilityLibraryError(target: $0, configuration: signingConfiguration) })
+        lib.onAdd = { [weak self] d in
+            do { try self?.addCapability(d); return nil } catch { return "\(error)" }
         }
         if let w = view.window, w.isVisible { CapabilityLibraryPanel.show(lib, over: w) }
         return lib
@@ -357,8 +447,10 @@ extension ProjectEditorController {
     /// Build Phases: the "+" menu, then one collapsible section per phase
     /// with its table, +/− and (when removable) a trash button.
     func phasesView(_ t: String) -> NSView {
+        // P-104: a plain "+" (the phase menu) at the left, Filter at the right.
         let menu = NSPopUpButton(frame: .zero, pullsDown: true)
-        menu.addItem(withTitle: "+")
+        menu.addItem(withTitle: ProjectEditorModel.buildPhasesAddButtonTitle)
+        menu.isBordered = false
         menu.autoenablesItems = false
         for m in model.addPhaseMenu(target: t) {
             let item = NSMenuItem(title: m.title, action: #selector(addPhaseChosen(_:)), keyEquivalent: "")
@@ -369,17 +461,23 @@ extension ProjectEditorController {
             if m.separatorAfter { menu.menu?.addItem(.separator()) }
         }
         menu.identifier = .init("addPhaseMenu")
-        let filter = NSSearchField()
-        filter.placeholderString = "Filter"
-        filter.widthAnchor.constraint(equalToConstant: 180).isActive = true
-        var views: [NSView] = [NSStackView(views: [menu, filter])]
-        let synced = model.synchronizedPhaseItems(target: t)
-        for s in model.phaseSections(target: t) {
-            let extra = s.title == "Compile Sources" ? synced.sources : s.title == "Copy Bundle Resources" ? synced.resources : []
-            let names = extra + s.items.map(\.name)
+        let filter = filterField("buildPhases", value: tabFilters["buildPhases"] ?? "")
+        let spacer = NSView()
+        spacer.setContentHuggingPriority(.init(1), for: .horizontal)
+        let bar = NSStackView(views: [menu, spacer, filter])
+        bar.translatesAutoresizingMaskIntoConstraints = false
+        bar.widthAnchor.constraint(equalToConstant: 640).isActive = true
+        var views: [NSView] = [bar]
+        // Phases start collapsed the first time a target's tab shows.
+        let rows = model.buildPhaseRows(target: t, filter: tabFilters["buildPhases"] ?? "")
+        if ProjectEditorModel.buildPhasesStartCollapsed, !phasesShownFor.contains(t) {
+            phasesShownFor.insert(t)
+            collapsedSections.formUnion(rows.map(\.title))
+        }
+        for r in rows {
             let body: NSView
-            if let shell = s.shell {
-                let script = NSTextField(wrappingLabelWithString: s.script ?? "")
+            if let shell = r.shell {
+                let script = NSTextField(wrappingLabelWithString: r.script ?? "")
                 script.font = .monospacedSystemFont(ofSize: 11, weight: .regular)
                 script.preferredMaxLayoutWidth = 500
                 let v = NSStackView(views: [NSTextField.cell("Shell: " + shell), script])
@@ -387,25 +485,39 @@ extension ProjectEditorController {
                 v.alignment = .leading
                 body = v
             } else {
-                let columns = s.title == "Compile Sources" ? ["Name", "Compiler Flags"] : ["Name"]
-                let rows = names.map { n -> [NSView] in columns.count == 2 ? [NSTextField.cell(n), NSTextField(string: "")] : [NSTextField.cell(n)] }
-                let key = s.phaseID ?? s.title
-                body = table(key, columns: columns, rows: rows, empty: "Add items here",
-                             plus: s.phaseID == nil ? nil : #selector(phasePlusClicked(_:)), minus: s.phaseID == nil ? nil : #selector(phaseMinusClicked(_:)))
-                if let pid = s.phaseID, let st = tables[key] {
+                // Compile Sources: Name + Compiler Flags; Link Binary With
+                // Libraries: Name + Status (workflows-observed.md §4).
+                let cells = r.items.map { item -> [NSView] in
+                    if r.columns.count < 2 { return [phaseItemCell(item)] }
+                    if let status = item.status { return [phaseItemCell(item), NSTextField.cell(status)] }
+                    return [phaseItemCell(item), compilerFlagsField(item)]
+                }
+                let key = r.phaseID ?? r.title
+                var extras: [NSView] = []
+                if let note = r.barNote {
+                    let l = NSTextField(labelWithString: note)
+                    l.font = .systemFont(ofSize: 11)
+                    l.textColor = .secondaryLabelColor
+                    l.identifier = .init("phaseBarNote")
+                    extras.append(l)
+                }
+                body = table(key, columns: r.columns, rows: cells, empty: r.emptyText ?? "Add items here",
+                             plus: r.phaseID == nil ? nil : #selector(phasePlusClicked(_:)), minus: r.phaseID == nil ? nil : #selector(phaseMinusClicked(_:)),
+                             boxed: ProjectEditorModel.buildPhaseTablesBoxed, barExtras: extras)
+                if let pid = r.phaseID, let st = tables[key] {
                     st.identifier = pid
-                    st.itemIDs = Array(repeating: "", count: extra.count) + s.items.map(\.id)
+                    st.itemIDs = r.items.map { $0.id ?? "" }
                 }
             }
             var accessory: [NSView] = []
-            if let pid = s.phaseID, ProjectEditorModel.phaseIsRemovable(s.title) {
+            if let pid = r.phaseID, r.isRemovable {
                 let trash = PhaseButton(image: NSImage(systemSymbolName: "trash", accessibilityDescription: "Delete phase")!, target: self,
                                         action: #selector(removePhaseClicked(_:)))
                 trash.isBordered = false
                 trash.value = pid
                 accessory.append(trash)
             }
-            views.append(section(ProjectEditorModel.phaseTitle(s.title, count: names.count), body, accessory: accessory))
+            views.append(section(r.header, body, accessory: accessory))
         }
         return page(views)
     }
@@ -469,13 +581,22 @@ extension ProjectEditorController {
         searchField.target = self
         searchField.action = #selector(searchChanged(_:))
         searchField.widthAnchor.constraint(equalToConstant: 180).isActive = true
+        // P-101: the selected segment is grey, not the accent colour.
+        for c in [filterControl, viewControl, namesControl, defsControl] where BuildSettingsTable.selectedSegmentIsGrey {
+            c.selectedSegmentBezelColor = .systemGray
+            c.controlSize = .small
+        }
         let bar = NSStackView(views: [plus, filterControl, viewControl, namesControl, defsControl, searchField])
         bar.spacing = 10
         settingsTable.tableColumns.forEach(settingsTable.removeTableColumn)
         settingsTable.dataSource = self
         settingsTable.delegate = self
-        settingsTable.usesAlternatingRowBackgroundColors = true
-        settingsTable.rowSizeStyle = .small
+        settingsTable.usesAlternatingRowBackgroundColors = false
+        settingsTable.rowSizeStyle = .custom
+        settingsTable.rowHeight = BuildSettingsTable.rowHeight
+        settingsTable.intercellSpacing = NSSize(width: 6, height: 2)
+        // Each section repeats the column titles in its own header row.
+        settingsTable.headerView = nil
         let scroll = NSScrollView()
         scroll.documentView = settingsTable
         scroll.hasVerticalScroller = true
@@ -485,6 +606,9 @@ extension ProjectEditorController {
         stack.alignment = .leading
         stack.edgeInsets = NSEdgeInsets(top: 0, left: 12, bottom: 0, right: 12)
         scroll.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -24).isActive = true
+        // B7-F14-SETTINGS item 1: the bar's width never sets the tab's; a
+        // narrow editor clips the bar instead of squeezing the navigator.
+        for s in [bar, stack] { s.setClippingResistancePriority(.defaultLow, for: .horizontal) }
         reloadSettings()
         return stack
     }
@@ -511,9 +635,9 @@ extension ProjectEditorController {
         let names = model.settingRows(target: selectedTarget, configuration: configuration, filter: filter).map(\.name).filter(matches)
         var left = Set(names)
         var out: [ProjectEditorModel.SettingSection] = []
-        for b in ProjectEditorModel.basicSections {
+        for b in BuildSettingsCatalog.sections {
             let inSection = b.settings.map(\.name).filter(left.contains)
-            if !inSection.isEmpty { out.append(.init(title: b.section, names: inSection)); left.subtract(inSection) }
+            if !inSection.isEmpty { out.append(.init(title: b.title, names: inSection)); left.subtract(inSection) }
         }
         // reference-ui-3.md §1.8: settings with no section go under User-Defined.
         if !left.isEmpty { out.append(.init(title: "User-Defined", names: left.sorted())) }
@@ -560,15 +684,18 @@ extension ProjectEditorController {
             cols = [("name", "Setting", 300), ("resolved", ProjectEditorModel.levelsColumnTitle(selectedTarget ?? model.projectName), 360)]
         } else {
             let titles = model.levelsColumnTitles(target: selectedTarget)
-            cols = [("name", titles[0], 240), ("resolved", titles[1], 140)]
+            // B7-F14-SETTINGS item 2: Resolved, the target, the project and the
+            // platform default fit a 1400-pt window's editor without scrolling.
+            let level = CGFloat(BuildSettingsTable.levelsLevelColumnWidth)
+            cols = [("name", titles[0], CGFloat(BuildSettingsTable.levelsSettingColumnWidth)), ("resolved", titles[1], CGFloat(BuildSettingsTable.levelsResolvedColumnWidth))]
             let anyTargetXC = settingRows.contains { $0.targetXCConfig != nil }, anyProjectXC = settingRows.contains { $0.projectXCConfig != nil }
             if let t = selectedTarget {
-                cols.append(("target", t, 120))
+                cols.append(("target", t, level))
                 if anyTargetXC { cols.append(("targetXCConfig", "Target xcconfig", 100)) }
             }
-            cols.append(("project", model.projectName, 120))
+            cols.append(("project", model.projectName, level))
             if anyProjectXC { cols.append(("projectXCConfig", "Project xcconfig", 100)) }
-            cols.append(("defaults", titles.last ?? "Defaults", 120))
+            if BuildSettingsTable.showsPlatformDefaultColumn { cols.append(("defaults", titles.last ?? "Defaults", level)) }
         }
         levelColumns = cols.map { ($0.0, $0.1) }
         guard settingsTable.tableColumns.map({ $0.identifier.rawValue }) != cols.map(\.0)
@@ -604,16 +731,42 @@ extension ProjectEditorController {
     }
 
     func levelText(_ s: ProjectEditorModel.SettingRow, _ id: String) -> String? {
+        let raw: String?
         switch id {
         case "resolved":
             if showsDefinitions, let level = s.providingLevel { return levelText(s, level) }
-            return s.resolved
-        case "target": return s.target
-        case "targetXCConfig": return s.targetXCConfig
-        case "project": return s.project
-        case "projectXCConfig": return s.projectXCConfig
-        default: return s.defaults
+            // An unset setting shows its platform default, as on Linux.
+            raw = model.resolvedOrPlatformDefault(s, target: selectedTarget, configuration: configuration)
+        case "target": raw = s.target
+        case "targetXCConfig": raw = s.targetXCConfig
+        case "project": raw = s.project
+        case "projectXCConfig": raw = s.projectXCConfig
+        default: raw = model.platformDefault(s, target: selectedTarget, configuration: configuration)
         }
+        // P-101: values show title-cased (Yes, Swift 6, macOS) unless
+        // Show Definitions is on.
+        guard let raw, !showsDefinitions else { return raw }
+        return BuildSettingValueDisplay.display(s.name, raw)
+    }
+
+    /// A section's header row: the disclosure and title in the Setting
+    /// column, the other columns' titles beside it (P-101).
+    func settingsSectionCell(_ title: String, column id: String) -> NSView {
+        guard id == "name" else {
+            let l = NSTextField(labelWithString: levelColumns.first { $0.id == id }?.title ?? "")
+            l.font = .boldSystemFont(ofSize: BuildSettingsTable.fontSize)
+            l.textColor = .secondaryLabelColor
+            l.lineBreakMode = .byTruncatingTail
+            return l
+        }
+        let d = SettingDisclosure(title: "", target: self, action: #selector(settingSectionToggled(_:)))
+        d.bezelStyle = .disclosure
+        d.setButtonType(.pushOnPushOff)
+        d.state = collapsedSettingSections.contains(title) ? .off : .on
+        d.value = title
+        let l = NSTextField(labelWithString: title)
+        l.font = .boldSystemFont(ofSize: BuildSettingsTable.fontSize)
+        return NSStackView(views: [d, l])
     }
 
     // MARK: Tables
@@ -622,9 +775,16 @@ extension ProjectEditorController {
         tableView === sidebar ? sidebarRowCount : settingsLines.count
     }
 
+    /// The list's rows are 23 pt and its PROJECT / TARGETS headers 31 pt
+    /// (workflows-observed.md §4); other tables keep their row height.
+    public func tableView(_ tableView: NSTableView, heightOfRow row: Int) -> CGFloat {
+        guard tableView === sidebar else { return tableView.rowHeight }
+        return CGFloat(sidebarIsHeader(row) ? ProjectEditorChrome.targetListGroupHeaderHeight : ProjectEditorChrome.targetListRowHeight)
+    }
+
     public func tableView(_ tableView: NSTableView, isGroupRow row: Int) -> Bool {
         if tableView === sidebar { return sidebarIsHeader(row) }
-        if case .section = settingsLines[row] { return true }
+        // Section rows span the columns (they repeat the column titles).
         return false
     }
 
@@ -643,14 +803,7 @@ extension ProjectEditorController {
         if tableView === sidebar { return sidebarCell(row) }
         switch settingsLines[row] {
         case .section(let title):
-            let d = SettingDisclosure(title: "", target: self, action: #selector(settingSectionToggled(_:)))
-            d.bezelStyle = .disclosure
-            d.setButtonType(.pushOnPushOff)
-            d.state = collapsedSettingSections.contains(title) ? .off : .on
-            d.value = title
-            let l = NSTextField(labelWithString: title)
-            l.font = .boldSystemFont(ofSize: 11)
-            return NSStackView(views: [d, l])
+            return settingsSectionCell(title, column: c?.identifier.rawValue ?? "name")
         case .setting(let n):
             guard let s = rowByName[n] else { return nil }
             let id = c?.identifier.rawValue ?? ""
@@ -660,7 +813,7 @@ extension ProjectEditorController {
             let f = cellField(text, editable: editable, identifier: n, id: id)
             let bold = settingIsBold(n)
             if bold && (id == "name" || id == "resolved") { f.font = .boldSystemFont(ofSize: 11) }
-            if settingsView == .levels, id == s.providingLevel, !multiple { outline(f) }
+            if settingsView == .levels, id == model.winningLevel(s, target: selectedTarget, configuration: configuration), !multiple { outline(f) }
             if id == "name", multiple {
                 let d = SettingDisclosure(title: "", target: self, action: #selector(settingExpansionToggled(_:)))
                 d.bezelStyle = .disclosure
@@ -675,14 +828,15 @@ extension ProjectEditorController {
             let editable = id == (selectedTarget == nil ? "project" : "target")
             let f = cellField(settingsCellText(row: row, column: id), editable: editable, identifier: "cfg:\(cfg):\(n)", id: id)
             if id == "name" { f.stringValue = "      " + cfg }
-            if id == perConfiguration[cfg]?[n]?.providingLevel { outline(f) }
+            if let r = perConfiguration[cfg]?[n], id == model.winningLevel(r, target: selectedTarget, configuration: cfg) { outline(f) }
             return f
         }
     }
 
     func cellField(_ text: String?, editable: Bool, identifier: String, id: String) -> NSTextField {
         let f = editable ? NSTextField(string: text ?? "") : NSTextField(labelWithString: text ?? "")
-        f.font = id == "name" ? .systemFont(ofSize: 11) : Theme.font
+        // P-101: 11-point text, values plain (not in boxes).
+        f.font = .systemFont(ofSize: BuildSettingsTable.fontSize)
         f.lineBreakMode = .byTruncatingMiddle
         f.cell?.truncatesLastVisibleLine = true
         f.toolTip = (text?.isEmpty ?? true) ? nil : text
@@ -695,14 +849,25 @@ extension ProjectEditorController {
         return f
     }
 
-    /// The cell of the level that supplies the value is outlined.
+    /// The cell of the level that supplies the value: a green-tinted cell,
+    /// no outline box (B7-F14-SETTINGS item 2).
     func outline(_ f: NSTextField) {
         f.wantsLayer = true
-        f.layer?.borderWidth = 1
-        f.layer?.borderColor = NSColor.controlAccentColor.cgColor
-        f.layer?.cornerRadius = 3
+        f.layer?.borderWidth = BuildSettingsTable.winningCellOutlined ? 1 : 0
+        f.layer?.cornerRadius = CGFloat(BuildSettingsTable.winningCellCornerRadius)
+        if BuildSettingsTable.winningCellIsTinted {
+            f.layer?.backgroundColor = Self.winningTint(for: f.effectiveAppearance).cgColor
+        }
         f.identifier = f.identifier ?? .init("providing")
         f.setAccessibilityHelp("Supplies the resolved value")
+    }
+
+    /// The winning cell's green tint for an appearance.
+    static func winningTint(for appearance: NSAppearance) -> NSColor {
+        let dark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        let hex = dark ? BuildSettingsTable.winningCellTint.dark : BuildSettingsTable.winningCellTint.light
+        return NSColor(srgbRed: CGFloat((hex >> 16) & 0xFF) / 255, green: CGFloat((hex >> 8) & 0xFF) / 255, blue: CGFloat(hex & 0xFF) / 255,
+                       alpha: CGFloat(BuildSettingsTable.winningCellTintOpacity))
     }
 
     final class SettingDisclosure: NSButton { var value = "" }

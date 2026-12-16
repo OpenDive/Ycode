@@ -204,7 +204,8 @@ final class ShellScriptedAdapter: DAPTransport, @unchecked Sendable {
         #expect(rows.filter { $0.kind == .gauge }.map(\.title) == ["CPU", "Memory", "Energy Impact", "Disk", "Network"])
         #expect(rows.first { $0.kind == .thread }?.title == "Thread 1  Queue: com.apple.main-thread (serial)")
         #expect(rows.filter { $0.kind == .frame }.map(\.title) == ["0 main", "1 __libc_start_main"])
-        #expect(rows.contains { $0.kind == .separator })
+        // P-128: frames 0 and 1 are adjacent, so no separator row between them (§8).
+        #expect(!rows.contains { $0.kind == .separator })
         #expect(rows.first { $0.title == "1 __libc_start_main" }?.isDimmed == true)
         #expect(m.debug.debugSelection == rows.first { $0.title == "0 main" }?.id)
 
@@ -280,6 +281,8 @@ final class ShellScriptedAdapter: DAPTransport, @unchecked Sendable {
         m.perform(.stop)
         await wait("the end") { !m.debug.isDebugging }
         #expect(m.console.contains(DebugPresentation.killedLine))
+        // §8: the session's end line ends the history.
+        #expect(m.console.hasSuffix(DebugPresentation.killedLine + "\n"))
     }
 
     @Test func argumentsAreReadFromTheEnclosingDeclaration() throws {

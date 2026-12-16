@@ -120,31 +120,7 @@ extension ProjectEditorController {
 
     // MARK: Build Rules
 
-    func buildRulesView(_ t: String) -> NSView {
-        let plus = symbolButton("plus", "Add build rule", #selector(addBuildRuleClicked), id: "addBuildRule")
-        let scope = NSSegmentedControl(labels: ProjectEditorModel.buildRuleScopes, trackingMode: .selectOne, target: self,
-                                       action: #selector(buildRuleScopeChosen(_:)))
-        scope.selectedSegment = ProjectEditorModel.buildRuleScopes.firstIndex(of: buildRuleScope) ?? 0
-        scope.identifier = .init("buildRuleScope")
-        let bar = NSStackView(views: [plus, scope, filterField("buildRules", value: tabFilters["buildRules"] ?? "")])
-        bar.spacing = 10
-        var views: [NSView] = [bar]
-        for (id, r) in model.ruleSectionIDs(target: t) where matchesFilter("buildRules", r.title) {
-            let process = NSTextField(labelWithString: r.process)
-            let using = NSTextField(labelWithString: r.using)
-            using.textColor = .secondaryLabelColor
-            let copy = NSButton(title: "Copy to Target", target: self, action: #selector(copyRuleClicked(_:)))
-            copy.identifier = .init("copy:" + id)
-            copy.controlSize = .small
-            let body = NSStackView(views: [process, using, copy])
-            body.orientation = .vertical
-            body.alignment = .leading
-            let trash = symbolButton("trash", "Delete build rule", #selector(removeRuleClicked(_:)), id: "remove:" + id)
-            trash.isBordered = false
-            views.append(section(r.title, body, accessory: [trash]))
-        }
-        return page(views)
-    }
+    // The cards: ProjectEditorBuildRuleCards.swift (B7-F14-SETTINGS item 5).
 
     @objc func buildRuleScopeChosen(_ s: NSSegmentedControl) {
         buildRuleScope = ProjectEditorModel.buildRuleScopes[max(0, s.selectedSegment)]
@@ -171,7 +147,8 @@ extension ProjectEditorController {
     @discardableResult
     public func copyBuildRule(_ id: String) -> String? {
         guard let t = selectedTarget else { return nil }
-        let copy = model.copyBuildRule(id, toTarget: t)
+        // A system rule ("system:<index>") becomes an editable custom rule.
+        let copy = model.copyRuleEntry(id, toTarget: t)
         onChange?(model.proj)
         showTab()
         return copy
@@ -219,22 +196,27 @@ extension ProjectEditorController {
         parallel.state = info.parallelizeCommandLine ? .on : .off
         parallel.identifier = .init("parallelize")
 
-        let locRows = model.localizationRows.map { r -> [NSView] in
-            [NSTextField.cell(r.name), NSTextField.cell(r.isDefault ? "Default" : ""), NSTextField.cell(ProjectEditorModel.filesLocalizedText(r.files))]
+        // P-106: Base first, then each region; the development region
+        // checked in Default; + / − / Set Default in the table's bar.
+        let locTable = model.localizationTable
+        let locRows = locTable.map { r -> [NSView] in
+            [NSTextField.cell(r.name), NSTextField.cell(r.isDefault ? ProjectEditorModel.defaultLocalizationMark : ""), NSTextField.cell(r.resources)]
         }
-        let locs = table("Localizations", columns: ["Localization", "Default", "Resources"], rows: locRows,
-                         plus: #selector(addLocalizationClicked(_:)), minus: #selector(removeLocalizationClicked(_:)))
-        tables["Localizations"]?.itemIDs = model.localizationRows.map(\.code)
         let setDefault = NSButton(title: "Set Default", target: self, action: #selector(setDefaultLocalizationClicked(_:)))
         setDefault.identifier = .init("setDefaultLocalization")
         setDefault.controlSize = .small
+        setDefault.bezelStyle = .smallSquare
+        setDefault.isBordered = ProjectEditorChrome.tableButtonsBordered
+        let locs = table("Localizations", columns: ["Localization", "Default", "Resources"], rows: locRows,
+                         plus: #selector(addLocalizationClicked(_:)), minus: #selector(removeLocalizationClicked(_:)), barExtras: [setDefault])
+        tables["Localizations"]?.itemIDs = locTable.map(\.code)
         let base = NSButton(checkboxWithTitle: "Use Base Internationalization", target: self, action: #selector(baseInternationalizationToggled(_:)))
         base.state = info.usesBaseInternationalization ? .on : .off
         base.identifier = .init("useBaseInternationalization")
         let configBody = NSStackView(views: [configs, cmdRow, parallel])
         configBody.orientation = .vertical
         configBody.alignment = .leading
-        let locBody = NSStackView(views: [locs, setDefault, base])
+        let locBody = NSStackView(views: [locs, base])
         locBody.orientation = .vertical
         locBody.alignment = .leading
         return page([section("Configurations", configBody), section("Localizations", locBody)])
@@ -328,7 +310,13 @@ extension ProjectEditorController {
         showTab()
     }
 
-    @objc func removeLocalizationClicked(_ b: NSButton) { if let c = selectedItemID("Localizations") { removeLocalization(c) } }
+    @objc func removeLocalizationClicked(_ b: NSButton) {
+        guard let c = selectedItemID("Localizations") else { return }
+        // "−" on Base turns Base Internationalization off (P-106).
+        model.removeLocalizationRow(c)
+        onChange?(model.proj)
+        showTab()
+    }
 
     public func removeLocalization(_ code: String) {
         model.removeLocalization(code)
@@ -336,7 +324,9 @@ extension ProjectEditorController {
         showTab()
     }
 
-    @objc func setDefaultLocalizationClicked(_ b: NSButton) { if let c = selectedItemID("Localizations") { setDevelopmentRegion(c) } }
+    @objc func setDefaultLocalizationClicked(_ b: NSButton) {
+        if let c = selectedItemID("Localizations"), c != "Base" { setDevelopmentRegion(c) }
+    }
 
     public func setDevelopmentRegion(_ code: String) {
         model.setDevelopmentRegion(code)

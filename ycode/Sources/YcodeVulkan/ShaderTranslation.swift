@@ -19,7 +19,8 @@
 //   Set 0 (the bindless heap): binding 0 sampled images, 1 storage images,
 //     2 samplers (runtime arrays). Heap index 0 is the null texture / sampler.
 //   Specialization constants: 0, 1, 2 threads per threadgroup; 3 total
-//     threadgroup memory bytes; 100 + n byte offset of [[threadgroup(n)]].
+//     threadgroup memory bytes; 5 vertex amplification count (default 1);
+//     100 + n byte offset of [[threadgroup(n)]].
 //   Vertex input: Location n = Metal attribute n; the Vulkan vertex binding
 //     of a Metal vertex buffer index is that index.
 //   Clip space: the back end flips y with a negative viewport height.
@@ -51,6 +52,8 @@ public enum YcodeMetalABI {
     public static let pushConstantBytes = 32
     public static let specWorkgroup: [UInt32] = [0, 1, 2]
     public static let specThreadgroupBytes: UInt32 = 3
+    /// `[[amplification_count]]` (default 1; the host draws one view, `b7-xr272.md`).
+    public static let specAmplificationCount: UInt32 = 5
     public static let specThreadgroupSlot0: UInt32 = 100
 }
 

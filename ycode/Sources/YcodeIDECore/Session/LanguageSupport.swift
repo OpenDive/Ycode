@@ -35,6 +35,8 @@ public final class LanguageService {
     public private(set) var liveDiagnostics: [String: [LSPDiagnostic]] = [:]
     /// Holds back the live issues of the line being typed (P-080).
     public var typingHold = LiveIssueHold()
+    /// Holds back errors no edit caused until a second check (B7-F15).
+    public private(set) var errorConfirmation = LiveErrorConfirmation()
     private var holdTasks: [String: Task<Void, Never>] = [:]
     /// Per document, the errors and text it was last sent again for.
     private var refreshedErrors: [URL: Int] = [:]
@@ -58,7 +60,10 @@ public final class LanguageService {
                 if n.method == "$/progress" {
                     let wasActive = self?.progress.isActive ?? false
                     if self?.progress.apply(n.params) == true { self?.onProgressChanged?() }
-                    if wasActive, self?.progress.isActive == false { self?.refreshDiagnosticsWithErrors() }
+                    if wasActive, self?.progress.isActive == false {
+                        self?.refreshDiagnosticsWithErrors()
+                        self?.recheckUnconfirmedErrors()
+                    }
                     continue
                 }
                 if n.method == "workspace/applyEdit" {
@@ -66,6 +71,9 @@ public final class LanguageService {
                     continue
                 }
                 guard n.method == "textDocument/publishDiagnostics", let (url, d) = LSPDiagnostic.published(n.params) else { continue }
+                // Diagnostics of a text older than the last one sent (an edit, or a
+                // reload from disk) describe text that is gone (B7-F14, bug 5).
+                if let v = n.params["version"]?.int, self?.isStale(url, version: v) == true { continue }
                 self?.publish(url: url, d)
             }
         }
@@ -98,6 +106,8 @@ public final class LanguageService {
         guard FileTypeRoles.usesLanguageService(url) else { return }
         let path = url.standardizedFileURL.path
         liveDiagnostics[path] = list
+        checkedPaths.insert(path)
+        errorConfirmation.published(path, list, serverBusy: progress.isActive)
         showLiveIssues(path)
         if list.contains(where: { $0.severity == 1 }) { scheduleLateRecheck() }
     }
@@ -122,6 +132,7 @@ public final class LanguageService {
             guard let self, !Task.isCancelled else { return }
             self.lateRecheck = nil
             self.refreshDiagnosticsWithErrors(late: true)
+            self.recheckUnconfirmedErrors()
         }
     }
 
@@ -129,7 +140,9 @@ public final class LanguageService {
     /// the line being typed while its hold lasts (P-080, `LiveIssueHold`);
     /// the held ones appear when the hold ends.
     private func showLiveIssues(_ path: String) {
-        let list = liveDiagnostics[path] ?? []
+        let all = liveDiagnostics[path] ?? []
+        // Errors no edit caused wait for a second check (B7-F15).
+        let list = errorConfirmation.isWaiting(path) ? all.filter { $0.severity != 1 } : all
         liveIssues[path] = Self.issues(file: path, typingHold.visible(list, path: path))
         onIssuesChanged?()
         guard let end = typingHold.holdEnd(path), typingHold.visible(list, path: path).count != list.count else { return }
@@ -163,6 +176,10 @@ public final class LanguageService {
         let v = (versions[url] ?? 0) + 1
         versions[url] = v
         client.didChange(url, text: text, version: v)
+        if openTexts[url] != text {
+            checkedPaths.remove(url.standardizedFileURL.path)
+            errorConfirmation.noteEdited(url.standardizedFileURL.path)
+        }
         typingHold.noteEdit(path: url.standardizedFileURL.path, old: openTexts[url], new: text)
         openTexts[url] = text
         let h = text.hashValue
@@ -180,11 +197,10 @@ public final class LanguageService {
     /// error (which the server publishes again) does not repeat this.
     func refreshDiagnosticsWithErrors(late: Bool = false) {
         for (url, text) in openTexts.sorted(by: { $0.key.path < $1.key.path }) {
+            // Waiting errors are sent again by `recheckUnconfirmedErrors`.
+            guard !errorConfirmation.isWaiting(url.standardizedFileURL.path) else { continue }
             guard let list = liveDiagnostics[url.standardizedFileURL.path], list.contains(where: { $0.severity == 1 }) else { continue }
-            var key = Hasher()
-            key.combine(text)
-            for d in list { key.combine(d.message); key.combine(d.start.line) }
-            let h = key.finalize()
+            let h = Self.refreshKey(text: text, list)
             // The late recheck keeps its own record, so it never uses up the
             // sending again when work progress ends (and the other way).
             if late {
@@ -196,6 +212,74 @@ public final class LanguageService {
             versions[url] = v
             client.didChange(url, text: text, version: v)
         }
+    }
+
+    /// The key of a document's text and diagnostics: it is sent again once
+    /// per key.
+    static func refreshKey(text: String, _ list: [LSPDiagnostic]) -> Int {
+        var key = Hasher()
+        key.combine(text)
+        for d in list { key.combine(d.message); key.combine(d.start.line) }
+        return key.finalize()
+    }
+
+    /// Sends the documents whose errors wait (`LiveErrorConfirmation`)
+    /// again, unchanged. The late recheck counts this as its one sending
+    /// for those errors.
+    func recheckUnconfirmedErrors() {
+        let byPath = Dictionary(openTexts.map { ($0.key.standardizedFileURL.path, $0) }, uniquingKeysWith: { a, _ in a })
+        for path in errorConfirmation.takeRechecks() {
+            guard let (url, text) = byPath[path] else { continue }
+            lateRefreshedErrors[url] = Self.refreshKey(text: text, liveDiagnostics[path] ?? [])
+            let v = (versions[url] ?? 0) + 1
+            versions[url] = v
+            client.didChange(url, text: text, version: v)
+        }
+    }
+
+    /// The paths whose diagnostics the server sent for their current text
+    /// (B7-F14, bug 5): a build's issues for a file edited since that build
+    /// give way to these once they come.
+    public private(set) var checkedPaths = Set<String>()
+    /// Per path, the version a reload from disk sent: older diagnostics are
+    /// dropped.
+    private(set) var reloadedVersions: [String: Int] = [:]
+
+    /// Whether diagnostics for `version` of `url` describe an older text than
+    /// the last one sent, or one older than a reload from disk. Compared by
+    /// standardized path, as the server may spell the URL differently.
+    private func isStale(_ url: URL, version: Int) -> Bool {
+        let path = url.standardizedFileURL.path
+        if let floor = reloadedVersions[path], version < floor { return true }
+        guard let sent = versions.first(where: { $0.key.standardizedFileURL.path == path })?.value else { return false }
+        return version < sent
+    }
+
+    /// The file was read again from disk (a git checkout or revert outside
+    /// Ycode, File ▸ Revert to Saved): the live issues of its old text go
+    /// at once, the new text goes to the server (with no typing hold: no
+    /// one is typing), and diagnostics of older versions are ignored
+    /// (B7-F14, bug 5).
+    public func reloaded(_ url: URL, text: String) {
+        guard Self.handles(url) else { return }
+        let path = url.standardizedFileURL.path
+        let had = liveDiagnostics[path]?.isEmpty == false || liveIssues[path]?.isEmpty == false
+        liveDiagnostics[path] = nil
+        liveIssues[path] = nil
+        checkedPaths.remove(path)
+        holdTasks.removeValue(forKey: path)?.cancel()
+        refreshedErrors[url] = nil
+        lateRefreshedErrors[url] = nil
+        // The new text's diagnostics describe a change: they show at once.
+        errorConfirmation.forget(path)
+        errorConfirmation.noteEdited(path)
+        if had { onIssuesChanged?() }
+        guard versions[url] != nil else { return fileChangedOnDisk(url) }
+        // The editor may have sent the new text already (its change
+        // notification comes first); then that version is the floor.
+        if openTexts[url] != text { change(url, text: text) }
+        typingHold.forget(path)
+        reloadedVersions[path] = versions[url]
     }
 
     /// The file was written (`textDocument/didSave`).
@@ -210,6 +294,7 @@ public final class LanguageService {
         textHashes[url] = nil
         openTexts[url] = nil
         typingHold.forget(url.standardizedFileURL.path)
+        errorConfirmation.forget(url.standardizedFileURL.path)
         refreshedErrors[url] = nil
         lateRefreshedErrors[url] = nil
         client.didClose(url)

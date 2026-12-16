@@ -34,6 +34,9 @@ def repository(path, state):
 
 def main():
     deps = os.path.abspath(sys.argv[1])
+    # A pin two packages share (swift-syntax: ycode and Tools/ycode-sdk-macros)
+    # becomes one repository.
+    prepared = {}
     for package in sys.argv[2:]:
         resolved_path = os.path.join(package, "Package.resolved")
         with open(resolved_path) as f:
@@ -46,7 +49,9 @@ def main():
         for pin in resolved["pins"]:
             path = os.path.join(deps, pin["identity"])
             old = pin["state"]["revision"]
-            new = repository(path, pin["state"])
+            if path not in prepared:
+                prepared[path] = repository(path, pin["state"])
+            new = prepared[path]
             pin["state"]["revision"] = new
             manifest = manifest.replace(old, new)
             url = re.sub(r"\.git$", "", pin["location"])

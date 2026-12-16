@@ -60,6 +60,7 @@ public enum StreamingSubprocess {
             p.standardError = err.childEnd
             p.standardInput = inPipe?.childEnd ?? FileHandle.nullDevice
             let state = RunState()
+            let exited = ProcessExit(of: p)
             continuation.onTermination = { reason in
                 if case .cancelled = reason { state.cancel() }
             }
@@ -108,7 +109,7 @@ public enum StreamingSubprocess {
                     }
                 }
                 if !buffer.isEmpty { continuation.yield(String(decoding: buffer, as: UTF8.self)) }
-                p.waitUntilExit()
+                exited.wait()
                 errDone.wait()
                 state.finished()
                 if p.terminationStatus == 0 && p.terminationReason == .exit {

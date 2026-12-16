@@ -130,7 +130,8 @@ private func find(_ items: [OutlineItem], _ title: String) -> OutlineItem? {
         c.loadView()
         await c.idle()   // changes and diffs are read in the background
         #expect(c.authorLabel.stringValue.contains("Ada Tester") && c.authorLabel.stringValue.contains("ada@ycode.invalid"))
-        #expect(c.amendLabel.stringValue.hasPrefix("Amend \"") && c.amendLabel.stringValue.count == "Amend \"1234567\"".count)
+        // P-133: Amend “<short hash>” (curly quotes, workflows-observed.md §10).
+        #expect(c.amendLabel.stringValue.hasPrefix("Amend \u{201C}") && c.amendLabel.stringValue.count == "Amend \u{201C}1234567\u{201D}".count)
         #expect(c.placeholderLabel.stringValue == "Commit message (required)" && !c.placeholderLabel.isHidden)
         #expect(CommitEditorController.scopeTitles == ["All Changes", "Unstaged", "Staged"])
         #expect(c.cards.count == 2 && !c.commitButton.isEnabled && c.stageAllButton.isEnabled)
@@ -143,7 +144,8 @@ private func find(_ items: [OutlineItem], _ title: String) -> OutlineItem? {
         #expect(c.cards.isEmpty)
         c.stageAll()
         await c.idle()
-        #expect(c.cards.count == 2 && !c.stageAllButton.isEnabled)
+        // P-133: everything staged, the button is Unstage All.
+        #expect(c.cards.count == 2 && c.stageAllButton.title == "Unstage All" && c.stageAllButton.isEnabled)
         c.setScope(.all)
         // Discard a tracked, staged file: back to HEAD in index and working copy.
         c.discard(dir.appendingPathComponent("Sources/App/main.swift").path)

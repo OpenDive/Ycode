@@ -4,6 +4,7 @@ import Testing
 import YcodeDebug
 @testable import YcodeIDECore
 import YcodeLanguage
+import YcodeSubprocess
 @testable import YcodeUI
 
 private let ycodeDir = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
@@ -72,8 +73,9 @@ private let ycodeDir = URL(fileURLWithPath: #filePath).deletingLastPathComponent
         p.arguments = ["swift", "build", "--package-path", dir.path, "-Xswiftc", "-index-store-path", "-Xswiftc", dir.appendingPathComponent(".build/index-store").path]
         p.standardOutput = FileHandle.nullDevice
         p.standardError = FileHandle.nullDevice
+        let pExit = ProcessExit(of: p)
         try p.run()
-        p.waitUntilExit()
+        pExit.wait()
         let shapes = dir.appendingPathComponent("Sources/Geo/Shapes.swift"), use = dir.appendingPathComponent("Sources/Geo/Use.swift")
         let session = WorkspaceSession(model: try WorkspaceModel(url: dir))
         let wc = WorkspaceWindowController(session: session, loadDestinations: false, startLanguageService: false)

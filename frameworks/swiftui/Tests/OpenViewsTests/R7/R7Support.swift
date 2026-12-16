@@ -40,8 +40,8 @@ final class Harness {
     let host: AppHost
 
     init<V: View>(size: CGSize = CGSize(width: 400, height: 400), scale: Double = 1, presenter: Bool = false,
-                  @ViewBuilder content: @escaping () -> V) {
-        backend = HeadlessBackend(scale: scale)
+                  refreshRate: Double = 60, @ViewBuilder content: @escaping () -> V) {
+        backend = HeadlessBackend(scale: scale, refreshRate: refreshRate)
         HarnessApp.content = { AnyView(content()) }
         HarnessApp.size = size
         host = AppHost(HarnessApp.self, backend: backend)

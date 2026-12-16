@@ -26,9 +26,10 @@ extension XcodebuildEngine {
         let out = try SpawnPipe(childReads: false)
         process.standardOutput = out.childEnd
         process.standardError = FileHandle.nullDevice
+        let processExited = ProcessExit(of: process)
         try process.runWithSignalsUnblocked(closingChildEndsOf: out)
         let data = out.fileHandleForReading.readDataToEndOfFile()
-        process.waitUntilExit()
+        processExited.wait()
         guard let list = try JSONSerialization.jsonObject(with: data) as? [[String: Any]] else { return [] }
         return list.map { entry in
             let s = (entry["buildSettings"] as? [String: Any] ?? [:]).compactMapValues { $0 as? String }

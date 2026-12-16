@@ -58,6 +58,7 @@ extension SourceEditorController {
     /// The text container ends 10 before the minimap's separator (80
     /// columns in an 850-point editor).
     func updateTextContainerWidth() {
+        defer { if showsAuthors { layoutAuthorsColumn() } }   // P-073 (AuthorsColumnView.swift)
         guard Preferences.shared.wrapLines, let tc = textView.textContainer else { return }
         let clip = scrollView.contentView
         // Before the editor has a size, the container follows the view.
@@ -74,8 +75,9 @@ extension SourceEditorController {
         } else {
             end = visibleEnd
         }
-        // A row's last cell may end a point past the edge (row 115).
-        let width = max(40, min(end, visibleEnd) - textView.textContainerOrigin.x) + CGFloat(EditorMetrics.wrapTolerance)
+        // A row's last cell may end a point past the edge (row 115); the
+        // Authors column takes its room after the text (P-073).
+        let width = max(40, min(end, visibleEnd) - authorsColumnRoom - textView.textContainerOrigin.x) + CGFloat(EditorMetrics.wrapTolerance)
         let docWidth = clip.bounds.width + min(0, clip.bounds.minX)
         // A re-wrap keeps the first visible line at the top (I.4, row 179).
         guard tc.widthTracksTextView || abs(tc.size.width - width) > 0.5 || abs(textView.frame.width - docWidth) > 0.5 else { return }
@@ -152,12 +154,19 @@ extension SourceEditorController {
 extension SourceEditorController: NSTextContentStorageDelegate {
     public nonisolated func textContentStorage(_ textContentStorage: NSTextContentStorage, textParagraphWith range: NSRange) -> NSTextParagraph? {
         let snap = wrapSnapshot
-        guard snap.wraps, snap.advance > 0, let text = textContentStorage.textStorage, NSMaxRange(range) <= text.length, range.length > 0 else { return nil }
+        let room = reviewGapSnapshot[range.location] ?? 0   // Code Review's removed lines (P-135)
+        let after = reviewGapAfterSnapshot[range.location] ?? 0   // …and a removal at the end
+        let wraps = snap.wraps && snap.advance > 0
+        guard wraps || room > 0 || after > 0, let text = textContentStorage.textStorage, NSMaxRange(range) <= text.length, range.length > 0 else { return nil }
         let para = text.attributedSubstring(from: range)
-        let indent = EditorMetrics.wrappedIndent(of: Substring(para.string), tabWidth: snap.tabWidth)
         let base = (para.attribute(.paragraphStyle, at: 0, effectiveRange: nil) as? NSParagraphStyle) ?? NSParagraphStyle.default
         let style = (base.mutableCopy() as? NSMutableParagraphStyle) ?? NSMutableParagraphStyle()
-        style.headIndent = CGFloat(indent) * snap.advance
+        if wraps {
+            let indent = EditorMetrics.wrappedIndent(of: Substring(para.string), tabWidth: snap.tabWidth)
+            style.headIndent = CGFloat(indent) * snap.advance
+        }
+        style.paragraphSpacingBefore = room
+        style.paragraphSpacing = after
         let out = NSMutableAttributedString(attributedString: para)
         out.addAttribute(.paragraphStyle, value: style, range: NSRange(location: 0, length: out.length))
         return NSTextParagraph(attributedString: out)

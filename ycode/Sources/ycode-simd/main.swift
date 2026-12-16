@@ -136,7 +136,7 @@ let usage = """
                       [--host-libs <dir>] [--keep-going] [--libfunc-return <name>=<value>[,...]] [--repeat N]
                       [--env K=V]... [--host-bootstrap [--debug-bootstrap-discard]] [--exec-args <arg>...]
            ycode-simd --device <dir> --runtime-root <dir> [--udid <UDID>] [--job-path <dir>]... [--env K=V]...
-                      [--device-type <id>] [--vision-display <w>x<h>] (--list-device-types; default: iphone-duo on iOS 27.1, iphone-18-pro on iOS 27.0
+                      [--device-type <id>] [--vision-display <w>x<h>] (--list-device-types; default: iphone-duo on iOS 27.1 and later, iphone-18-pro on iOS 27.0
                       runtimes, vision-pro on visionOS, apple-watch-series-12-46mm on watchOS; a device keeps its first type)
                       [--runtime-paths] [--oneshot "/guest/program arg..."]... [--oneshot-delay S] [--runtime-job <label>]...
                       [--install-app <host .app>] [--launch <bundle id> [--app-arg A]... [--app-env K=V]... [--app-url U]]
@@ -839,6 +839,7 @@ if isHealthClient(CommandLine.arguments) { runHealthClient(CommandLine.arguments
 if isSettingsClient(CommandLine.arguments) { runSettingsClient(CommandLine.arguments) }
 // The pairing commands (PairingCommand.swift): nothing else starts.
 if isPairingCommand(CommandLine.arguments) { runPairingCommand(CommandLine.arguments) }
+if isRelocateCommand(CommandLine.arguments) { runRelocateCommand(CommandLine.arguments) }
 if isControlClient(CommandLine.arguments) { runControlClient(CommandLine.arguments) }
 // A privacy change for a device (CameraDevice.swift): nothing else starts.
 if isPrivacyClient(CommandLine.arguments) { runPrivacyClient(CommandLine.arguments) }

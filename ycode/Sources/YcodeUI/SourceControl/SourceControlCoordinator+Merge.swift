@@ -19,12 +19,12 @@ extension SourceControlCoordinator {
     /// The merge confirmation for `branch` (§1.2); with `choices`, a pop-up
     /// to pick the branch (Integrate ▸ Merge…).
     @discardableResult
-    public func presentMergeAlert(branch: String, choices: [String]? = nil) -> MergeAlertView? {
+    public func presentMergeAlert(branch: String, choices: [String]? = nil, into: Bool = false) -> MergeAlertView? {
         guard let w = owner.window, let overlay = MergeOverlayView.install(in: w) else { return nil }
-        let alert = MergeAlertView(branch: branch, current: snapshot.currentBranch ?? "HEAD", choices: choices)
+        let alert = MergeAlertView(branch: branch, current: snapshot.currentBranch ?? "HEAD", choices: choices, into: into)
         alert.onMerge = { [weak self, weak overlay] b in
             overlay?.dismissAlert()
-            self?.merge(b)
+            if into { self?.mergeCurrent(into: b) } else { self?.merge(b) }
         }
         alert.onCancel = { [weak overlay] in overlay?.close() }
         overlay.showAlert(alert)

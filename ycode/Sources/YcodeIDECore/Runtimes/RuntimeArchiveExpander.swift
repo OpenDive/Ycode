@@ -102,6 +102,7 @@ public struct PythonAEAExpander: RuntimeArchiveExpander {
         p.standardOutput = output.childEnd
         p.standardError = errors.childEnd
         let errText = LockedText()
+        let exited = ProcessExit(of: p)
         try p.runWithSignalsUnblocked(closingChildEndsOf: input, output, errors)
         // Standard error, read to its end on its own thread.
         let drained = DispatchSemaphore(value: 0)
@@ -119,7 +120,7 @@ public struct PythonAEAExpander: RuntimeArchiveExpander {
         var readError: Error?
         do { try reader.extract() } catch { readError = error }
         if readError != nil, p.isRunning { p.terminate() }
-        p.waitUntilExit()
+        exited.wait()
         drained.wait()
         try cancel.check()
         let said = RuntimeSecrets.scrub(errText.text, extra: [key]).trimmed

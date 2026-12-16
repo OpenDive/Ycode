@@ -30,6 +30,7 @@ extension ShellAppModel {
         case "showDeveloperDocumentation:", "showHumanInterfaceGuidelines:", "openMoreDeveloperTools:": return (true, false)
         // Manage Devices… and Open Developer Tool ▸ Device Hub (ShellAppModel+DeviceHub.swift).
         case "showDevices:": return (true, false)
+        case AXInspectorConstants.menuAction: return (true, false)   // Open Developer Tool ▸ Accessibility Inspector (B7-AXINSPECT)
         default: break
         }
         guard workspace != nil else { return nil }
@@ -38,22 +39,24 @@ extension ShellAppModel {
         case "moveFocusToNextEditorPane:", "moveFocusToPreviousEditorPane:": return (true, false)
         // File and View (P-008, P-011).
         case "openTerminalAtLocation:", "changeEditorOrientation:": return (true, false)
+        case "archiveProduct:": return (workspace?.session.model.kind != .package && workspace?.scheme != nil, false)   // B7-ARCHIVE
         // Debug ▸ Simulate Location (P-015): the current choice, listed
         // disabled until a run on the Ycode simulator takes locations.
         case "ycodeUnavailableDontSimulateLocation:": return (false, true)
         // Editor (P-007): Wrap Lines is the editing preference the Linux
-        // editor follows; the Linux minimap is always drawn (its check mark).
+        // editor follows (Minimap: ShellMenuCoverage+B7Carry.swift).
         case "toggleWrapLines:": return (workspace?.editor != nil, Preferences.shared.wrapLines)
         // Editor ▸ Invisibles, Scope Guides, Code Coverage (beta 5): the
         // editing preferences the Linux editor draws (B5-EDITOR2), as macOS.
         case "toggleInvisibles:": return (workspace?.editor != nil, Preferences.shared.showInvisibles)
         case "toggleScopeGuides:": return (workspace?.editor != nil, Preferences.shared.scopeGuides != .none)
         case "toggleCodeCoverage:": return (workspace?.editor != nil, Preferences.shared.showCodeCoverage)
-        case "toggleMinimap:": return (false, workspace?.editor != nil)
         // Editor ▸ Show Editor Only (P-006): hides the canvas.
         case "showEditorOnly:": return (true, false)
         // View ▸ Show Quick Actions… and Product ▸ Scheme ▸ New Scheme… (B5-POPOVERS, P-086, P-112).
         case "showQuickActions:", "newScheme:": return (true, false)
+        // Product ▸ Scheme ▸ Edit Scheme… (⌘<) and Manage Schemes… (B7-SCHEMES).
+        case "editScheme:", "manageSchemes:": return (workspace != nil, false)
         default: return nil
         }
     }
@@ -73,8 +76,12 @@ extension ShellAppModel {
             guard let w = workspace else { return false }
             if w.document != nil || w.structuredEditor != nil { w.closeCurrentDocument() } else { closeWorkspace() }
         case "performClose:": closeWorkspace()
+        case "editScheme:": workspace?.showSchemeEditor()   // B7-SCHEMES
+        case "manageSchemes:": workspace?.showManageSchemes()   // B7-SCHEMES
+        case "archiveProduct:": archiveProduct()   // B7-ARCHIVE (+Archive.swift)
         case "clearRecentProjects:": clearRecent()
         case "showDevices:": showDevices()
+        case AXInspectorConstants.menuAction: showAccessibilityInspector()   // B7-AXINSPECT
         case "showDeveloperDocumentation:": openLink(HelpLinks.developerDocumentation)
         case "showHumanInterfaceGuidelines:": openLink(HelpLinks.humanInterfaceGuidelines)
         case "openMoreDeveloperTools:": openLink(HelpLinks.moreDeveloperTools)
@@ -136,6 +143,8 @@ extension WorkspaceShellModel {
         c.editorPaneCount = panes.panes.count
         c.repositoryHasRemote = sourceControl.menuState.hasRemote
         c.pasteboardHasText = MenuCoverage.clipboardHasText   // ShellMenuCoverage.swift (P-213)
+        c.toolbarShown = isToolbarShown   // ShellMenuCoverage+B7Carry.swift
+        c.inlineIssuesShown = showsInlineIssues
         if let id = selection, let item = root.find(id: id) {
             c.hasNavigatorFileSelection = item.isFile
             c.projectSelection = item.isFile ? .file : .group

@@ -55,8 +55,9 @@ public struct NewSchemeModel: Equatable, Sendable {
 
     /// Writes the scheme: shared (`xcshareddata/xcschemes`) in the
     /// target's project, built as the scheme Ycode autocreates for that
-    /// target. The project's autocreated schemes are written first, so
-    /// they stay listed once it has a scheme file. Returns the scheme.
+    /// target. The target's autocreated scheme, which the new one would
+    /// take the place of, is written too, so it stays listed. Returns the
+    /// scheme.
     @discardableResult
     public func create(in model: WorkspaceModel, user: String = NSUserName()) throws -> Scheme {
         guard targets.indices.contains(selected) else { throw Failure.noTarget }
@@ -69,12 +70,12 @@ public struct NewSchemeModel: Equatable, Sendable {
               var scheme = WorkspaceModel.autocreatedScheme(for: obj, in: proj, containerName: t.container.lastPathComponent) else {
             throw Failure.noTarget
         }
-        let siblings = model.autocreatedSchemes(user: user).filter { $0.url?.path.hasPrefix(t.container.path + "/") == true }
-        for s in siblings { _ = try? s.save() }
+        let before = model.autocreatedSchemes(user: user)
         scheme.name = n
         scheme.isShared = true
         scheme.url = Scheme.fileURL(container: t.container, name: n, shared: true, user: user)
         try scheme.save()
+        model.keepAutocreatedSchemes(before, user: user)
         return scheme
     }
 }

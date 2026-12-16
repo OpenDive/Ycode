@@ -19,12 +19,16 @@ public final class MergeAlertView: NSView {
     public private(set) var chooser: NSPopUpButton?
     public private(set) var branch: String
     let current: String
+    /// Merge into Branch… (P-136): the current branch is merged into the
+    /// chosen one.
+    public let mergesInto: Bool
     var onMerge: ((String) -> Void)?
     var onCancel: (() -> Void)?
 
-    public init(branch: String, current: String, choices: [String]? = nil) {
+    public init(branch: String, current: String, choices: [String]? = nil, into: Bool = false) {
         self.branch = branch
         self.current = current
+        self.mergesInto = into
         super.init(frame: NSRect(x: 0, y: 0, width: MergeSheetMetrics.alertWidth, height: MergeSheetMetrics.alertHeight))
         wantsLayer = true
         layer?.cornerRadius = MergeSheetMetrics.cornerRadius
@@ -69,7 +73,7 @@ public final class MergeAlertView: NSView {
             p.controlSize = .small
             p.target = self
             p.action = #selector(chosen(_:))
-            p.setAccessibilityLabel("Branch to merge from")
+            p.setAccessibilityLabel(into ? "Branch to merge into" : "Branch to merge from")
             chooser = p
             addSubview(p)
         }
@@ -93,8 +97,9 @@ public final class MergeAlertView: NSView {
     public override var acceptsFirstResponder: Bool { true }
 
     func updateTexts() {
-        titleField.stringValue = MergeSheetText.alertTitle(branch: branch)
-        messageField.stringValue = MergeSheetText.alertMessage(branch: branch, current: current)
+        titleField.stringValue = mergesInto ? CurrentBranchMenuText.intoTitle(target: branch) : MergeSheetText.alertTitle(branch: branch)
+        messageField.stringValue = mergesInto ? CurrentBranchMenuText.intoMessage(target: branch, current: current)
+            : MergeSheetText.alertMessage(branch: branch, current: current)
     }
 
     /// No description (§16.1): the sheet's title text names it.

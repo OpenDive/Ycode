@@ -44,6 +44,8 @@ extension NavigatorAreaController {
     func addTrailingGlyph(_ symbol: String, tint: NSColor?, to cell: NSView, label: NSView) {
         let v = NSImageView(image: NSImage(systemSymbolName: symbol, accessibilityDescription: nil) ?? NSImage())
         v.contentTintColor = tint ?? .secondaryLabelColor
+        // White on the accent band, as the Linux rows (a failed build's error image, P-122).
+        if let c = cell as? NavigatorCellView { c.trailingGlyph = v; c.trailingTint = v.contentTintColor }
         v.translatesAutoresizingMaskIntoConstraints = false
         cell.addSubview(v)
         NSLayoutConstraint.activate([

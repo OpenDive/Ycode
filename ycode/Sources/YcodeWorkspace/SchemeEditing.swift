@@ -15,6 +15,8 @@ extension Scheme {
         }
         var node = XMLNode(name)
         edit(&node)
+        // An edit that sets nothing adds no empty element.
+        guard !node.attributes.isEmpty || !node.children.isEmpty else { return }
         let rank = Self.actionElements.firstIndex(of: name) ?? Self.actionElements.count
         let at = document.children.firstIndex { (Self.actionElements.firstIndex(of: $0.name) ?? 99) > rank } ?? document.children.count
         document.children.insert(node, at: at)
@@ -158,6 +160,11 @@ extension Scheme {
     public static func autocreated(for target: BuildableReference, isTestBundle: Bool, isRunnable: Bool,
                                    hostedTests: [BuildableReference], autocreateTestPlan: Bool) -> Scheme {
         var s = autocreated(for: target, isTestBundle: isTestBundle, isRunnable: isRunnable)
+        // The test bundles it hosts are built for testing (and analysis), so
+        // Build lists them too: "Build 2 targets" (P-114).
+        if !isTestBundle {
+            for t in hostedTests { s.addBuildEntry(t, actions: [.testing, .analyzing]) }
+        }
         guard let i = s.document.children.firstIndex(where: { $0.name == "TestAction" }) else { return s }
         var test = s.document.children[i]
         if autocreateTestPlan { test["shouldAutocreateTestPlan"] = "YES" }

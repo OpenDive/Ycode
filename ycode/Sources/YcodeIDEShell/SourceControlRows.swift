@@ -43,9 +43,12 @@ public enum SourceControlRows {
     }
 
     /// The Changes tree: "<repository>  <branch>", "Uncommitted Changes"
-    /// with the count, one row per change with its status letter.
+    /// with the count, one row per change with its status letter; none
+    /// with nothing to commit (the navigator shows "No Changes").
     public static func changes(_ s: SourceControlSnapshot, collapsed: Set<String>) -> [OutlineRow] {
         guard s.repository != nil else { return [] }
+        // P-049: nothing to commit, no rows ("No Changes").
+        if ChangesNavigatorLook.showsNoChanges(changes: s.changes, integration: s.integration) { return [] }
         var out = [header(s, collapsed: collapsed, repositories: false)]
         guard !collapsed.contains("repository") else { return out }
         let gid = "group:Uncommitted Changes"
@@ -114,6 +117,31 @@ public enum SourceControlRows {
         return out
     }
 
+    /// Every expandable row of the Repositories tree (the tree fully open).
+    public static func repositoriesExpandableIDs(_ s: SourceControlSnapshot) -> [String] {
+        repositories(s, collapsed: []).filter(\.isExpandable).map(\.id)
+    }
+
+    /// The Repositories tree with only `expanded` rows open (B7-F14,
+    /// `RepositoriesExpansion`: it opens collapsed).
+    public static func repositories(_ s: SourceControlSnapshot, expanded: Set<String>) -> [OutlineRow] {
+        repositories(s, collapsed: Set(repositoriesExpandableIDs(s)).subtracting(expanded))
+    }
+
+    /// The expandable rows under `id` in the fully open tree (an
+    /// option-click opens or closes them with it).
+    public static func repositoriesDescendants(of id: String, _ s: SourceControlSnapshot) -> [String] {
+        let all = repositories(s, collapsed: [])
+        guard let i = all.firstIndex(where: { $0.id == id }) else { return [] }
+        let level = all[i].level
+        var out: [String] = []
+        for r in all[(i + 1)...] {
+            if r.level <= level { break }
+            if r.isExpandable { out.append(r.id) }
+        }
+        return out
+    }
+
     /// Names split on `/` into folders ("feature/observe" → feature ▸ observe);
     /// folders first, then leaves, each sorted.
     static func foldered(_ names: [String], current: String?, key: String, symbol: String, level: Int, collapsed: Set<String>) -> [OutlineRow] {
@@ -172,6 +200,8 @@ public struct CommitDetail: Equatable, Sendable {
     public var files: [CommitFile]
     /// Local branches containing the commit.
     public var branches: [String]
+    /// Each file's diff, shown inline under the header (P-134).
+    public var diffs: [CommitDiffs.File] = []
 }
 
 public struct CommitFile: Equatable, Sendable, Identifiable {

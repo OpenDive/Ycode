@@ -453,6 +453,16 @@ func hostRmdir(_ path: String) throws {
     guard rmdir(path) == 0 else { throw DarwinErrnoError(hostErrno()) }
 }
 
+func hostSymlink(_ target: String, _ path: String) throws {
+    guard symlink(target, path) == 0 else { throw DarwinErrnoError(hostErrno()) }
+}
+
+/// A hard link that does not follow a final symbolic link of `from` (the
+/// caller resolved it when it should be followed).
+func hostLink(_ from: String, _ to: String) throws {
+    guard linkat(AT_FDCWD, from, AT_FDCWD, to, 0) == 0 else { throw DarwinErrnoError(hostErrno()) }
+}
+
 func hostReadLink(_ path: String) throws -> String {
     var buffer = [CChar](repeating: 0, count: 4097)
     let n = readlink(path, &buffer, 4096)
@@ -1832,6 +1842,46 @@ extension DarwinFileSystem {
         guard let st = r.stat else { throw DarwinErrnoError(DarwinErrnoCode.ENOENT) }
         guard st.isSymbolicLink else { throw DarwinErrnoError(DarwinErrnoCode.EINVAL) }
         return try hostReadLink(r.hostPath)
+    }
+
+    /// `symlink`, `symlinkat`: a symbolic link at `path` whose target is
+    /// stored as given; resolution reads it in the guest namespace (an
+    /// absolute target names a guest path). An empty target is ENOENT; any
+    /// existing name (a socket file and a guest-namespace link included)
+    /// EEXIST; a missing parent ENOENT; a read-only prefix (and `/dev`) EROFS.
+    public func symlink(_ target: String, at path: String) throws {
+        guard !target.isEmpty else { throw DarwinErrnoError(DarwinErrnoCode.ENOENT) }
+        let r = try resolve(path, followFinal: false)
+        guard r.stat == nil, r.guestLink == nil else { throw DarwinErrnoError(DarwinErrnoCode.EEXIST) }
+        guard r.prefix.writable, !r.hostPath.isEmpty, r.device == nil else { throw DarwinErrnoError(DarwinErrnoCode.EROFS) }
+        let watched = VnodeNotes.capture(r.hostPath)
+        try hostSymlink(target, r.hostPath)
+        FileChangeFeed.note(.created, .symbolicLink, r.guestPath, pid: ownerPID)
+        // xnu VNOP_SYMLINK: a new entry in the parent.
+        watched?.post(directory: VnodeNote.write)
+    }
+
+    /// `link`, `linkat`: a new name `to` for the file at `from`. A final
+    /// symbolic link of `from` is linked itself unless `follow`
+    /// (`AT_SYMLINK_FOLLOW`). Missing source ENOENT; a directory EPERM; an
+    /// existing `to` EEXIST; a read-only prefix EROFS; names on two host
+    /// volumes (or a device node) EXDEV.
+    public func link(_ from: String, to: String, follow: Bool = false) throws {
+        let a = try resolve(from, followFinal: follow)
+        let b = try resolve(to, followFinal: false)
+        if a.device != nil || b.device != nil { throw DarwinErrnoError(18) }  // EXDEV
+        guard let st = a.stat, !a.hostPath.isEmpty, sockets.nodes[a.guestPath] == nil else {
+            throw DarwinErrnoError(DarwinErrnoCode.ENOENT)
+        }
+        guard !st.isDirectory else { throw DarwinErrnoError(DarwinErrnoCode.EPERM) }
+        guard b.stat == nil, b.guestLink == nil else { throw DarwinErrnoError(DarwinErrnoCode.EEXIST) }
+        guard b.prefix.writable, !b.hostPath.isEmpty else { throw DarwinErrnoError(DarwinErrnoCode.EROFS) }
+        let watchedSource = VnodeNotes.capture(a.hostPath), watched = VnodeNotes.capture(b.hostPath)
+        try hostLink(a.hostPath, b.hostPath)
+        FileChangeFeed.note(.created, FileChange.item(st), b.guestPath, pid: ownerPID)
+        // xnu VNOP_LINK: NOTE_LINK on the file, NOTE_WRITE on the new parent.
+        watchedSource?.post(object: VnodeNote.link)
+        watched?.post(directory: VnodeNote.write)
     }
 
     // MARK: Socket files

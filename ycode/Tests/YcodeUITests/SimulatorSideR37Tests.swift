@@ -291,7 +291,7 @@ private let ycodeDir = URL(fileURLWithPath: #filePath).deletingLastPathComponent
             // The iPhone Duo row also has Start, Open in New Window and the
             // pose commands (device-hub.md), disabled while it is not running
             // (Start needs the window's start action).
-            #expect(menu.items.map(\.title) == ["Start", "", "Open in New Window", "", "Closed", "Partially Open", "Open", "Rotate Left",
+            #expect(menu.items.map(\.title) == ["Start", "", "Open in New Window", "Share…", "", "Closed", "Partially Open", "Open", "Rotate Left",
                                                 "Rotate Right", "", "Erase All Content and Settings…"] && menu.items.last!.isEnabled)
             #expect(menu.items.filter { ["Closed", "Partially Open", "Open", "Rotate Left", "Rotate Right", "Open in New Window"].contains($0.title) }
                 .allSatisfy { !$0.isEnabled })
@@ -478,15 +478,16 @@ private let ycodeDir = URL(fileURLWithPath: #filePath).deletingLastPathComponent
         #expect(wc.previewActivityText == nil && wc.beginPreviewActivity() == nil)
     }
 
-    // MARK: D4: disabled placeholders
+    // MARK: D4: View Hierarchy and Memory Graph (since B7, `workflows-observed.md` §8: buttons with a note, not placeholders)
 
-    @Test func viewHierarchyAndMemoryGraphAreDisabledPlaceholders() throws {
+    @Test func viewHierarchyAndMemoryGraphShowTheirNote() throws {
         _ = NSApplication.shared
         let debug = DebugAreaController()
         _ = debug.view
         for tip in ["Debug View Hierarchy", "Debug Memory Graph"] {
             let b = try #require(debug.barButtonViews.first { $0.toolTip == tip })
-            #expect(!b.isEnabled && b.action == nil)
+            let row = try #require(DebugBarExtrasTable.buttons.first { $0.title == tip })
+            #expect(b.action == Selector((row.action)) && DebugBarExtrasTable.captureActions.contains(row.action))
         }
         let backtrace = try #require(debug.barButtonViews.first { $0.toolTip == "Enable Backtrace in Editor" })
         #expect(backtrace.isEnabled)

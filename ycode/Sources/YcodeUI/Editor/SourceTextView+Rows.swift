@@ -270,6 +270,10 @@ extension SourceTextView {
 @MainActor
 final class SourceTextRowsState {
     var isRewrapping = false
+    /// TextKit's viewport layouts in progress, and how many started inside
+    /// another (SourceTextView+LayoutPass.swift; tests).
+    var viewportLayouts = 0
+    var nestedViewportLayouts = 0
     /// A re-wrap during a motion (or an open) left the exact height for later.
     var needsSettle = false
     /// The latest deferred settle after an open.

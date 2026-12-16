@@ -1,4 +1,5 @@
 import Foundation
+import YcodeCodeSigner
 import YcodeSigning
 
 /// `archive` (the `.xcarchive` bundle) and `-exportArchive`.
@@ -55,12 +56,14 @@ enum Archives {
     }
 
     /// `ApplicationProperties` for an archive holding one application under
-    /// `Products/Applications`.
+    /// `Products/Applications`: a macOS app (`Contents/`) or a flat iOS,
+    /// tvOS, watchOS or visionOS bundle.
     static func applicationProperties(products: String) -> [String: Any]? {
         let apps = ((try? FileManager.default.contentsOfDirectory(atPath: products + "/Applications")) ?? []).filter { $0.hasSuffix(".app") }.sorted()
         guard let app = apps.first else { return nil }
         let bundle = products + "/Applications/" + app
-        let plist = (FileManager.default.contents(atPath: bundle + "/Contents/Info.plist"))
+        let flat = !FileManager.default.fileExists(atPath: bundle + "/Contents")
+        let plist = (FileManager.default.contents(atPath: bundle + (flat ? "/Info.plist" : "/Contents/Info.plist")))
             .flatMap { try? PropertyListSerialization.propertyList(from: $0, format: nil) as? [String: Any] } ?? [:]
         var props: [String: Any] = [
             "ApplicationPath": "Applications/" + app,
@@ -72,10 +75,25 @@ enum Archives {
             "Team": "",
         ]
         if let exe = plist["CFBundleExecutable"] as? String {
-            let archs = MachO.architectures(bundle + "/Contents/MacOS/" + exe)
+            let path = bundle + (flat ? "/" : "/Contents/MacOS/") + exe
+            let archs = MachO.architectures(path)
             if !archs.isEmpty { props["Architectures"] = archs }
+            let signer = signingIdentity(executable: path)
+            props["SigningIdentity"] = signer.name
+            props["Team"] = signer.team
         }
         return props
+    }
+
+    /// The identity (leaf certificate's common name) and team an executable
+    /// is signed with; empty strings for an ad hoc or missing signature.
+    static func signingIdentity(executable: String) -> (name: String, team: String) {
+        guard let data = FileManager.default.contents(atPath: executable),
+              let info = (try? MachOSignatureReader.read([UInt8](data)))?.first, !info.cms.isEmpty else { return ("", "") }
+        let team = info.codeDirectory.teamIdentifier ?? ""
+        guard let cms = try? CMSSignedData(der: info.cms), let leaf = cms.certificates.first,
+              let cert = try? CodeSigningCertificate(der: leaf) else { return ("", team) }
+        return (cert.commonName ?? "", team.isEmpty ? cert.organizationalUnit ?? "" : team)
     }
 
     // MARK: - The -exportArchive action
@@ -110,6 +128,9 @@ enum Archives {
         let name = info["Name"] as? String ?? URL(fileURLWithPath: archive).deletingPathExtension().lastPathComponent
         guard let app = info["ApplicationProperties"] as? [String: Any], let appPath = app["ApplicationPath"] as? String else {
             return fail("exportArchive: the archive has no application to export (only application archives can be exported).", ExitCode.software)
+        }
+        if let contents = ArchiveContents.read(URL(fileURLWithPath: archive)), contents.isFlatBundle {
+            return exportFlat(contents, options: options, exportPath: exportPath, inv: inv, context: ctx, fail: fail)
         }
         let method = options["method"] as? String ?? "debugging"
         let team = (app["Team"] as? String ?? "") + (options["teamID"] as? String ?? "")
@@ -153,6 +174,122 @@ enum Archives {
         return 0
     }
 
+    /// `-exportArchive` of an iOS (tvOS, watchOS, visionOS) archive
+    /// (`specs/ide/distribution.md` §5–§9): an `.ipa` re-signed for the
+    /// method, or (destination `upload`) an upload to App Store Connect with
+    /// the key named by `-authenticationKey*`. Every failure exits 70.
+    static func exportFlat(_ archive: ArchiveContents, options plist: [String: Any], exportPath: String, inv: Invocation, context ctx: XcodebuildContext,
+                           fail: (String, Int32) -> Int32) -> Int32 {
+        let console = ctx.console
+        let options: ExportOptions
+        do {
+            options = try ExportOptions.decode(plist)
+            _ = try ArchiveExporter.check(options, archive: archive)
+        } catch {
+            return fail(error.printed, ExitCode.software)
+        }
+        let env = commandLineSigning(ctx)
+        let out = URL(fileURLWithPath: exportPath)
+        func announce(_ r: ExportResult?) {
+            if let f = r?.logsFolder { console.err("Created bundle at path \"\(PathText.withoutPrivatePrefix(f.path))\"") }
+        }
+        func log(_ line: String) { if line.hasPrefix("Command line name") { console.out(line) } }
+        guard options.destination == "upload" else {
+            do {
+                let r = try ArchiveExporter.export(archive, options: options, to: out, signing: env, log: log)
+                announce(r)
+            } catch {
+                return fail(error.printed, ExitCode.software)
+            }
+            console.out("Exported \(archive.name) to: \(PathText.withoutPrivatePrefix(exportPath))")
+            console.out("** EXPORT SUCCEEDED **")
+            console.out()
+            return 0
+        }
+        let dryRun = inv.flags.contains("--dry-run")
+        let key = CommandLineAPIKey.resolve(path: inv.value("-authenticationKeyPath"), keyID: inv.value("-authenticationKeyID"),
+                                            issuerID: inv.value("-authenticationKeyIssuerID"), cwd: ctx.cwd, environment: ctx.environment)
+        guard let key = key ?? (dryRun ? AppStoreConnectKey(keyID: "DRYRUNKEY", issuerID: "dry-run", keyFile: URL(fileURLWithPath: "/dev/null")) : nil) else {
+            return fail(DistributionValues.Message.uploadNeedsKey + "\n  Pass -authenticationKeyPath, -authenticationKeyID and -authenticationKeyIssuerID, or add a key in Settings ▸ Accounts.", ExitCode.software)
+        }
+        if !dryRun {
+            do { try key.validate() } catch { return fail("exportArchive \(error)", ExitCode.software) }
+        }
+        let local = AppStoreConnectDistribution.localIssues(archive)
+        for w in local where w.severity == .warning { console.err("warning: \(w.message)") }
+        if let first = local.first(where: { $0.severity == .error }) { return fail("exportArchive \(first.message)", ExitCode.software) }
+        // The one place a live request can start: an explicit command-line
+        // upload. Tests and --dry-run use other transports.
+        let transport: any AppStoreConnectTransport = dryRun ? AppStoreConnectDryRun { console.out($0) } : (UploadTransport.override ?? URLSessionTransport())
+        var asc = AppStoreConnectDistribution(key: key, transport: transport)
+        if dryRun {
+            asc.tokenPlaceholder = AppStoreConnectDryRun.token
+            asc.pollInterval = 0
+            console.out("[dry run] nothing is sent to App Store Connect; responses are made up")
+        }
+        let progress: @Sendable (String) -> Void = { console.out($0) }
+        let staging = FileManager.default.temporaryDirectory.appendingPathComponent("ycode-upload-\(UUID().uuidString)/\(archive.appName).ipa")
+        defer { try? FileManager.default.removeItem(at: staging.deletingLastPathComponent()) }
+        do {
+            let ascCopy = asc
+            let check = try AppStoreConnectDistribution.blocking {
+                await ascCopy.check(archive, manageBuildNumber: options.manageAppVersionAndBuildNumber, progress: progress)
+            }
+            if let e = check.issues.first(where: { $0.severity == .error }) { return fail("exportArchive \(e.message)", ExitCode.software) }
+            let r = try ArchiveExporter.export(archive, options: options, to: out, signing: env, stagingPackage: staging, build: check.build, log: log)
+            announce(r)
+            let issues = AppStoreConnectDistribution.packageIssues(staging, appName: archive.appName).filter { $0.severity == .error }
+            if let e = issues.first { return fail("exportArchive \(e.message)", ExitCode.software) }
+            guard options.method != "validation" else {
+                console.out("Validated \(archive.name) (\(archive.version) (\(check.build))) locally; App Store Connect has no public validation service, so no server checks were run.")
+                console.out("** EXPORT SUCCEEDED **")
+                console.out()
+                return 0
+            }
+            let platform = DistributionValues.platformValues[archive.platform] ?? "IOS"
+            console.out("Uploading \(staging.lastPathComponent) (\((try? FileManager.default.attributesOfItem(atPath: staging.path)[.size] as? Int) ?? 0) bytes)")
+            let result = try AppStoreConnectDistribution.blocking {
+                try await ascCopy.upload(package: staging, appID: check.appID ?? "", version: archive.version, build: check.build, platform: platform,
+                                         progress: progress)
+            }
+            for i in result.issues { console.err("\(i.severity.rawValue): \(i.message)") }
+            if result.state == "FAILED" { return fail("exportArchive App Store Connect could not process the upload.", ExitCode.software) }
+            console.out("Uploaded \(archive.name) (\(archive.version) (\(check.build))) to App Store Connect: build upload \(result.buildUploadID), \(result.state)")
+        } catch let e as ExportError {
+            return fail(e.printed, ExitCode.software)
+        } catch {
+            return fail("exportArchive \(error)", ExitCode.software)
+        }
+        console.out("** EXPORT SUCCEEDED **")
+        console.out()
+        return 0
+    }
+
+    /// The command line's signing environment: identities from the
+    /// keychain on macOS (unless `YCODE_EXPORT_NO_KEYCHAIN` is set), and
+    /// from the PKCS #12 files in `YCODE_EXPORT_P12` (`:`-separated; the
+    /// password in `YCODE_P12_PASSWORD` or the file `YCODE_P12_PASSWORD_FILE`);
+    /// the installed profiles (`YCODE_PROVISIONING_PROFILES` replaces the
+    /// folders).
+    static func commandLineSigning(_ ctx: XcodebuildContext) -> ExportSigningEnvironment {
+        if let v = ExportSigningOverride.value { return v }
+        let env = ctx.environment
+        // The user's identities (Ycode's identity store; the keychain on
+        // macOS unless YCODE_EXPORT_NO_KEYCHAIN) and installed profiles.
+        var base = ExportSigningEnvironment.user(.user(store: .user(environment: env), environment: env))
+        if env["YCODE_EXPORT_NO_KEYCHAIN"] != nil { base.identities.removeAll { $0.signer == nil } }
+        var password = env["YCODE_P12_PASSWORD"] ?? ""
+        if let f = env["YCODE_P12_PASSWORD_FILE"], let s = try? String(contentsOfFile: f, encoding: .utf8) { password = s.trimmingCharacters(in: .newlines) }
+        for path in (env["YCODE_EXPORT_P12"] ?? "").split(separator: ":").map(String.init) where !path.isEmpty {
+            if let id = try? CodeSigningIdentity.load(pkcs12: URL(fileURLWithPath: path), password: password) {
+                base.identities.append(ExportIdentity(identity: id.certificate.signingIdentity, signer: id))
+            } else {
+                ctx.console.err("warning: the identity file \(URL(fileURLWithPath: path).lastPathComponent) could not be read")
+            }
+        }
+        return base
+    }
+
     static func codesign(_ args: [String]) -> (status: Int32, output: String) {
         TestActions.run("/usr/bin/codesign", args, environment: ProcessInfo.processInfo.environment) { _ in }
     }
@@ -164,6 +301,18 @@ enum Archives {
     static func resignAdHoc(_ bundle: String) -> Bool {
         codesign(["--force", "--sign", "-", "--preserve-metadata=identifier,entitlements,flags", bundle]).status == 0
     }
+}
+
+/// The HTTP layer `-exportArchive` uploads through: tests set a mock here;
+/// unset, an upload the user starts uses URLSession.
+public enum UploadTransport {
+    @TaskLocal public static var override: (any AppStoreConnectTransport)?
+}
+
+/// The signing environment `-exportArchive` uses instead of the keychain
+/// and profile folders (tests; the IDE passes its own to `ArchiveExporter`).
+public enum ExportSigningOverride {
+    @TaskLocal public static var value: ExportSigningEnvironment?
 }
 
 /// Architectures of a Mach-O file, in the order the file lists them.

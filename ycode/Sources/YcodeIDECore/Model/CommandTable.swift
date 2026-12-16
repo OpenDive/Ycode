@@ -162,7 +162,7 @@ public enum MenuCondition: String, Sendable, Equatable {
     /// A merge, rebase or cherry-pick stopped, or files have conflicts
     /// (Integrate ▸ Resolve Conflicts…, Continue, Abort; Ycode's own items).
     case integrationInProgress
-    /// A debug session is running (Debug ▸ Debug Workflow ▸ Load Symbols…).
+    /// A debug session is running (no item uses it since §8 left out Load Symbols…).
     case debugging
     /// The separate Close Window ⇧⌘W item: hidden while ⌘W itself reads
     /// Close Window (one editor tab; reference-ui-3.md §5.2).
@@ -244,7 +244,11 @@ public enum CommandTable {
             sep,
             // The tools found in the developer directory go before the separator.
             // Device Hub (device-hub.md: Xcode ▸ Open Developer Tool ▸ Device Hub opens it).
-            .submenu("Open Developer Tool", [c("Device Hub", "", "showDevices:"), c("Compare Files…", "", "compareFiles:"), sep, c("More Developer Tools…", "", "openMoreDeveloperTools:")]),
+            // Gauge, Ycode's profiler, where the reference lists its own (P-018 option (c), b7-debug-gauge.md).
+            .submenu("Open Developer Tool", [
+                c("Gauge", "", "showGauge:"), c("Device Hub", "", "showDevices:"), c("Accessibility Inspector", "", "showAccessibilityInspector:"), c("Compare Files…", "", "compareFiles:"), sep,
+                c("More Developer Tools…", "", "openMoreDeveloperTools:"),
+            ]),
             .submenu("Services", []),
             sep,
             c("Hide Ycode", "⌘H", "hide:"),
@@ -762,7 +766,6 @@ public enum CommandTable {
                 c("Synchronize Insertion Point to Program Counter", "", "toggleSynchronizeInsertionPoint:"),
                 c("Always Show Disassembly", "", "toggleAlwaysShowDisassembly:"),
                 u("Show Library Info…"),
-                u("Load Symbols…", when: .debugging),
                 u("View Memory", "⌃⌥⇧⌘M"),
                 u("Interrupt Debugger Operation", "⌃C"),
             ]),
@@ -778,10 +781,11 @@ public enum CommandTable {
             // an app runs on the Ycode simulator); listed disabled otherwise.
             .submenu("Simulate Location", [u("Don\u{2019}t Simulate Location"), sep] + SimulateLocationMenu.places.map { u($0) }
                 + [sep, u("Add GPS Exchange to Project…")]),
-            .submenu("Induce Device Conditions", []),
+            // §8 item 8: a disabled item, not an empty submenu.
+            u("Induce Device Conditions"),
             .submenu("View Debugging", [
-                // D4: disabled until the simulator can capture views.
-                u("Capture View Hierarchy"),
+                // §8 item 9: the debug bar's Debug View Hierarchy (its note), while debugging.
+                c("Capture View Hierarchy", "", "captureViewHierarchy:"),
                 sep,
                 u("Show View Frames"),
                 u("Show Alignment Rectangles"),
@@ -805,7 +809,8 @@ public enum CommandTable {
             ]),
             sep,
             .submenu("StoreKit", [
-                u("Manage Transactions…"),
+                // §8 item 10: three periods, as the reference spells it.
+                u("Manage Transactions..."),
                 sep,
                 u("Approve Transaction"),
                 u("Decline Transaction"),
@@ -813,11 +818,10 @@ public enum CommandTable {
                 u("Resolve Issue"),
                 u("Request Price Increase Consent"),
                 u("Edit Subscription"),
-                sep,
                 u("Delete Transaction"),
             ]),
             sep,
-            .submenu("GameKit", [u("Manage Game Progress…")]),
+            .submenu("GameKit", [u("Manage Game Progress...")]),
         ]
     }
 

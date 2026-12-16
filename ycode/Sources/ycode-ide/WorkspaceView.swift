@@ -108,12 +108,14 @@ struct WorkspaceView: View {
         .overlay { BreakpointEditorLayer(model: model) }   // DebugEditors.swift
         .overlay { MergeOverlayLayer(scm: model.sourceControl, app: app) }   // MergeOverlay.swift: the merge alert and sheet
         .overlay(alignment: .top) { OpenQuicklyLayer(model: model) }   // OpenQuicklyPanel.swift (row 215)
+        .overlay { CapabilityLibraryLayer(model: model) }   // CapabilityLibraryLayer.swift (B7-F15-CAPLIB)
         .modifier(WorkspacePopovers(model: model, app: app))   // PopoverOverlay.swift: choosers, capsules, New Scheme (beta 5)
         .navigationTitle(model.windowTitle)
         .modifier(EditorPrompts(model: model))
         .modifier(LanguageSheets(model: model, app: app))
         .modifier(SourceControlDialogs(scm: model.sourceControl))
         .modifier(AssistantPrompts(assistant: model.assistant))
+        .modifier(TitleBarFollowsToolbar(model: model))   // ToolbarVisibility.swift (⌥⌘T)
     }
 }
 
@@ -137,7 +139,9 @@ struct NavigatorToolbar: View {
 
     var body: some View {
         let lp = WorkspaceChrome.leftPanes
-        if detached && !compact {
+        if !model.isToolbarShown {
+            HiddenToolbarBand(inset: compact ? 0 : 1)   // ToolbarVisibility.swift (⌥⌘T)
+        } else if detached && !compact {
             Color.clear.frame(height: CGFloat(WorkspaceChrome.toolbarHeight) - 1)
         } else {
             HStack(spacing: 0) {
@@ -190,6 +194,14 @@ struct InspectorToolbar: View {
     var model: WorkspaceShellModel
 
     var body: some View {
+        if !model.isToolbarShown {
+            HiddenToolbarBand(inset: 1)   // ToolbarVisibility.swift (⌥⌘T)
+        } else {
+            toolbar
+        }
+    }
+
+    private var toolbar: some View {
         HStack(spacing: 0) {
             Spacer(minLength: 0)
             GlassCircleButton(symbol: WorkspaceChrome.inspectorToggle.symbols[0],
@@ -220,6 +232,9 @@ struct CenterColumn: View {
     var body: some View {
         let debugSliding = debugSlide?.isSliding(modelShows: model.isDebugAreaShown) ?? false
         VStack(spacing: 0) {
+            if !model.isToolbarShown {
+                HiddenToolbarBand()   // ToolbarVisibility.swift (⌥⌘T)
+            } else {
             HStack(spacing: 0) {
                 if navigatorSliding {
                     // The window draws the band while the navigator slides.
@@ -229,6 +244,7 @@ struct CenterColumn: View {
                     CenterToolbar(model: model, app: app)
                     if !model.isInspectorShown && !inspectorSliding { InspectorToolbar(model: model).frame(width: 52) }
                 }
+            }
             }
             if model.isDebugAreaShown || debugSliding {
                 VSplitView {

@@ -36,7 +36,7 @@ public enum YcrunDeviceFiles {
     public static func stopCommand(pidFile: String, grace: Int) -> String {
         let pid = shq(pidFile)
         return "p=$(cat \(pid) 2>/dev/null); [ -n \"$p\" ] && kill -0 \"$p\" 2>/dev/null || exit 3; "
-            + "kill -TERM \"$p\"; i=0; while kill -0 \"$p\" 2>/dev/null && [ $i -lt \(grace) ]; do sleep 1; i=$((i+1)); done; "
+            + "kill -CONT -\"$p\" 2>/dev/null; rm -f \(shq(String(pidFile.dropLast(4)) + ".paused")); kill -TERM \"$p\"; i=0; while kill -0 \"$p\" 2>/dev/null && [ $i -lt \(grace) ]; do sleep 1; i=$((i+1)); done; "
             + "if kill -0 \"$p\" 2>/dev/null; then kill -KILL -- -\"$p\" 2>/dev/null || kill -KILL \"$p\"; echo YCRUN-KILLED; fi; rm -f \(pid)"
     }
 }

@@ -25,6 +25,18 @@ public final class SourceControlCoordinator {
     /// main thread by `scheduleRefresh()`.
     public private(set) var snapshot = SourceControlSnapshot()
     private var refreshTask: Task<Void, Never>?
+    /// The commit details popover while it is open (`+CommitDetails.swift`).
+    var commitDetailsPopover: NSPopover?
+    /// What it was shown against and on which side (tests).
+    public internal(set) var commitDetailsAnchor: (view: NSView, edge: NSRectEdge)?
+    /// Commit mode's timed entrance while it runs (`+CommitMode.swift`).
+    var entrance: Task<Void, Never>?
+    /// The commit view's first read, started with the command (B7-F14);
+    /// the commit view takes it when it is made.
+    public internal(set) var commitPrefetch: Task<CommitEditorController.Loaded, Never>?
+    /// The entrance's steps and when each was taken (milliseconds after
+    /// the command): tests compare them with `CommitMode.entranceSteps`.
+    public internal(set) var entranceLog: [(step: CommitMode.EntranceStep, milliseconds: Double)] = []
     private var refreshAgain = false
     /// The git command running in the background (Integrate menu), if any;
     /// later commands wait for it.
@@ -45,6 +57,11 @@ public final class SourceControlCoordinator {
         owner.navigator.onSourceControlRow = { [weak self] key in self?.handleRow(key) }
         owner.navigator.onSourceControlMode = { [weak self] m in self?.setMode(m) }
         owner.navigator.sourceControlRowMenu = { [weak self] key in self?.rowMenuItems(forKey: key) ?? [] }
+        // B7-F14: the Repositories tree's open rows, per workspace.
+        owner.navigator.savedSourceControlExpansion = owner.userState.sourceControlExpandedRows.map(Set.init)
+        owner.navigator.onSourceControlExpansionChange = { [weak owner] keys in
+            owner?.updateUserState { $0.sourceControlExpandedRows = RepositoriesExpansion.saved(keys) }
+        }
         guard watchesForChanges else { return }
         let center = NotificationCenter.default
         observers.append(center.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
@@ -85,8 +102,13 @@ public final class SourceControlCoordinator {
     /// Rebuilds the navigator tree for the current mode from the last
     /// snapshot (no git call).
     public func refresh() {
-        guard Preferences.shared.sourceControlEnabled, let repo = snapshot.repository else { owner.navigator.setSourceControlRoots([]); return }
+        guard Preferences.shared.sourceControlEnabled, let repo = snapshot.repository else {
+            owner.navigator.sourceControlEmptyText = nil
+            owner.navigator.setSourceControlRoots([])
+            return
+        }
         let name = repo.root.lastPathComponent, branch = snapshot.currentBranch
+        owner.navigator.sourceControlEmptyText = mode == .changes ? ChangesNavigatorLook.noChanges : nil   // P-049
         switch mode {
         case .changes:
             owner.navigator.setSourceControlRoots(SourceControlNavigatorModel.changesTree(
@@ -157,6 +179,7 @@ public final class SourceControlCoordinator {
     /// never waits).
     public func idle() async {
         while true {
+            if let t = entrance { await t.value; if entrance == t { entrance = nil }; continue }
             if let t = operation { await t.value; continue }
             if let t = refreshTask { await t.value; continue }
             if let c = commitEditor, c.loading != nil || c.working != nil { await c.idle(); continue }
@@ -197,6 +220,8 @@ public final class SourceControlCoordinator {
         guard let repo = repository else { return nil }
         try? owner.editor.save()
         let c = CommitEditorController(repository: repo)
+        c.prefetched = commitPrefetch   // B7-F14: read since the command
+        commitPrefetch = nil
         c.focusPath = focus
         c.onChanged = { [weak self] in self?.owner.refreshFileStatus(nil) }
         install(c)
@@ -248,7 +273,7 @@ public final class SourceControlCoordinator {
     }
 
     func install(_ vc: NSViewController) {
-        hideEditor()
+        removeOverlay()
         editorOverlay = vc
         let host = owner.editorArea
         host.addChild(vc)
@@ -261,8 +286,29 @@ public final class SourceControlCoordinator {
         ])
     }
 
-    /// Removes the commit editor or history (a file was opened).
+    /// Removes the commit editor or history (a file was opened from a
+    /// navigator): selecting a file in the Project navigator leaves commit
+    /// mode and shows the file (B7-F14, `CommitMode.projectNavigatorSelectionLeaves`).
     public func hideEditor() {
+        var clicks = 1
+        if let e = NSApp.currentEvent, [.leftMouseDown, .leftMouseUp].contains(e.type) { clicks = e.clickCount }
+        hideEditor(clickCount: clicks)
+    }
+
+    /// The same with the click count the navigator saw.
+    public func hideEditor(clickCount: Int) {
+        if keepsCommitMode(clickCount: clickCount) { return }
+        removeOverlay()
+    }
+
+    /// Whether a navigator open keeps commit mode: the commit view is
+    /// showing, the Project navigator is the one shown, and it was a
+    /// single click (or no click: the keyboard).
+    func keepsCommitMode(clickCount: Int) -> Bool {
+        !CommitMode.projectNavigatorSelectionLeaves && isInCommitMode && owner.navigator.selectedIndex == 0 && clickCount < 2
+    }
+
+    func removeOverlay() {
         guard let vc = editorOverlay else { return }
         vc.view.removeFromSuperview()
         vc.removeFromParent()

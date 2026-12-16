@@ -198,6 +198,8 @@ struct ChooserPopoverView: View {
     /// What the view layer runs for a chosen command.
     func run(_ outcome: WorkspaceShellModel.ChooserOutcome?) {
         if outcome == .setUpSimulator { app.explainSimulator() }
+        if outcome == .editScheme { model.showSchemeEditor() }   // L-155 (WorkspaceShellModel+Schemes.swift)
+        if outcome == .manageSchemes { model.showManageSchemes() }
     }
 }
 
@@ -747,5 +749,6 @@ struct WorkspacePopovers: ViewModifier {
             .sheet(isPresented: Binding(get: { model.popovers.newScheme != nil }, set: { if !$0 { model.popovers.newScheme = nil } })) {
                 NewSchemeSheetView(model: model)
             }
+            .modifier(SchemeSheets(model: model))   // L-155 (SchemeEditorSheet.swift)
     }
 }

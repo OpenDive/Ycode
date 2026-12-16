@@ -154,6 +154,9 @@ public struct SwiftBuildEngine: BuildEngine {
         public var helperRequest: Data?
         /// Warnings about the built target the PIF source found.
         public var warnings: [String] = []
+        /// B7-SIGNBUILD: the projects whose products Ycode signs after the
+        /// build (`PostBuildSigning`); empty when swift-build signs, or nothing does.
+        public var signAfterBuild: [URL] = []
     }
 
     /// Prepares PIF, build parameters and arguments for a request.
@@ -208,7 +211,13 @@ public struct SwiftBuildEngine: BuildEngine {
         // YCODE_ASSET_COMPILER=ycode: swift-build runs `ycode assets compile` for actool.
         let assets = AssetCompilerHook.overrides(settings: request.settings, directory: derived.appendingPathComponent("YcodeAssetCompiler"))
             + StringsCompilerHook.overrides(settings: request.settings)
-        for (k, v) in (helper ? helperOverrides : baseOverrides) + request.settings + assets { table[k] = .string(v) }
+        // B7-SIGNBUILD: where swift-build cannot sign (no /usr/bin/derq), Ycode signs after the build;
+        // otherwise swift-build signs, through `ycode codesign` where CodesignHook chooses it.
+        let signAfterBuild = PostBuildSigning.applies(request) ? signingProjects(request) : []
+        let signing = signAfterBuild.isEmpty
+            ? CodesignHook.overrides(settings: request.settings, directory: derived.appendingPathComponent("YcodeCodesign"))
+            : PostBuildSigning.overrides(request, projects: signAfterBuild, derived: derived)
+        for (k, v) in (helper ? helperOverrides : baseOverrides) + request.settings + assets + signing { table[k] = .string(v) }
         var paramObject: [String: JSONValue] = [
             "configurationName": .string(configuration),
             "overrides": .object(["commandLine": .object(["table": .object(table)])]),
@@ -239,13 +248,23 @@ public struct SwiftBuildEngine: BuildEngine {
             ])
             let requestPath = helperRequestPath(parametersPath)
             return Invocation(pif: pifData, parameters: try params.serialized(pretty: false), arguments: ["build", requestPath.path],
-                              derivedData: derived, helperRequest: try file.serialized(pretty: false), warnings: warnings)
+                              derivedData: derived, helperRequest: try file.serialized(pretty: false), warnings: warnings,
+                              signAfterBuild: signAfterBuild)
         }
         let action = request.action == .clean ? "clean" : "build"
         let args = [action, pifPath.path, "--target", target, "--buildParametersFile", parametersPath.path,
                     "--derivedDataPath", derived.path]
         return Invocation(pif: pifData, parameters: try params.serialized(pretty: false), arguments: args, derivedData: derived,
-                          warnings: warnings)
+                          warnings: warnings, signAfterBuild: signAfterBuild)
+    }
+
+    /// The projects a request builds: the project, or the workspace's.
+    static func signingProjects(_ request: BuildRequest) -> [URL] {
+        switch request.container {
+        case .project(let p): [URL(fileURLWithPath: p)]
+        case .workspace(let p): ((try? Workspace(contentsOf: p).projectPaths) ?? []).map { URL(fileURLWithPath: $0) }
+        case .package: []
+        }
     }
 
     /// The `.xcodeproj` files a workspace lists (`contents.xcworkspacedata`
@@ -285,10 +304,11 @@ public struct SwiftBuildEngine: BuildEngine {
         let out = try SpawnPipe(childReads: false), err = try SpawnPipe(childReads: false)
         p.standardOutput = out.childEnd
         p.standardError = err.childEnd
+        let exited = ProcessExit(of: p)
         try p.runWithSignalsUnblocked(closingChildEndsOf: out, err)
         let data = out.fileHandleForReading.readDataToEndOfFile()
         let errors = err.fileHandleForReading.readDataToEndOfFile()
-        p.waitUntilExit()
+        exited.wait()
         guard p.terminationStatus == 0 else {
             throw PIFGenerator.GenerationError.unsupported("swift package dump-pif failed: \(String(decoding: errors, as: UTF8.self))")
         }
@@ -388,6 +408,7 @@ public struct SwiftBuildEngine: BuildEngine {
                 continuation.yield(.output("warning: \(w.message)"))
                 continuation.yield(.issue(w))
             }
+            let processExited = ProcessExit(of: process)
             do { try process.runWithSignalsUnblocked(closingChildEndsOf: pipe) } catch { return fail("cannot run \(tool): \(error)") }
             if !viaHelper {
                 continuation.yield(.output("ycode: the ycode-swb helper was not found (YCODE_SWB); signing to run locally without entitlements"))
@@ -405,11 +426,22 @@ public struct SwiftBuildEngine: BuildEngine {
                 lines.append(d).forEach(handle)
             }
             if let last = lines.flush() { handle(last) }
-            process.waitUntilExit()
+            processExited.wait()
             let code = process.terminationStatus
-            let ok = code == 0 && reader.completed != false
+            var ok = code == 0 && reader.completed != false
+            var signingIssues: [Diagnostic] = []
+            if ok, !cancelled.value, !inv.signAfterBuild.isEmpty {
+                let signed = PostBuildSigning.signProducts(request, projects: inv.signAfterBuild, derived: inv.derivedData)
+                signed.lines.forEach { continuation.yield(.output($0)) }
+                signed.issues.forEach { continuation.yield(.issue($0)) }
+                signingIssues = signed.issues
+                if signed.issues.contains(where: { $0.severity == .error }) {
+                    ok = false
+                    continuation.yield(.output("** SIGNING FAILED **"))
+                }
+            }
             let status: BuildStatus = cancelled.value ? .cancelled : (ok ? .succeeded : .failed)
-            continuation.yield(.finished(BuildResult(status: status, exitCode: code, issues: projectWarnings + reader.issues)))
+            continuation.yield(.finished(BuildResult(status: status, exitCode: ok || code != 0 ? code : 1, issues: projectWarnings + reader.issues + signingIssues)))
             continuation.finish()
         }.start()
         return BuildOperation(events: stream) {
@@ -433,7 +465,22 @@ public struct SwiftBuildMessageReader {
     public private(set) var tasksDone = 0
     public private(set) var tasksPlanned = 0
     private var startedIDs = Set<Int>()
+    /// Target names and their projects by swift-build's target ID.
+    private var targets: [Int: (name: String, project: String)] = [:]
     public init() {}
+
+    /// A signing task as the build log's Sign step, in xcodebuild's form
+    /// (`CodeSign <path> (in target 'T' from project 'P')` and the indented
+    /// command), so both IDEs show "Sign <product>" under "Signing"
+    /// (signing.md §10.3). Other tasks: nothing.
+    func signStep(_ msg: [String: Any]) -> [String] {
+        guard let rule = msg["ruleInfo"] as? String, rule.hasPrefix("CodeSign ") else { return [] }
+        let path = String(rule.dropFirst("CodeSign ".count)).replacingOccurrences(of: " ", with: "\\ ")
+        let target = (msg["targetID"] as? Int).flatMap { targets[$0] }
+        var lines = ["CodeSign \(path) (in target '\(target?.name ?? "")' from project '\(target?.project ?? "")')"]
+        if let command = msg["commandLineDisplayString"] as? String, !command.isEmpty { lines += ["    \(command)", ""] }
+        return lines
+    }
 
     /// "Building 3 of 10 tasks" → 10 (swift-build's progress text).
     static func plannedTotal(inProgressText text: String) -> Int? {
@@ -454,10 +501,13 @@ public struct SwiftBuildMessageReader {
         switch kind {
         case "planningOperationStarted":
             return [.planning]
+        case "targetStarted":
+            if let id = msg["id"] as? Int { targets[id] = (msg["name"] as? String ?? "", msg["projectName"] as? String ?? "") }
+            return []
         case "taskStarted":
             if let id = msg["id"] as? Int { startedIDs.insert(id) }
             tasksPlanned += 1
-            return [progress] + ((msg["executionDescription"] as? String).map { [.activity($0)] } ?? [])
+            return [progress] + ((msg["executionDescription"] as? String).map { [.activity($0)] } ?? []) + signStep(msg).map { .output($0) }
         case "taskComplete":
             if let id = msg["id"] as? Int, startedIDs.remove(id) == nil { return [] }
             tasksDone += 1

@@ -72,6 +72,10 @@ public struct TextLayout: Sendable {
         public var direction: TextDirection
         /// Visual order of `range` (logical indices, left to right).
         public var visualOrder: [Int]
+        /// With `.inMiddle` truncation: the clusters of `range` the ellipsis
+        /// replaces (not drawn). Whole clusters, so the cut ends on whole
+        /// glyphs on both sides.
+        public var hiddenRange: Range<Int>?
     }
 
     public var clusters: [ShapedCluster]
@@ -223,6 +227,7 @@ public enum Typesetter {
             var range = r.range
             var ellipsis = TextLayout.Line.Ellipsis.none
             var ellipsisWidth = 0.0
+            var hidden: Range<Int>?
             var lineWidth: Double
             if li == shown - 1 && raw.count > shown {
                 // Truncate: the rest of this paragraph on one line.
@@ -237,6 +242,7 @@ public enum Typesetter {
                 range = t.range
                 ellipsis = t.ellipsis
                 ellipsisWidth = t.ellipsisWidth
+                hidden = t.hidden
                 lineWidth = t.width
             } else {
                 let m = c.width(range, strip: .trailing)
@@ -245,7 +251,7 @@ public enum Typesetter {
             }
             lines.append(TextLayout.Line(range: range, width: lineWidth, ascent: 0, descent: 0, leading: 0,
                                          top: 0, baseline: 0, ellipsis: ellipsis, ellipsisWidth: ellipsisWidth,
-                                         brokeInsideWord: r.inside, direction: .leftToRight, visualOrder: []))
+                                         brokeInsideWord: r.inside, direction: .leftToRight, visualOrder: [], hiddenRange: hidden))
         }
 
         // One word (no break opportunity) known to be wider than the line,
@@ -365,6 +371,8 @@ struct Measure {
         var ellipsis: TextLayout.Line.Ellipsis
         var ellipsisWidth: Double
         var width: Double
+        /// `.inMiddle`: the clusters between the head and the tail.
+        var hidden: Range<Int>?
     }
 
     func truncate(_ r: Range<Int>, width: Double?, mode: ParagraphStyle.Truncation, ellipsis ch: Character) -> Truncated {
@@ -420,11 +428,11 @@ struct Measure {
                     // The shown range spans head and tail; the ellipsis sits
                     // at `headEnd` (clusters between are hidden by the caller).
                     return Truncated(range: r.lowerBound..<r.upperBound, ellipsis: .inMiddle(at: headEnd),
-                                     ellipsisWidth: e, width: total)
+                                     ellipsisWidth: e, width: total, hidden: headEnd..<max(headEnd, tailStart))
                 }
                 m -= 1
             }
-            return Truncated(range: r, ellipsis: .inMiddle(at: r.lowerBound), ellipsisWidth: e, width: e)
+            return Truncated(range: r, ellipsis: .inMiddle(at: r.lowerBound), ellipsisWidth: e, width: e, hidden: r)
         }
     }
 

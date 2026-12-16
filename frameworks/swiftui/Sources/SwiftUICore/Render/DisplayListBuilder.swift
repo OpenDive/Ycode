@@ -321,22 +321,74 @@ package func textDraw(_ text: ResolvedText, environment: EnvironmentValues) -> N
             put(glyph: g, face: face, run: run, x: x, baseline: baseline)
             x += face.advance(of: g, size: s)
         }
+        // (B7) Run backgrounds: one rectangle per stretch of clusters with
+        // the same background on a line, drawn before the glyphs.
+        var backgrounds: [DisplayItem.Content] = []
+        var band: (color: Color.Resolved, minX: Double, maxX: Double, top: Double, bottom: Double)?
+        func flushBand() {
+            guard let b = band, b.maxX > b.minX else { band = nil; return }
+            let r = CGRect(x: b.minX, y: b.top, width: b.maxX - b.minX, height: b.bottom - b.top)
+            backgrounds.append(.fill(RenderPath(rect: r), .color(b.color.renderColor), .nonZero))
+            band = nil
+        }
+        for pl in lines {
+            var x = Double(pl.origin.x)
+            let baseline = Double(pl.origin.y)
+            let line = pl.line
+            if case .before = line.ellipsis { x += line.ellipsisWidth }
+            var middleDone = false
+            for idx in line.visualOrder {
+                if case .inMiddle(let at) = line.ellipsis, idx == at, !middleDone {
+                    flushBand()
+                    x += line.ellipsisWidth
+                    middleDone = true
+                }
+                if line.hiddenRange?.contains(idx) == true { continue }
+                let c = layout.clusters[idx]
+                let run = text.runs[min(c.run, text.runs.count - 1)]
+                // (B7) No kern toward a cluster the middle ellipsis hides.
+                let width = c.advance + (line.hiddenRange.map { idx + 1 == $0.lowerBound } == true ? 0 : c.kernAfter)
+                if let bg = run.background {
+                    let top = baseline - line.ascent, bottom = baseline + line.descent
+                    if let b = band, b.color == bg, abs(b.maxX - x) < 0.01, b.top == top {
+                        band?.maxX = x + width
+                    } else {
+                        flushBand()
+                        band = (bg, x, x + width, top, bottom)
+                    }
+                } else {
+                    flushBand()
+                }
+                x += width
+            }
+            flushBand()
+        }
         for pl in lines {
             var x = Double(pl.origin.x)
             let baseline = Double(pl.origin.y)
             let line = pl.line
             let lastRun = line.range.isEmpty ? text.runs.last : text.runs[min(layout.clusters[line.range.upperBound - 1].run, text.runs.count - 1)]
             if case .before = line.ellipsis, let r = text.runs.first { ellipsis(run: r, x: &x, baseline: baseline) }
-            for (k, idx) in line.visualOrder.enumerated() {
-                if case .inMiddle(let at) = line.ellipsis, k == at, let r = lastRun { ellipsis(run: r, x: &x, baseline: baseline) }
+            // The middle ellipsis in the run it was measured in (the line's
+            // first), so the drawn line is as wide as the measured one.
+            let middleRun = line.range.isEmpty ? lastRun : text.runs[min(layout.clusters[line.range.lowerBound].run, text.runs.count - 1)]
+            var middleDone = false
+            for idx in line.visualOrder {
+                if case .inMiddle(let at) = line.ellipsis, idx == at, !middleDone, let r = middleRun {
+                    ellipsis(run: r, x: &x, baseline: baseline)
+                    middleDone = true
+                }
+                // (B7) The clusters a middle ellipsis replaces are not drawn.
+                if line.hiddenRange?.contains(idx) == true { continue }
                 let c = layout.clusters[idx]
                 let run = text.runs[min(c.run, text.runs.count - 1)]
                 if !c.character.isWhitespace { put(glyph: c.glyph, face: c.face, run: run, x: x, baseline: baseline) }
-                x += c.advance + c.kernAfter
+                x += c.advance + (line.hiddenRange.map { idx + 1 == $0.lowerBound } == true ? 0 : c.kernAfter)
             }
+            if case .inMiddle = line.ellipsis, !middleDone, let r = middleRun { ellipsis(run: r, x: &x, baseline: baseline) }
             if case .after = line.ellipsis, let r = lastRun { ellipsis(run: r, x: &x, baseline: baseline) }
         }
         flush()
-        rec.addUnmirrored(width: size.width, contents)
+        rec.addUnmirrored(width: size.width, backgrounds + contents)
     }
 }

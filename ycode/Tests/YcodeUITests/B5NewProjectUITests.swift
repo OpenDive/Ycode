@@ -239,6 +239,11 @@ private let worktree = URL(fileURLWithPath: #filePath).deletingLastPathComponent
         defer { td.remove() }
         let saved = WelcomeWindowController.runOpenPanel
         defer { WelcomeWindowController.runOpenPanel = saved }
+        // Other tests' workspace windows are open in a full run; this test
+        // is about Welcome alone (B7-FIX-WIRING item 8).
+        let savedOpen = WelcomeWindowController.workspaceWindowIsOpen
+        defer { WelcomeWindowController.workspaceWindowIsOpen = savedOpen }
+        WelcomeWindowController.workspaceWindowIsOpen = { false }
         let welcome = WelcomeWindowController(recents: RecentProjects(defaults: td.defaults))
         var opened: [URL] = []
         welcome.openWorkspace = { url, done in opened.append(url); done(true) }
@@ -251,19 +256,21 @@ private let worktree = URL(fileURLWithPath: #filePath).deletingLastPathComponent
         // Cancel: Welcome closed before the panel, and comes back.
         welcome.showWindow(nil)
         welcome.openClicked(nil)
-        let end = Date().addingTimeInterval(20)
+        // The fade's end runs when the main actor has a turn; in a full run
+        // other suites' tests hold it for many seconds, so wait long.
+        let end = Date().addingTimeInterval(120)
         while visibleWhenPanelRan == nil, Date() < end { try await Task.sleep(nanoseconds: 20_000_000) }
         #expect(visibleWhenPanelRan == false)
         #expect(welcome.window?.isVisible == true)
         // The opacity is back for the next time (set right after the fade).
-        let end3 = Date().addingTimeInterval(5)
+        let end3 = Date().addingTimeInterval(60)
         while welcome.window?.alphaValue != 1, Date() < end3 { try await Task.sleep(nanoseconds: 20_000_000) }
         #expect(welcome.window?.alphaValue == 1)
         // A choice opens it; Welcome stays closed.
         visibleWhenPanelRan = nil
         answer = [URL(fileURLWithPath: "/tmp/Sample.xcodeproj")]
         welcome.openClicked(nil)
-        let end2 = Date().addingTimeInterval(20)
+        let end2 = Date().addingTimeInterval(120)
         while visibleWhenPanelRan == nil, Date() < end2 { try await Task.sleep(nanoseconds: 20_000_000) }
         #expect(visibleWhenPanelRan == false)
         #expect(opened == answer)

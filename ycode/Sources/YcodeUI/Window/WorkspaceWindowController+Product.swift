@@ -196,10 +196,10 @@ extension WorkspaceWindowController {
     @discardableResult
     public func confirmCleanBuildFolder() -> NSAlert {
         let alert = NSAlert()
-        alert.messageText = "Clean the build folder of \u{201C}\(session.scheme ?? session.model.displayName)\u{201D}?"
-        alert.informativeText = "All products and intermediate files in the build folder are deleted. The next build builds everything again."
-        alert.addButton(withTitle: "Clean")
-        alert.addButton(withTitle: "Cancel")
+        alert.messageText = CleanBuildFolderPrompt.title(scheme: session.scheme ?? session.model.displayName)
+        alert.informativeText = CleanBuildFolderPrompt.message
+        alert.addButton(withTitle: CleanBuildFolderPrompt.confirm)
+        alert.addButton(withTitle: CleanBuildFolderPrompt.cancel)
         if let window, window.isVisible {
             alert.beginSheetModal(for: window) { [weak self] r in
                 if r == .alertFirstButtonReturn { self?.cleanProductImmediately(nil) }

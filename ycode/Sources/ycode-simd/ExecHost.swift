@@ -72,12 +72,19 @@ final class ExecConfiguration: @unchecked Sendable {
         var root = absolutePath(rootArgument)
         while root.count > 1 && root.hasSuffix("/") { root.removeLast() }
         self.root = root
+        // kern.osproductversion and kern.osversion answer the runtime's own
+        // version (B7-RT272), installed before the first image builds its table.
+        if macOSRoot == nil {
+            let (product, build) = SimDebugServer.runtimeVersion(root: root)
+            if !product.isEmpty, !build.isEmpty { SysctlTable.guestOSVersion = (product, build) }
+        }
         if let devicePath = options.devicePath {
             // Device mode: the root process is RR/sbin/launchd_sim.
             var layout = DeviceLayout(dev: absolutePath(devicePath), runtimeRoot: root, udid: options.udid,
                                       jobPaths: options.jobPaths.map(absolutePath), runtimePaths: options.runtimePaths,
                                       oneshots: options.oneshots, runtimeJobs: options.runtimeJobs)
             layout.plistBoolOverrides = options.plistBoolOverrides
+            if let u = UUID(uuidString: layout.udid) { DarwinKernel.hostUUID = withUnsafeBytes(of: u.uuid) { Array($0) } }
             // Without --device-type: the type the device recorded (it keeps
             // it, ipad.md R2), else the runtime's default type.
             let platform = layout.runtimePlatform()
@@ -104,7 +111,7 @@ final class ExecConfiguration: @unchecked Sendable {
             // have the bundle with or without a display server (§12 of watchos.md).
             // So is a Vision Pro's gaze, hands and camera (visionos.md §5.5).
             layout.hidBundle = hidBundlePath(options, foldable: layout.deviceType.isFoldable || layout.deviceType.family == .watch
-                                                 || layout.deviceType.family == .vision)
+                                                 || layout.deviceType.family == .vision || layout.deviceType.family == .tv)
             // visionOS: the room for this boot (`--room`; visionos.md §5.5.4, V-13).
             if let room = options.visionRoom {
                 guard layout.deviceType.family == .vision else { die("--room: \(layout.deviceType.name) is not a Vision Pro", status: 64) }
@@ -164,6 +171,8 @@ final class ExecConfiguration: @unchecked Sendable {
             do { try layout.prepare() } catch { die("cannot prepare the device directory \(layout.dev): \(error)", status: 66) }
             layout.appEnvironment += layout.overridesEnvironment
             layout.appEnvironment = DeviceLayout.mergingInsertedLibraries(layout.appEnvironment, layout.gaugeEnvironment)
+            layout.appEnvironment = DeviceLayout.mergingInsertedLibraries(layout.appEnvironment, layout.stageUIAgent(guestAgentFile(AXAgentChannel.libraryName)))
+            layout.appEnvironment = layout.netInspectEnvironment(library: options.environmentOverrides ? guestAgentFile(DeviceLayout.netInspectLibraryName) : nil, base: layout.appEnvironment)
             if let profile = options.profile {
                 let r = GaugeRecorder(options: profile)
                 r.appExecutable = options.installApp.flatMap { app -> String? in
@@ -880,6 +889,7 @@ func runRootProcess(_ config: ExecConfiguration, quietSummary: Bool = false) -> 
         switch config.device?.deviceType.platform {
         case .watchOS?: server.osType = "watchos"
         case .visionOS?: server.osType = "xros"
+        case .tvOS?: server.osType = "tvos"
         default: server.osType = "ios"
         }
         if let o = getenv("YCODE_DEBUG_OSTYPE").map({ String(cString: $0) }), !o.isEmpty { server.osType = o }
@@ -1044,6 +1054,7 @@ func runRootProcess(_ config: ExecConfiguration, quietSummary: Bool = false) -> 
         if device.healthAgent != nil, FileManager.default.fileExists(atPath: device.healthAgentPlistPath) {
             stderrLine("ycode-simd: health: agent \(device.healthAgentHostPath) (log \(device.healthAgentLogPath))")
         }
+        let uiAgent = UIAgentHost(device: device, session: session, settings: { settings.handle($0) }, log: { stderrLine("ycode-simd: " + $0) })   // agent tools (UIAgentHost.swift)
         let buttonFamily = WatchInputCommand.buttonFamily(device.deviceType)
         server.moreCommands = { [weak hidService, weak vision] words in
             if let answer = pairing.controlCommand(words) { return answer }
@@ -1051,7 +1062,9 @@ func runRootProcess(_ config: ExecConfiguration, quietSummary: Bool = false) -> 
                 return vision?.handle(words) ?? "error: vision: this device is not a Vision Pro (or has no HID bundle)"
             }
             if words.first == "health" { return health.handle(words) }
+            if words.first == UIAgentHost.verb { return uiAgent.handle(words) }
             if let answer = WatchInputCommand.handle(words, hid: hidService, family: buttonFamily) { return answer }
+            if let answer = TVRemoteCommand.handle(words, hid: hidService, family: buttonFamily) { return answer }
             guard let verb = words.first, SimSettingsCommand.verbs.contains(verb) else { return nil }
             return settings.handle(words)
         }
@@ -1107,6 +1120,7 @@ func runRootProcess(_ config: ExecConfiguration, quietSummary: Bool = false) -> 
     let display = startDisplayServer(config: config, surfaces: ioSurfaceService, session: session, hid: hidService, fold: fold,
                                      vision: vision, started: started, guestClock: guestClock)
     display?.commands = { [weak control] line in control?.handle(line) ?? "error: no control commands for this device" }
+    UIAgentHost.current?.attach(display: display?.input, config: config, hid: hidService)   // agent tools (UIAgentHost.swift)
     // The audio service's host times are guest mach time (audio-host.md §10).
     DefaultHostServices.audio?.setGuestClock { [weak launcher] in
         guard let c = launcher?.snapshotSystemClock else { return (MachTimebase.now(), MachTimebase.frequency) }

@@ -54,7 +54,7 @@ public struct IssueSummary: Equatable, Sendable {
             switch self {
             case .error: "Errors"
             case .warning: "Issues"
-            case .testFailure: "Test Failures"
+            case .testFailure: "Failed Tests"   // P-118
             }
         }
     }

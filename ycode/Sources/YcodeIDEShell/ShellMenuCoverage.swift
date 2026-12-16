@@ -14,6 +14,16 @@ public final class ShellMenuCoverageState {
     /// Product ▸ Delete Derived Data…'s question, while it is asked: the
     /// folder and the alert's texts.
     public internal(set) var deleteDerivedData: (folder: URL, title: String, message: String)?
+    /// View ▸ Show / Hide Toolbar (⌥⌘T): the workspace window's toolbar
+    /// bands are shown. Each window starts with them shown, as the macOS
+    /// window's toolbar (its configuration is not saved).
+    public var isToolbarShown = true
+    /// Editor ▸ Show All Issues (⌃⌘L) toggles the editors' inline issues:
+    /// the line tints, underlines, messages and minimap marks.
+    public var showsInlineIssues = true
+    /// Product ▸ Clean Build Folder…'s question, while it is asked (its
+    /// title; P-130, WorkspaceShellModel+Clean.swift).
+    public internal(set) var cleanBuildFolder: String?
 
     public init() {}
 }
@@ -34,6 +44,7 @@ extension ShellAppModel {
         // window controls and panels, owner decision 17).
         if MenuCoverage.viewLayerActions.contains(action) { return (true, false) }
         guard let w = workspace else { return nil }
+        if let s = w.carryMenuState(action, tag: tag) { return s }   // ShellMenuCoverage+B7Carry.swift (beta 7)
         if let on = w.bookmarkActionState(action) { return (on, false) }   // ShellBookmarks.swift (P-050)
         let source = w.editor != nil && w.structuredEditor == nil
         let editable = source && w.editor?.readOnlyReason == nil && w.editor?.buffer.isReadOnly == false
@@ -64,7 +75,9 @@ extension ShellAppModel {
         // Product
         case "buildForRunning:", "buildForTesting:", "buildForProfiling:": return (!w.isBusy, false)
         case "runWithoutBuilding:": return (!w.isBusy, false)
+        case "profileProduct:", "profileWithoutBuilding:": return (!w.isBusy, false)   // Gauge (P-130, ShellAppModel+Gauge.swift)
         case "copyBuildFolderPath:", "showBuildFolderInFinder:", "deleteDerivedData:": return (!w.isBusy, false)
+        case "cleanProductImmediately:": return (!w.isBusy, false)   // P-130: no question
         case "chooseScheme:", "chooseDestination:", "showAllRunDestinations:": return (true, false)
         case "selectNextScheme:", "selectPreviousScheme:": return (!w.schemes.isEmpty, false)
         // View
@@ -109,6 +122,7 @@ extension ShellAppModel {
     @discardableResult
     public func performMenuCoverage(_ action: String, tag: Int) -> Bool {
         guard let w = workspace, menuCoverageState(action, tag: tag)?.enabled == true else { return false }
+        if w.performCarryMenuAction(action, tag: tag) { return true }   // ShellMenuCoverage+B7Carry.swift (beta 7)
         if w.performBookmarkAction(action) { return true }
         switch action {
         case "copyFileAndLine:": if let s = w.coverageFileAndLine { ShellPasteboard.copy(s) }
@@ -130,9 +144,11 @@ extension ShellAppModel {
         case "buildForRunning:", "buildForProfiling:": Task { await w.build(.build) }
         case "buildForTesting:": Task { await w.build(.buildForTesting) }
         case "runWithoutBuilding:": Task { await w.runWithoutBuilding() }
+        case "profileProduct:", "profileWithoutBuilding:": profile(building: action == "profileProduct:")
         case "copyBuildFolderPath:": Task { if let f = await w.buildFolder() { ShellPasteboard.copy(f.path) } }
         case "showBuildFolderInFinder:": Task { if let f = await w.buildFolder() { w.navigatorState.revealInFiles(f) } }
         case "deleteDerivedData:": Task { await w.askDeleteDerivedData() }
+        case "cleanProductImmediately:": w.cleanBuildFolderImmediately()
         case "chooseScheme:": w.showSchemeChooser()
         case "chooseDestination:": w.showDestinationChooser()
         case "showAllRunDestinations:": w.showDestinationChooser(expanded: true)
@@ -157,7 +173,7 @@ extension ShellAppModel {
 /// What the coverage layer knows about its actions as a whole.
 public enum MenuCoverage {
     /// The actions of `menuCoverageState` that carry a check mark.
-    public static let toggles: Set<String> = ["setSyntaxColoring:"]
+    public static let toggles: Set<String> = ["setSyntaxColoring:", "toggleMinimap:"]
     /// Items the view layer performs (`ShellMenus.perform`): the window's
     /// full screen, minimise, zoom and raise, the font and colour panels,
     /// Show All. Hide Others is not one: no Linux back end can hide other

@@ -451,8 +451,9 @@ private let ycodeDir = URL(fileURLWithPath: #filePath).deletingLastPathComponent
         #expect(repo.children.map(\.symbol) == ["square.stack.3d.up.fill", "clock.fill", "tag.fill", "tray.fill", "globe"])
         #expect(repo.children.allSatisfy { $0.alwaysExpandable && $0.tint != nil })
         #expect(repo.children[0].children.allSatisfy { $0.detail == nil })
-        #expect(repo.children.map { SourceControlNavigatorModel.expandsInitially($0) } == [true, false, false, false, false])
-        #expect(SourceControlNavigatorModel.expandsInitially(repo))
+        // B7-F14: the tree opens collapsed (RepositoriesExpansion).
+        #expect(repo.children.map { SourceControlNavigatorModel.expandsInitially($0) } == [false, false, false, false, false])
+        #expect(!SourceControlNavigatorModel.expandsInitially(repo))
         // The action (…) button, then the filter (P-040, the 27.1 parity run).
         #expect(NavigatorBars.specs[1].left == .more)
         // In the window: the control spans the navigator 9 from each side.
@@ -468,9 +469,14 @@ private let ycodeDir = URL(fileURLWithPath: #filePath).deletingLastPathComponent
         let control = nav.sourceControlMode
         #expect(abs(control.frame.minX - 9) < 0.5 && abs(nav.view.bounds.width - control.frame.maxX - 9) < 0.5, "\(control.frame)")
         #expect(control.segmentDistribution == .fillEqually)
-        // Only the repository and Branches are open: the branch rows show,
-        // Recents' "feature" does not repeat under Recents.
-        let shown = (0..<nav.outline.numberOfRows).compactMap { (nav.outline.item(atRow: $0) as? OutlineItem)?.title }
+        // B7-F14: only the repository row shows, closed.
+        var shown = (0..<nav.outline.numberOfRows).compactMap { (nav.outline.item(atRow: $0) as? OutlineItem)?.title }
+        #expect(shown == ["Conflict"], "\(shown)")
+        // Opened by hand: Branches' rows show, Recents' "feature" does not
+        // repeat under Recents.
+        nav.outline.expandItem(repo)
+        nav.outline.expandItem(repo.children[0])
+        shown = (0..<nav.outline.numberOfRows).compactMap { (nav.outline.item(atRow: $0) as? OutlineItem)?.title }
         #expect(shown == ["Conflict", "Branches", "feature", "main", "Recents", "Tags", "Stashes", "Remotes"], "\(shown)")
         // A refresh keeps what was opened.
         nav.outline.expandItem(repo.children[2])

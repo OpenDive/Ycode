@@ -43,7 +43,8 @@ extension SourceEditorPainter {
         for n in lines {
             if let i = issues[n + 1] {
                 ctx.fill(Path(CGRect(x: x, y: top(n), width: c.gutterWidth - x, height: c.lineHeight)),
-                         with: .color(hex(EditorAnnotationLook.tint(error: i.isError, dark: colors.dark))))
+                         with: .color(hex(i.isTestFailure ? EditorAnnotationLook.testFailureTint(dark: colors.dark)
+                                                           : EditorAnnotationLook.tint(error: i.isError, dark: colors.dark))))
             }
             if marks.contains(n + 1) {
                 let r = CGFloat(EditorAnnotationLook.markRuleStart)
@@ -192,18 +193,48 @@ extension SourceEditorPainter {
         let textEnd = textX + c.position(ofOffset: end, line: n).x
         let available = bandEnd - (textEnd + 16) - tile - gap - pad * 2
         guard available > 0 else { return }
+        let ink = i.isTestFailure ? EditorAnnotationLook.testFailureText(dark: dark).map { hex($0) } : nil
         let message = Text(verbatim: i.message.components(separatedBy: .newlines).first ?? i.message)
-            .font(.system(size: CGFloat(EditorAnnotationLook.messageFontSize))).foregroundStyle(palette.foreground.color)
+            .font(.system(size: CGFloat(EditorAnnotationLook.messageFontSize))).foregroundStyle(ink ?? palette.foreground.color)
         let r = ctx.resolve(message)
         let w = min(r.measure(in: CGSize(width: available, height: lh)).width, available)
         let boxW = pad + tile + gap + w + pad
         let box = CGRect(x: bandEnd - boxW, y: y, width: boxW, height: lh)
-        ctx.fill(Path(box), with: .color(hex(EditorAnnotationLook.band(error: i.isError, dark: dark))))
         let t = CGRect(x: box.minX + pad, y: box.midY - tile / 2, width: tile, height: tile)
-        ctx.fill(Path(roundedRect: t, cornerRadius: CGFloat(EditorAnnotationLook.tileCorner)),
-                 with: .color(hex(EditorAnnotationLook.tile(error: i.isError, dark: dark))))
-        drawIssueGlyph(&ctx, error: i.isError, in: t.insetBy(dx: 2, dy: 2))
+        if i.isTestFailure {
+            // A failed test (P-118): its band, a divider, a red diamond.
+            ctx.fill(Path(box), with: .color(hex(EditorAnnotationLook.testFailureBand(dark: dark))))
+            if let d = EditorAnnotationLook.testFailureDivider(dark: dark) {
+                ctx.fill(Path(CGRect(x: box.minX, y: box.minY, width: 1, height: box.height)), with: .color(hex(d)))
+            }
+            drawTestFailureIcon(&ctx, in: t, dark: dark)
+        } else {
+            ctx.fill(Path(box), with: .color(hex(EditorAnnotationLook.band(error: i.isError, dark: dark))))
+            ctx.fill(Path(roundedRect: t, cornerRadius: CGFloat(EditorAnnotationLook.tileCorner)),
+                     with: .color(hex(EditorAnnotationLook.tile(error: i.isError, dark: dark))))
+            drawIssueGlyph(&ctx, error: i.isError, in: t.insetBy(dx: 2, dy: 2))
+        }
         ctx.draw(r, in: CGRect(x: t.maxX + gap, y: box.minY, width: w, height: box.height))
+    }
+
+    /// A failed test's icon (P-118): a red diamond with a white cross, 15 ×
+    /// 15, centred in `r`.
+    private func drawTestFailureIcon(_ ctx: inout GraphicsContext, in r: CGRect, dark: Bool) {
+        let h = CGFloat(EditorAnnotationLook.testFailureIconSize) / 2
+        var d = Path()
+        d.move(to: CGPoint(x: r.midX, y: r.midY - h))
+        d.addLine(to: CGPoint(x: r.midX + h, y: r.midY))
+        d.addLine(to: CGPoint(x: r.midX, y: r.midY + h))
+        d.addLine(to: CGPoint(x: r.midX - h, y: r.midY))
+        d.closeSubpath()
+        ctx.fill(d, with: .color(hex(EditorAnnotationLook.testFailureIcon(dark: dark))))
+        let k = h * 0.3
+        var x = Path()
+        x.move(to: CGPoint(x: r.midX - k, y: r.midY - k))
+        x.addLine(to: CGPoint(x: r.midX + k, y: r.midY + k))
+        x.move(to: CGPoint(x: r.midX - k, y: r.midY + k))
+        x.addLine(to: CGPoint(x: r.midX + k, y: r.midY - k))
+        ctx.stroke(x, with: .color(.white), style: StrokeStyle(lineWidth: 1.4, lineCap: .round))
     }
 
     /// ⚠ (a triangle with "!") or ⊗ (a circle with a cross), Ycode's own

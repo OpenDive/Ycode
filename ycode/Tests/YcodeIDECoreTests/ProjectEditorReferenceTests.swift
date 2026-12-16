@@ -82,7 +82,9 @@ import YcodeProject
         #expect(sections.last?.names == ["MY_FLAG"])
         #expect(m.isDefinedAtShownLevel("PRODUCT_NAME", target: "App", configuration: "Debug"))
         #expect(!m.isDefinedAtShownLevel("SDKROOT", target: "App", configuration: "Debug"))
-        #expect(m.levelsColumnTitles(target: "App") == ["Setting", "Resolved", "App", "App", "iOS Default"])
+        // B7-F14-SETTINGS item 2: the platform-default column follows the project's.
+        let titles = m.levelsColumnTitles(target: "App")
+        #expect(Array(titles.prefix(4)) == ["Setting", "Resolved", "App", "App"] && titles.count == 5 && titles[4].hasSuffix("Default"))
         let v = m.valuesByConfiguration("SWIFT_OPTIMIZATION_LEVEL", target: "App")
         #expect(v.collapsed == "<Multiple values>" && v.perConfiguration?.map(\.0) == ["Debug", "Release"])
         #expect(m.valuesByConfiguration("PRODUCT_NAME", target: "App").perConfiguration == nil)
@@ -97,7 +99,8 @@ import YcodeProject
         #expect(s.resources == ["Assets.xcassets \u{2026}in App", "data.json \u{2026}in App"])
         let menu = m.addPhaseMenu(target: "App")
         #expect(menu.map(\.title).first == "New Copy Files Phase" && menu[1].separatorAfter)
-        #expect(menu.filter(\.enabled).map(\.title) == ["New Copy Files Phase", "New Run Script Phase"])
+        // P-104: New Headers Phase is enabled for a target without one.
+        #expect(menu.filter(\.enabled).map(\.title) == ["New Copy Files Phase", "New Run Script Phase", "New Headers Phase"])
         let rules = m.ruleSections(target: "App")
         #expect(rules.map(\.title) == ["Alpha", "Beta"])
         #expect(rules[0].process == "Process: *.foo" && rules[1].using == "Using: com.example.tool")

@@ -408,6 +408,13 @@ public final class WelcomeWindowController: NSWindowController, NSTableViewDataS
         panel.begin { r in done(r == .OK ? panel.urls : []) }
     }
 
+    /// Whether a workspace window is open (Cancel in the Open panel then
+    /// leaves Welcome closed). Tests replace it: in a full run other tests'
+    /// workspace windows are open in the same process.
+    public static var workspaceWindowIsOpen: @MainActor () -> Bool = {
+        NSApp.windows.contains { $0.isVisible && $0.windowController is WorkspaceWindowController }
+    }
+
     /// "Open…" (P-186): Welcome fades out and closes, then the Open panel
     /// appears on its own; Cancel brings Welcome back when no workspace
     /// window is open.
@@ -421,8 +428,7 @@ public final class WelcomeWindowController: NSWindowController, NSTableViewDataS
                 MainActor.assumeIsolated {
                     guard let self else { return }
                     if urls.isEmpty {
-                        let others = NSApp.windows.contains { $0.isVisible && $0.windowController is WorkspaceWindowController }
-                        if !others { self.present() }
+                        if !Self.workspaceWindowIsOpen() { self.present() }
                         return
                     }
                     for u in urls { self.openWorkspace(u) { _ in } }

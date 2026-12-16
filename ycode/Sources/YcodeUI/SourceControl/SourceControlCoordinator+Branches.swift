@@ -12,7 +12,22 @@ extension SourceControlCoordinator {
 
     /// The context menu of a navigator row.
     public func rowMenuItems(forKey key: String) -> [NSMenuItem] {
-        SourceControlRowMenu.items(forKey: key, in: .init(snapshot)).map { spec in
+        menuItems(SourceControlRowMenu.items(forKey: key, in: .init(snapshot)))
+    }
+
+    /// Menu items for specs; a spec with a submenu (the repository row's
+    /// groups, B7-F14) becomes a submenu.
+    func menuItems(_ specs: [SourceControlRowMenu.Item]) -> [NSMenuItem] {
+        specs.map { spec in
+            if let sub = spec.submenu {
+                let item = NSMenuItem(title: spec.title, action: nil, keyEquivalent: "")
+                let menu = NSMenu(title: spec.title)
+                menu.autoenablesItems = false
+                for i in menuItems(sub) { menu.addItem(i) }
+                item.submenu = menu
+                item.isEnabled = spec.isEnabled
+                return item
+            }
             guard let action = spec.action else { return .separator() }
             let item = SourceControlMenuItem(title: spec.title, action: #selector(SourceControlMenuItem.choose(_:)), keyEquivalent: "")
             item.target = item
@@ -77,7 +92,12 @@ extension SourceControlCoordinator {
             perform { try $0.removeRemote(r) }
         case .resolveConflicts(let p): showConflictEditor(path: p)
         case .markResolved(let p): perform { try $0.markResolved([p]) }
-        case .mergeInto, .newHostedRemote: NSSound.beep()
+        case .mergeInto, .newHostedRemote, .currentLocation: NSSound.beep()
+        case .mergeFromBranch, .mergeIntoBranch:
+            // P-136: the merge alert with a pop-up of the other local branches.
+            let branches = mergeableBranches
+            guard let first = branches.first else { NSSound.beep(); return }
+            presentMergeAlert(branch: first, choices: branches, into: action == .mergeIntoBranch)
         case .viewOnHost(let b):
             if let url = SourceControlRowMenu.hostURL(branch: b, remoteURLs: snapshot.remotes.map(\.url)) { NSWorkspace.shared.open(url) }
         case .exportStash(let ref): exportStash(ref)
@@ -137,6 +157,12 @@ extension SourceControlCoordinator {
 
     public func merge(_ revision: String, style: GitRepository.MergeStyle = .fastForwardIfPossible) {
         integrate { try $0.merge(revision, style: style) }
+    }
+
+    /// Merge into Branch… (P-136): checks out `target`, then merges the
+    /// branch that was current into it.
+    public func mergeCurrent(into target: String) {
+        integrate { try $0.mergeCurrent(into: target) }
     }
 
     public func rebase(onto revision: String) { integrate { try $0.rebase(onto: revision) } }

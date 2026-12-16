@@ -37,13 +37,10 @@ struct SourceControlNavigator: View {
                         .shellTarget("scm new repository")
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else if scm.mode == .changes, scm.snapshot.changes.isEmpty, !scm.collapsed.contains("repository"),
-                      !scm.collapsed.contains("group:Uncommitted Changes") {
-                VStack(spacing: 0) {
-                    SourceControlOutline(scm: scm, model: model)
-                        .frame(height: 56)
-                    EmptyNavigator(lines: ["No Changes", "The working copy matches the last commit."])
-                }
+            } else if scm.mode == .changes, ChangesNavigatorLook.showsNoChanges(changes: scm.snapshot.changes, integration: scm.snapshot.integration) {
+                // P-049: nothing to commit, the centred grey "No Changes"
+                // (`workflows-observed.md` §10), as the macOS navigator.
+                EmptyNavigator(lines: [ChangesNavigatorLook.noChanges])
             } else {
                 SourceControlOutline(scm: scm, model: model)
             }
@@ -145,6 +142,9 @@ struct SourceControlOutline: View {
     var model: WorkspaceShellModel
     @Environment(\.colorScheme) private var scheme
     @FocusState private var hasKeyboard: Bool
+    /// The click's modifier keys: an option-click (Alt) on a triangle
+    /// opens or closes the whole subtree (B7-F14).
+    @State private var modifiers = PointerModifierProbe()   // ProjectNavigatorViews.swift
 
     var body: some View {
         let c = ShellColors(scheme)
@@ -152,7 +152,8 @@ struct SourceControlOutline: View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
                 ForEach(rows) { r in
-                    OutlineRowView(row: r, isSelected: r.id == scm.selection, colors: c, toggle: { scm.setExpanded($0, $1) })
+                    OutlineRowView(row: r, isSelected: r.id == scm.selection, colors: c,
+                                   toggle: { scm.setExpanded($0, $1, recursive: modifiers.current.contains(.option)) })
                         .contentShape(Rectangle())
                         .onTapGesture { select(r) }
                         .contextMenu { menu(r) }
@@ -162,20 +163,23 @@ struct SourceControlOutline: View {
             .padding(.top, CGFloat(WorkspaceChrome.firstRowGap))
             .padding(.bottom, 8)
         }
+        .background { PointerModifierProbeView(probe: modifiers) }
         .focusable()
         .focused($hasKeyboard)
         .onChange(of: hasKeyboard) { _, on in ShellFocus.outlineHasKeyboard = on }
         .onKeyPress(.downArrow) { move(rows, 1); return .handled }
         .onKeyPress(.upArrow) { move(rows, -1); return .handled }
-        .onKeyPress(.rightArrow) { expand(rows, true); return .handled }
-        .onKeyPress(.leftArrow) { expand(rows, false); return .handled }
+        .onKeyPress(keys: [.rightArrow, .leftArrow], phases: [.down, .repeat]) { press in
+            expand(rows, press.key == .rightArrow, all: press.modifiers.contains(.option))
+            return .handled
+        }
         .shellTarget("scm outline")
     }
 
     func select(_ r: OutlineRow) {
         // Groups and folders open and close; everything else shows something.
         if r.id.hasPrefix("group:") || r.id.hasPrefix("folder:") || r.id.hasPrefix("remote:") {
-            if r.isExpandable { scm.setExpanded(r.id, !r.isExpanded) }
+            if r.isExpandable { scm.setExpanded(r.id, !r.isExpanded, recursive: modifiers.current.contains(.option)) }
             return
         }
         scm.select(r.id)
@@ -187,9 +191,9 @@ struct SourceControlOutline: View {
         scm.select(rows[min(max(i + d, 0), rows.count - 1)].id)
     }
 
-    func expand(_ rows: [OutlineRow], _ on: Bool) {
-        guard let s = scm.selection, let r = rows.first(where: { $0.id == s }), r.isExpandable, r.isExpanded != on else { return }
-        scm.setExpanded(s, on)
+    func expand(_ rows: [OutlineRow], _ on: Bool, all: Bool = false) {
+        guard let s = scm.selection, let r = rows.first(where: { $0.id == s }), r.isExpandable, r.isExpanded != on || all else { return }
+        scm.setExpanded(s, on, recursive: all)
     }
 
     @ViewBuilder
@@ -211,9 +215,22 @@ struct SourceControlOutline: View {
         }
         let items = scm.menu(for: r.id)
         if !items.isEmpty, r.id.hasPrefix("change:") { Divider() }
+        SourceControlMenuItems(items: items, scm: scm)
+    }
+}
+
+/// A row menu's items from the core's table: commands, separators and
+/// submenus (the repository row's groups, B7-F14).
+struct SourceControlMenuItems: View {
+    var items: [SourceControlRowMenu.Item]
+    var scm: SourceControlShellModel
+
+    var body: some View {
         ForEach(Array(items.enumerated()), id: \.offset) { pair in
             let item = pair.element
-            if let action = item.action {
+            if let sub = item.submenu {
+                Menu(item.title) { SourceControlMenuItems(items: sub, scm: scm) }.disabled(!item.isEnabled)
+            } else if let action = item.action {
                 Button(item.title) { scm.choose(action) }.disabled(!item.isEnabled)
             } else {
                 Divider()
@@ -239,7 +256,12 @@ struct OutlineRowAccessories: View {
                 StatusLetter(letter: b, boxed: row.id.hasPrefix("change:"), colors: c)
             }
             if let s = row.trailingSymbol {
-                Image(systemName: s).font(.system(size: 12)).foregroundStyle(c.tint(row.trailingTint))
+                if s == ReportNavigatorModel.errorImageSymbol {
+                    // A failed build's error image (P-122; BuildLogView.swift), white on the accent band.
+                    BuildLogOctagon(fill: c.tint(row.trailingTint), cross: c.onAccent ? c.accent : .white).frame(width: 13, height: 13)
+                } else {
+                    Image(systemName: s).font(.system(size: 12)).foregroundStyle(c.tint(row.trailingTint))
+                }
             }
         }
         // A status letter's ink ends 23 from the navigator's edge, as on

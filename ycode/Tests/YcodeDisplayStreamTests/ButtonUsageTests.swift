@@ -14,7 +14,24 @@ struct ButtonUsageTests {
         #expect(T.usage(of: .volumeUp, for: .phone)?.usage == 0xE9 && T.usage(of: .volumeDown, for: .phone)?.usage == 0xEA)
         // A phone's Action button keeps its provisional side usage.
         #expect(T.usage(of: .action, for: .phone) == T.side)
-        #expect(T.buttons(for: .phone) == DisplayButton.allCases)
+        #expect(T.buttons(for: .phone) == [.home, .lock, .volumeUp, .volumeDown, .side, .action])
+    }
+
+    /// An Apple TV lists the remote's buttons only (b7-tvos, TVRemote.swift);
+    /// navigation, Select and Back on the keyboard page, TV and Play/Pause on
+    /// the consumer page.
+    @Test func tvButtonsAreTheRemotes() {
+        #expect(T.buttons(for: .tv) == [.volumeUp, .volumeDown, .menu, .tv, .playPause, .select, .up, .down, .left, .right])
+        #expect(T.usage(of: .home, for: .tv) == nil && T.usage(of: .lock, for: .tv) == nil)
+        #expect(T.usage(of: .up, for: .tv) == HIDUsagePair(page: 7, usage: 0x52))
+        #expect(T.usage(of: .select, for: .tv) == HIDUsagePair(page: 7, usage: 0x28))
+        #expect(T.usage(of: .menu, for: .tv) == HIDUsagePair(page: 7, usage: 0x29))
+        #expect(T.usage(of: .playPause, for: .tv) == HIDUsagePair(page: 0x0C, usage: 0xCD))
+        #expect(TVRemote.isKeyboard(T.usage(of: .left, for: .tv)!) && !TVRemote.isKeyboard(T.usage(of: .tv, for: .tv)!))
+        // Phones and watches never list a remote button.
+        #expect(T.usage(of: .menu, for: .phone) == nil && T.usage(of: .select, for: .watch(actionButton: true)) == nil)
+        let t = TVRemote.overridden(TVRemote.defaultTable, by: "tv=0x0C/0x223, bogus=1/2, menu=12")
+        #expect(t[.tv] == HIDUsagePair(page: 0x0C, usage: 0x223) && t[.menu] == TVRemote.defaultTable[.menu])
     }
 
     @Test func watchButtons() {

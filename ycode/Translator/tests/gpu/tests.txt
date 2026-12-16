@@ -35,3 +35,4 @@ compute t_pack           textures      t_pack           256 1 1   64 1 1  1024  
 render  draw             render        draw_vs draw_fs          64 64 0 0 0 0 image
 render  draw_swapped     render        draw_vs draw_fs_swapped  64 64 0 0 0 0 image
 render  draw_fconst      render        draw_vs fs_fconst        64 64 0 0 0 0 image
+render  draw_amp         amplification amp_draw_vs amp_draw_fs 64 64 0 0 0 0 image

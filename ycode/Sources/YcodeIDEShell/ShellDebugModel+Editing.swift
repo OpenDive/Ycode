@@ -182,7 +182,56 @@ extension ShellDebugModel {
             case .symbolic(let i)? where breakpoints.symbolic.indices.contains(i): session.breakpoints.symbolic[i].condition = v
             default: break
             }
+            conditionTyped(newValue)
         }
+    }
+
+    // MARK: Condition completion (B7-F14, `BreakpointConditionCompletion`)
+
+    /// The Condition field changed (the caret at its end, as typing puts
+    /// it): the list follows the word typed.
+    func conditionTyped(_ text: String) {
+        let key: String
+        var file: String?
+        switch breakpointEditor?.target {
+        case .line(let f, let l)?: key = "\(f):\(l)"; file = f
+        case .symbolic(let i)?: key = "symbolic:\(i)"
+        default: conditionCompletion = BreakpointConditionCompletion(); return
+        }
+        // B7-F15: the names follow the frame (a stop since the editor
+        // opened brings its variables).
+        let scoped = "\(key)#\(session.stopCount):\(session.selectedFrameID ?? -1)"
+        if conditionCompletionKey != scoped {
+            conditionCompletionKey = scoped
+            conditionCompletion = BreakpointConditionCompletion(variables: variables.map(\.name),
+                                                                fileText: file.flatMap { try? String(contentsOfFile: $0, encoding: .utf8) })
+        }
+        conditionCompletion.update(text: text, caret: (text as NSString).length)
+    }
+
+    /// The arrows in the list.
+    public func moveConditionCompletion(_ delta: Int) { conditionCompletion.move(delta) }
+
+    /// Return, Tab or a click: the name replaces the word typed. False
+    /// when the list was not showing.
+    @discardableResult
+    public func acceptConditionCompletion(_ index: Int? = nil) -> Bool {
+        let text = editorCondition
+        guard conditionCompletion.isShown, let r = conditionCompletion.accept(index, text: text, caret: (text as NSString).length) else { return false }
+        switch breakpointEditor?.target {
+        case .line?: editLine { $0.condition = r.text }
+        case .symbolic(let i)? where breakpoints.symbolic.indices.contains(i): session.breakpoints.symbolic[i].condition = r.text
+        default: break
+        }
+        return true
+    }
+
+    /// Escape with the list showing closes the list only.
+    @discardableResult
+    public func closeConditionCompletion() -> Bool {
+        guard conditionCompletion.isShown else { return false }
+        conditionCompletion.close()
+        return true
     }
 
     /// "Ignore [n] times before stopping".
@@ -314,7 +363,7 @@ extension ShellDebugModel {
         breakpointEditor?.focusesSymbol = true
     }
 
-    private func revealBreakpointNavigator() {
+    func revealBreakpointNavigator() {
         collapsedBreakpointRows.remove("root")
         workspace?.navigator = .breakpoints
         workspace?.isNavigatorShown = true
@@ -467,41 +516,6 @@ extension ShellDebugModel {
     }
 
     public func closeMemoryBrowser() { memoryBrowser = nil }
-
-    // MARK: Disassembly
-
-    /// Debug ▸ Debug Workflow ▸ Always Show Disassembly.
-    public var alwaysShowsDisassembly: Bool { session.alwaysShowDisassembly }
-
-    /// The editor shows the disassembly instead of the source: Always Show
-    /// Disassembly, or a selected frame without source on this computer
-    /// (a Swift error breakpoint stops in the runtime's `swift_willThrow`).
-    public var showsDisassembly: Bool {
-        guard isPaused, !disassembly.isEmpty else { return false }
-        let frame = frames.first { $0.id == selectedFrameID } ?? frames.first
-        return session.alwaysShowDisassembly || frame.map { !WorkspaceSession.hasLocalSource($0) } == true
-    }
-
-    /// "<address>  <instruction>    ; <symbol>" per instruction.
-    public var disassemblyLines: [String] {
-        disassembly.map { i in
-            // lldb-dap's instruction text may already end with "; <symbol>".
-            let text = i.instruction.trimmingCharacters(in: .whitespaces)
-            let symbol = i.symbol.flatMap { text.contains($0) ? nil : "    ; \($0)" } ?? ""
-            return "\(i.address)  \(text)" + symbol
-        }
-    }
-
-    /// "<function> (disassembly)".
-    public var disassemblyTitle: String {
-        let frame = frames.first { $0.id == selectedFrameID } ?? frames.first
-        return "\(frame?.name ?? "Disassembly") (disassembly)"
-    }
-
-    func toggleAlwaysShowDisassembly() {
-        session.alwaysShowDisassembly.toggle()
-        if !session.alwaysShowDisassembly, let loc = session.currentLocation { show(file: loc.file, line: loc.line) }
-    }
 
     /// Debug Workflow's check marks (nil: not a toggle).
     public func isChecked(_ c: ShellCommand) -> Bool? {

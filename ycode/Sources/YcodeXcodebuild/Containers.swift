@@ -67,16 +67,15 @@ public struct Container: @unchecked Sendable {
         bundles += projects.map(\.url)
         var seen = Set<String>()
         var out: [Scheme] = []
+        let files = bundles.map { Scheme.discover(in: $0, user: user) }
         for (i, b) in bundles.enumerated() {
-            var found = Scheme.discover(in: b, user: user)
-            // A project without any scheme files gets one generated scheme
-            // per target, test bundles excepted.
-            if found.isEmpty, let p = projects.first(where: { $0.url == b }), kind == .workspace || i == 0 {
-                found = p.targets.compactMap { t -> Scheme? in
-                    // A test bundle hosted by another target belongs to
-                    // that target's scheme.
-                    guard t.string("name") != nil, !(Self.isTestBundle(t) && p.hasTestHost(t)) else { return nil }
-                    return AutocreatedScheme.make(for: t, in: p, containerName: b.lastPathComponent)
+            var found = files[i]
+            // Each target without a scheme gets a generated one; a test
+            // bundle with a host, or one a scheme tests, belongs to that
+            // scheme (`SchemeAutocreation`).
+            if let p = projects.first(where: { $0.url == b }), kind == .workspace || i == 0 {
+                found += SchemeAutocreation.targets(in: p.proj, existing: files.flatMap { $0 }).compactMap { t -> Scheme? in
+                    AutocreatedScheme.make(for: t, in: p, containerName: b.lastPathComponent)
                 }
             }
             for s in found where seen.insert(s.name).inserted { out.append(s) }

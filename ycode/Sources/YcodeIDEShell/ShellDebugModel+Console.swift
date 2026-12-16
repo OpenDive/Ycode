@@ -44,7 +44,8 @@ extension ShellDebugModel {
     public func consoleRowCopyText(_ kind: ConsoleRowCopy) -> String? {
         guard let row = selectedConsoleRowValue else { return nil }
         switch kind {
-        case .visibleMetadata, .withoutMetadata: return ConsoleRows.copyText(row, metadata: nil)
+        case .visibleMetadata: return ConsoleRows.copyText(row, metadata: visibleConsoleMetadata)
+        case .withoutMetadata: return ConsoleRows.copyText(row, metadata: nil)
         case .allMetadata: return ConsoleRows.copyText(row, metadata: ConsoleRows.allMetadata)
         }
     }

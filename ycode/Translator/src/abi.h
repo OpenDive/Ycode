@@ -56,6 +56,7 @@ constexpr unsigned kInputAttachmentSet = 1;
 constexpr unsigned kSpecWorkgroupX = 0, kSpecWorkgroupY = 1, kSpecWorkgroupZ = 2;
 constexpr unsigned kSpecThreadgroupBytes = 3;    // total threadgroup memory in bytes (multiple of 16)
 constexpr unsigned kSpecRasterSampleCount = 4;   // get_num_samples() in fragment functions (default 1)
+constexpr unsigned kSpecAmplificationCount = 5;  // [[amplification_count]] (default 1: one view)
 constexpr unsigned kSpecThreadgroupSlot0 = 100;  // + n: byte offset of [[threadgroup(n)]]
 constexpr unsigned kSpecFunctionConstant0 = 1u << 20;  // + index * 8 + component; + index * 8 + 7: "defined"
 

@@ -25,9 +25,12 @@ import YcodeDebug
         let rows = DebugNavigatorRows.debugTree(process: DebugProcessInfo(product: "Demo", pid: 7, gauges: g), threads: threads,
                                                 stoppedThread: nil, frames: [], byQueue: true, runningBlocksOnly: true)
         let root = rows[0]
-        #expect(root.rowButtons.map(\.toolTip) == ["Pause or continue the process", "Stop the process"])
-        #expect(root.rowButtons.map(\.action) == ["pauseOrContinue:", "stopProduct:"])
-        #expect(root.children.first { $0.title == "Energy Impact" }?.level == 0.6)
+        // P-128 (§8): "Hide Debug Gauges" and the View Process pop-up ("View process in different ways");
+        // Energy Impact as text in a 33-point row.
+        #expect(root.rowButtons.map(\.toolTip) == ["Hide Debug Gauges", "View process in different ways"])
+        #expect(root.rowButtons.map(\.action) == ["toggleDebugGauges:", "showDebugProcessViewMenu:"])
+        #expect(root.children.first { $0.title == "Energy Impact" }?.level == nil)
+        #expect(root.children.first { $0.title == "Energy Impact" }?.rowHeight == 33)
         #expect(root.children.filter { $0.badge == nil }.map(\.title) == ["com.apple.main-thread"])
         let all = DebugNavigatorRows.debugTree(process: nil, threads: threads, stoppedThread: nil, frames: [], byQueue: true, runningBlocksOnly: false)
         #expect(all.map(\.title) == ["com.apple.main-thread", "Threads"])

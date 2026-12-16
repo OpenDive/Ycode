@@ -6,8 +6,8 @@ import YcodeIDECore
 /// Stage All, and one collapsible diff card per changed file.
 @MainActor
 public final class CommitEditorController: NSViewController, NSTextViewDelegate {
-    public static let scopeTitles = ["All Changes", "Unstaged", "Staged"]
-    public static let placeholder = "Commit message (required)"
+    public static let scopeTitles = CommitMode.scopes   // P-133
+    public static let placeholder = CommitMode.placeholder
 
     public let repository: GitRepository
     public private(set) var changes: [GitRepository.Change] = []
@@ -22,6 +22,8 @@ public final class CommitEditorController: NSViewController, NSTextViewDelegate 
     public let scope = NSSegmentedControl(labels: CommitEditorController.scopeTitles, trackingMode: .selectOne, target: nil, action: nil)
     public let stageAllButton = NSButton(title: "Stage All", target: nil, action: nil)
     private let cardStack = NSStackView()
+    /// The cards' scroll view (hidden until the entrance's card step).
+    public let cardScroll = NSScrollView()
     public private(set) var cards: [DiffCardView] = []
     public private(set) var lastError: String?
     /// After a commit, stage or discard: refresh the navigators.
@@ -93,7 +95,6 @@ public final class CommitEditorController: NSViewController, NSTextViewDelegate 
         let flipped = SCFlippedView()
         flipped.addSubview(cardStack)
         cardStack.translatesAutoresizingMaskIntoConstraints = false
-        let cardScroll = NSScrollView()
         cardScroll.documentView = flipped
         cardScroll.hasVerticalScroller = true
         cardScroll.drawsBackground = false
@@ -150,7 +151,25 @@ public final class CommitEditorController: NSViewController, NSTextViewDelegate 
     }
 
     /// What `reload()` reads from git, off the main thread.
-    struct Loaded: Sendable {
+    /// The commit view's first read, started with the command that enters
+    /// commit mode (B7-F14: it settles within about 800 ms).
+    var prefetched: Task<Loaded, Never>?
+    /// Whether the first read was the command's (`prefetched`).
+    public private(set) var loadedFromCommand = false
+
+    /// Reads the changes, every shown file's diff in one pass
+    /// (`GitRepository.diffs(of:scope:)`), the committer, HEAD and whether
+    /// there is a remote, off the main thread.
+    nonisolated static func load(_ repo: GitRepository, scope: GitRepository.DiffScope) async -> Loaded {
+        await Task.detached { () -> Loaded in
+            let changes = (try? repo.changes()) ?? []
+            let diffs = repo.diffs(of: Self.shown(changes, scope: scope).map(\.path), scope: scope)
+            return Loaded(changes: changes, diffs: diffs, author: CommitMode.committer(repo), head: repo.headHash(),
+                          hasRemote: !((try? repo.remotes()) ?? []).isEmpty)
+        }.value
+    }
+
+    public struct Loaded: Sendable {
         var changes: [GitRepository.Change]
         var diffs: [String: String]
         var author: GitRepository.Author
@@ -166,13 +185,12 @@ public final class CommitEditorController: NSViewController, NSTextViewDelegate 
         loadGeneration += 1
         let generation = loadGeneration
         loading = Task { [weak self] in
-            let loaded = await Task.detached { () -> Loaded in
-                let changes = (try? repo.changes()) ?? []
-                var diffs: [String: String] = [:]
-                for c in Self.shown(changes, scope: scope) { diffs[c.path] = repo.diff(of: c.path, scope: scope) }
-                return Loaded(changes: changes, diffs: diffs, author: repo.author(), head: repo.headHash(),
-                              hasRemote: !((try? repo.remotes()) ?? []).isEmpty)
-            }.value
+            // B7-F14: the first read may have started with the command
+            // (`prefetched`), before this view was shown.
+            let first = self?.prefetched
+            self?.prefetched = nil
+            if first != nil, scope == .all { self?.loadedFromCommand = true }
+            let loaded = if let first, scope == .all { await first.value } else { await Self.load(repo, scope: scope) }
             guard let self, generation == self.loadGeneration else { return }
             self.show(loaded, scope: scope)
             self.loading = nil
@@ -194,12 +212,13 @@ public final class CommitEditorController: NSViewController, NSTextViewDelegate 
         avatar.stringValue = Self.initials(author.name)
         authorLabel.attributedStringValue = NSAttributedString(string: author.name, attributes: [.font: NSFont.boldSystemFont(ofSize: 12)])
             + NSAttributedString(string: "\n" + author.email, attributes: [.font: NSFont.systemFont(ofSize: 11), .foregroundColor: NSColor.secondaryLabelColor])
-        if let h = loaded.head { amendLabel.stringValue = "Amend \"\(h.prefix(7))\""; amendSwitch.isEnabled = true } else { amendSwitch.isEnabled = false }
+        amendLabel.stringValue = CommitMode.amendLabel(head: loaded.head)
+        amendSwitch.isEnabled = loaded.head != nil
         hasRemote = loaded.hasRemote
         changes = loaded.changes
         cards.forEach { $0.removeFromSuperview() }
         cards = Self.shown(changes, scope: scope).map { c in
-            let card = DiffCardView(change: c, root: repository.root, diff: loaded.diffs[c.path] ?? "")
+            let card = DiffCardView(change: c, root: repository.root, diff: loaded.diffs[c.path] ?? "", sideBySide: true)   // B7-F14
             card.onDiscard = { [weak self] path in self?.discard(path) }
             return card
         }
@@ -208,7 +227,10 @@ public final class CommitEditorController: NSViewController, NSTextViewDelegate 
             cardStack.addArrangedSubview(c)
             c.widthAnchor.constraint(equalTo: cardStack.widthAnchor, constant: -16).isActive = true
         }
-        stageAllButton.isEnabled = changes.contains(where: \.isUnstaged)
+        // P-133: Stage All, or Unstage All once everything is staged.
+        let unstaged = changes.contains(where: \.isUnstaged), staged = changes.contains(where: \.isStaged)
+        stageAllButton.title = CommitMode.stageButtonTitle(unstaged: unstaged, staged: staged)
+        stageAllButton.isEnabled = unstaged || staged
         updateCommitEnabled()
     }
 
@@ -237,19 +259,57 @@ public final class CommitEditorController: NSViewController, NSTextViewDelegate 
         }
     }
 
-    /// Commit applies once the message is non-empty (and, unless amending,
-    /// there is something to commit).
+    /// Commit applies once there is a message and something is staged (or
+    /// Amend is on): P-133, `CommitMode.commitEnabled`.
     public var canCommit: Bool {
-        !messageView.string.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && (amendSwitch.state == .on || !changes.isEmpty)
+        CommitMode.commitEnabled(message: messageView.string, hasStagedChanges: changes.contains(where: \.isStaged), amend: amendSwitch.state == .on)
     }
 
     func updateCommitEnabled() {
         commitButton.isEnabled = canCommit
-        commitMenuButton.isEnabled = canCommit
+        commitButton.title = CommitMode.commitTitle(amend: amendSwitch.state == .on)
+        commitMenuButton.isEnabled = CommitMode.splitArrowEnabled && canCommit   // P-133: disabled in every state seen
         placeholderLabel.isHidden = !messageView.string.isEmpty
     }
 
     public func textDidChange(_ notification: Notification) { updateCommitEnabled() }
+
+    /// Tab and Shift-Tab leave the message field for the next or previous
+    /// control instead of typing a tab (P-133).
+    public func textView(_ textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
+        guard textView === messageView else { return false }
+        switch commandSelector {
+        case #selector(NSResponder.insertTab(_:)), #selector(NSResponder.insertBacktab(_:)):
+            guard let w = textView.window else { focusLeftMessage = true; return true }
+            // The window's loop is not recalculated by itself: build it
+            // first; with no other key view (Full Keyboard Access off), the
+            // field still gives up the focus.
+            if textView.nextValidKeyView == nil { w.recalculateKeyViewLoop() }
+            if commandSelector == #selector(NSResponder.insertTab(_:)) { w.selectKeyView(following: textView) } else { w.selectKeyView(preceding: textView) }
+            if w.firstResponder === textView { w.makeFirstResponder(nil) }
+            return true
+        default: return false
+        }
+    }
+
+    /// Whether Tab left the message field while the view had no window (tests).
+    public private(set) var focusLeftMessage = false
+
+    /// Commit mode's entrance (P-133, `CommitMode.entranceSteps`): before
+    /// the header step the view stays hidden (the editor keeps what it
+    /// showed); the header step shows the header and scope bar; the card
+    /// step the cards. Each change is one frame: nothing slides or fades.
+    public func showEntrance(upTo step: CommitMode.EntranceStep) {
+        _ = view
+        view.isHidden = step < .header
+        cardScroll.isHidden = step < .cards
+    }
+
+    /// Commit mode (P-133): the message field takes the keyboard focus.
+    public func focusMessage() {
+        _ = view
+        view.window?.makeFirstResponder(messageView)
+    }
 
     @objc private func amendChanged() {
         // Amending starts from HEAD's message when the field is empty.
@@ -264,9 +324,12 @@ public final class CommitEditorController: NSViewController, NSTextViewDelegate 
     }
 
     @objc private func scopeChanged() { reload() }
-    @objc private func stageAllClicked() { stageAll() }
+    @objc private func stageAllClicked() {
+        if stageAllButton.title == "Unstage All" { unstageAll() } else { stageAll() }
+    }
 
     public func stageAll() { run { try $0.stageAll() } }
+    public func unstageAll() { run { try $0.unstageAll() } }
 
     public func setScope(_ s: GitRepository.DiffScope) {
         scope.selectedSegment = s.rawValue
@@ -275,18 +338,17 @@ public final class CommitEditorController: NSViewController, NSTextViewDelegate 
 
     public func discard(_ path: String) { run { try $0.discard(path) } }
 
-    /// Commits: with nothing staged, every change is staged first (what the
-    /// cards show); otherwise only the staged changes. Git runs in the
-    /// background. Returns the hash.
+    /// Commits the staged changes (nothing is staged on the user's behalf:
+    /// P-133). Git runs in the background. Returns the hash.
     @discardableResult
     public func commit() async -> String? {
         guard canCommit else { return nil }
         await idle()
-        let repo = repository, stageFirst = !changes.contains(where: \.isStaged) && !changes.isEmpty
+        guard canCommit else { return nil }
+        let repo = repository
         let message = messageView.string, amend = amendSwitch.state == .on
         let result = await Task.detached { () -> Result<String, GitRepository.GitError> in
             do {
-                if stageFirst { try repo.stageAll() }
                 return .success(try repo.commitStaged(message: message, amend: amend))
             } catch { return .failure(GitRepository.GitError(description: "\(error)")) }
         }.value
@@ -335,14 +397,23 @@ public final class DiffCardView: NSView {
     public let titleLabel: NSTextField
     public let statusLabel: NSTextField
     public let discardButton = NSButton()
-    public let body = NSTextView()
+    /// The diff: the unified lines, or (the commit view, B7-F14) the new
+    /// side, with `oldBody` and `bands` beside it.
+    public let body: NSTextView
+    /// The commit view's side-by-side diff: the old side and the bands
+    /// (nil for a unified card).
+    public private(set) var oldBody: NSTextView?
+    public private(set) var bands: SideBySideBandsView?
+    public let sideBySide: SideBySideDiff?
     private var bodyHeight: NSLayoutConstraint!
     public var onDiscard: ((String) -> Void)?
     public var isCollapsed: Bool { body.isHidden }
 
-    public init(change: GitRepository.Change, root: URL, diff: String) {
+    public init(change: GitRepository.Change, root: URL, diff: String, sideBySide: Bool = false) {
         self.change = change
         lines = UnifiedDiffLines.parse(diff)
+        self.sideBySide = sideBySide ? SideBySideDiff(lines) : nil
+        body = sideBySide ? SideBySideDiffText.sideView() : NSTextView()
         let rel = SourceControlNavigatorModel.relative(change.path, root: root)
         // A workspace inside a project reads "<project> / project.xcworkspace".
         let comps = rel.split(separator: "/")
@@ -382,14 +453,29 @@ public final class DiffCardView: NSView {
         body.isEditable = false
         body.drawsBackground = false
         body.textContainerInset = NSSize(width: 0, height: 4)
-        body.textStorage?.setAttributedString(Self.render(lines))
-        let text = body.textStorage?.string ?? ""
-        let lineCount = max(1, text.components(separatedBy: "\n").count - 1)
-        for v in [disclosure, icon, titleLabel, discardButton, statusLabel, body] as [NSView] {
+        var views: [NSView] = [disclosure, icon, titleLabel, discardButton, statusLabel, body]
+        if let d = self.sideBySide {
+            body.textStorage?.setAttributedString(SideBySideDiffText.render(d.right, removed: false, lines: lines, fileName: change.path))
+            (body as? SideBySideTextView)?.rows = d.right
+            let old = SideBySideDiffText.sideView()
+            old.textStorage?.setAttributedString(SideBySideDiffText.render(d.left, removed: true, lines: lines, fileName: change.path))
+            old.rows = d.left
+            old.removed = true
+            old.setAccessibilityLabel("Old")
+            body.setAccessibilityLabel("New")
+            let b = SideBySideBandsView()
+            b.bands = d.bands
+            oldBody = old
+            bands = b
+            views += [old, b]
+        } else {
+            body.textStorage?.setAttributedString(Self.render(lines, fileName: change.path))
+        }
+        for v in views {
             v.translatesAutoresizingMaskIntoConstraints = false
             addSubview(v)
         }
-        bodyHeight = body.heightAnchor.constraint(equalToConstant: CGFloat(lineCount) * 15 + 8)
+        bodyHeight = body.heightAnchor.constraint(equalToConstant: Self.bodyHeight(lines: lines, sideBySide: self.sideBySide))
         NSLayoutConstraint.activate([
             disclosure.topAnchor.constraint(equalTo: topAnchor, constant: 6),
             disclosure.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 6),
@@ -402,45 +488,87 @@ public final class DiffCardView: NSView {
             discardButton.trailingAnchor.constraint(equalTo: statusLabel.leadingAnchor, constant: -8),
             discardButton.centerYAnchor.constraint(equalTo: disclosure.centerYAnchor),
             body.topAnchor.constraint(equalTo: disclosure.bottomAnchor, constant: 6),
-            body.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 1),
             body.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -1),
             body.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -4),
             bodyHeight,
         ])
+        if let old = oldBody, let b = bands {
+            // Old | bands | new, the two sides as wide.
+            NSLayoutConstraint.activate([
+                old.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 1),
+                old.topAnchor.constraint(equalTo: body.topAnchor),
+                old.heightAnchor.constraint(equalTo: body.heightAnchor),
+                b.leadingAnchor.constraint(equalTo: old.trailingAnchor),
+                b.widthAnchor.constraint(equalToConstant: CGFloat(SideBySideDiff.bandWidth)),
+                b.topAnchor.constraint(equalTo: body.topAnchor),
+                b.heightAnchor.constraint(equalTo: body.heightAnchor),
+                body.leadingAnchor.constraint(equalTo: b.trailingAnchor),
+                old.widthAnchor.constraint(equalTo: body.widthAnchor),
+            ])
+        } else {
+            body.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 1).isActive = true
+        }
+    }
+
+    /// The diff's height: its rows and the text's inset.
+    static func bodyHeight(lines: [UnifiedDiffLines.Line], sideBySide: SideBySideDiff?) -> CGFloat {
+        if let d = sideBySide { return CGFloat(max(1, d.rowCount)) * CGFloat(SideBySideDiff.rowHeight) + 8 }
+        return CGFloat(max(1, lines.count)) * 15 + 8
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
 
-    /// Diff text: old and new line numbers, a bar for added/removed lines.
-    static func render(_ lines: [UnifiedDiffLines.Line]) -> NSAttributedString {
+    /// Diff text: old and new line numbers, a bar for added and removed
+    /// lines on a red or green tint, the code in the editor's syntax
+    /// colours (P-133: both sides coloured as whole files, `DiffSyntaxSides`).
+    /// A row colour for both appearances.
+    static func row(_ hex: @escaping @Sendable (Bool) -> UInt32) -> NSColor {
+        NSColor(name: nil) { a in NSColor(editorHex: hex(a.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua)) }
+    }
+
+    static func render(_ lines: [UnifiedDiffLines.Line], fileName: String = "") -> NSAttributedString {
         let out = NSMutableAttributedString()
-        let font = NSFont.monospacedSystemFont(ofSize: 11, weight: .regular)
+        let font = NSFont.monospacedSystemFont(ofSize: CGFloat(CommitMode.cardFontSize), weight: .regular)
+        let sides = DiffSyntaxSides(lines)
+        let newThemed = MergeCanvasView.themed(sides.newLines, fileName: fileName)
+        let oldThemed = MergeCanvasView.themed(sides.oldLines, fileName: fileName)
         func num(_ n: Int?) -> String { n.map { String($0).leftPadded(5) } ?? "     " }
-        for l in lines {
-            var attrs: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: NSColor.textColor]
-            let bar: String
-            switch l.kind {
-            case .hunk:
-                attrs[.foregroundColor] = NSColor.secondaryLabelColor
-                out.append(NSAttributedString(string: "           ┄ " + l.text + "\n", attributes: attrs))
+        for (i, l) in lines.enumerated() {
+            if l.kind == .hunk {
+                out.append(NSAttributedString(string: "           ┄ " + l.text + "\n",
+                                              attributes: [.font: font, .foregroundColor: NSColor.secondaryLabelColor]))
                 continue
-            case .added: bar = "▌"; attrs[.backgroundColor] = NSColor.systemGreen.withAlphaComponent(0.15)
-            case .removed: bar = "▌"; attrs[.backgroundColor] = NSColor.systemRed.withAlphaComponent(0.15)
-            case .context: bar = " "
+            }
+            // P-133: inserted #254231 and deleted #4E2825 rows (light #D7FAE3, #FDF1F0).
+            let tint: NSColor? = switch l.kind {
+            case .added: Self.row(CommitMode.insertedRow)
+            case .removed: Self.row(CommitMode.deletedRow)
+            default: nil
             }
             let nums = NSAttributedString(string: num(l.old) + " " + num(l.new), attributes: [.font: font, .foregroundColor: NSColor.tertiaryLabelColor])
             out.append(nums)
-            let barColor: NSColor = l.kind == .added ? .systemGreen : l.kind == .removed ? .systemRed : .clear
-            out.append(NSAttributedString(string: bar, attributes: [.font: font, .foregroundColor: barColor]))
-            out.append(NSAttributedString(string: l.text + "\n", attributes: attrs))
+            let barColor: NSColor = l.kind == .context ? .clear : NSColor(editorHex: CommitMode.barFill)
+            out.append(NSAttributedString(string: l.kind == .context ? " " : "▌", attributes: [.font: font, .foregroundColor: barColor]))
+            let code: NSMutableAttributedString
+            if let p = sides.places[i], (p.isNew ? newThemed : oldThemed).indices.contains(p.index) {
+                code = NSMutableAttributedString(attributedString: (p.isNew ? newThemed : oldThemed)[p.index])
+            } else {
+                code = NSMutableAttributedString(string: MergeSheetLayout.expandTabs(l.text), attributes: [.foregroundColor: NSColor.textColor])
+            }
+            code.append(NSAttributedString(string: "\n"))
+            code.addAttribute(.font, value: font, range: NSRange(location: 0, length: code.length))
+            if let tint { code.addAttribute(.backgroundColor, value: tint, range: NSRange(location: 0, length: code.length)) }
+            out.append(code)
         }
         return out
     }
 
     @objc func toggle() {
         body.isHidden = disclosure.state == .off
-        bodyHeight.constant = body.isHidden ? 0 : CGFloat(max(1, (body.textStorage?.string ?? "").components(separatedBy: "\n").count - 1)) * 15 + 8
+        oldBody?.isHidden = body.isHidden
+        bands?.isHidden = body.isHidden
+        bodyHeight.constant = body.isHidden ? 0 : Self.bodyHeight(lines: lines, sideBySide: sideBySide)
     }
 
     public func setCollapsed(_ c: Bool) { disclosure.state = c ? .off : .on; toggle() }

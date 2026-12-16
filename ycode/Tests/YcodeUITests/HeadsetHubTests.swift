@@ -5,6 +5,7 @@ import Testing
 import YcodeDeviceModel
 import YcodeDeviceUI
 import YcodeDisplayStream
+import YcodeSubprocess
 @testable import YcodeIDECore
 @testable import YcodeUI
 
@@ -163,8 +164,9 @@ import YcodeDisplayStream
         p.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
         p.arguments = ["-x", "-o", "-l", String(window.windowNumber), path]
         YcodeOffscreenOpaqueDuringCapture(window) {
-            try? p.run()
-            p.waitUntilExit()
+            let pExit = ProcessExit(of: p)
+            let pRan = (try? p.run()) != nil
+            if pRan { pExit.wait() }
         }
         if p.terminationStatus != 0 || !FileManager.default.fileExists(atPath: path), let v = window.contentView,
            let rep = v.bitmapImageRepForCachingDisplay(in: v.bounds) {
@@ -307,8 +309,9 @@ import YcodeDisplayStream
         let forward = Process()
         forward.executableURL = URL(fileURLWithPath: "/usr/bin/ssh")
         forward.arguments = ["-N", "-o", "BatchMode=yes", "-o", "ExitOnForwardFailure=yes", "-L", "\(local):\(socket)", simHost]
+        let forwardExit = ProcessExit(of: forward)
         try forward.run()
-        defer { forward.terminate(); forward.waitUntilExit(); unlink(local) }
+        defer { forward.terminate(); forwardExit.wait(); unlink(local) }
         await until("the forward") { FileManager.default.fileExists(atPath: local) }
 
         let t = TestDefaults("xr-hub-live")

@@ -31,7 +31,10 @@ public enum SourceSymbolLocator {
             if i < line - 1, l.dropFirst(lead).hasPrefix("}") { closedAt = min(closedAt, lead) }
             if let name = swiftFunction(l) ?? cFunction(l) {
                 let indent = lead
-                if indent >= closedAt {
+                // Closed before the line, or a one-line body above it
+                // (`func area(_ w: Int) -> Int { w * w }`, L-239).
+                let opens = l.filter { $0 == "{" }.count
+                if indent >= closedAt || (i < line - 1 && opens > 0 && opens == l.filter { $0 == "}" }.count) {
                     i -= 1
                     continue
                 }

@@ -64,6 +64,7 @@ struct LocationsSettingsPane: View {
             }, footer: {
                 FootNote(text: Self.engineNote)
             })
+            IOSSDKSettingsSection()   // ShellRunIOSSettings.swift (Linux: the user's iOS Simulator SDK)
             SettingsSection("Files") {
                 SettingsRow("Themes") { PathText(path: Preferences.shared.themesDirectory.path) }
                 SettingsRow("Package build products") { PathText(path: ".build inside each package") }

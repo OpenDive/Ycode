@@ -48,8 +48,8 @@ struct OrganizerShellTests {
         #expect(shown?.standardizedFileURL.path == path && revealed.map(\.standardizedFileURL.path) == [path] && m.lastRevealed == shown)
         // A heading row has nothing to show.
         #expect(m.showInFiles(row: 0) == nil)
-        // Distribution is not offered on Linux yet: the button stays disabled
-        // even for an archive with an application.
+        // Distribute App opens the sheet for iOS-family archives only
+        // (B7-ARCHIVE): this macOS archive keeps the button disabled.
         #expect(m.state.canDistribute && !m.canDistribute)
 
         // A new archive appears on reload; select(archiveAt:) reloads first.

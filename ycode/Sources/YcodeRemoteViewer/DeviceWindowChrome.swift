@@ -265,7 +265,7 @@ extension RemoteDeviceSession {
     /// `inspector`, the window has a toolbar and the menu shows or hides
     /// its Settings inspector.
     public func moreItems(muted: Bool?, statusLine: Bool, inspector: Bool? = nil) -> [ViewerMenuItem] {
-        var out: [ViewerMenuItem] = [ViewerMenuItem(title: "Lock", shortcut: "Ctrl+L", action: .command(.lock), enabled: isLive)]
+        var out: [ViewerMenuItem] = isTV ? [] : [ViewerMenuItem(title: "Lock", shortcut: "Ctrl+L", action: .command(.lock), enabled: isLive)]
         if spec.hasVolumeButtons {
             out += [ViewerMenuItem(title: "Volume Up", shortcut: "Ctrl+Up", action: .command(.volumeUp), enabled: isLive),
                     ViewerMenuItem(title: "Volume Down", shortcut: "Ctrl+Down", action: .command(.volumeDown), enabled: isLive)]
@@ -284,6 +284,7 @@ extension RemoteDeviceSession {
         if spec.hasFrame {
             out.append(ViewerMenuItem(title: bezels ? "Hide Bezels" : "Show Bezels", shortcut: "Ctrl+B", action: .command(.toggleBezels)))
         }
+        if isTV { out.append(ViewerMenuItem(title: showsRemote ? "Hide Remote" : "Show Remote", shortcut: "", action: .command(.toggleRemote))) }
         out += [ViewerMenuItem(title: "Show Frame Rate", shortcut: "Ctrl+F", action: .statusLine, checked: statusLine),
                 ViewerMenuItem(title: "Refresh Display", shortcut: "Ctrl+R", action: .refresh)]
         if let inspector {

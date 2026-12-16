@@ -135,8 +135,16 @@ package final class ViewGraph {
         package var layout = 0.0
         package var preferences = 0.0
         package var passes = 0
+        /// Layout time of each pass, in order (seconds).
+        package var passLayouts: [Double] = []
         package init() {}
     }
+    /// Beta 7: with this set, invalidations made after a pass's bodies
+    /// (by layout, geometry and preference actions: what makes the next
+    /// pass) are reported here with the node (`OV_FRAME_PHASES_CAUSES`).
+    package var onLateInvalidation: ((ViewNode) -> Void)?
+    /// True from a pass's lifecycle step to its end.
+    package private(set) var isFinishingPass = false
     package static func clock() -> Double { Double(DispatchTime.now().uptimeNanoseconds) / 1e9 }
     /// The layout context kept between passes (incremental layout).
     private var layoutContext: LayoutContext?
@@ -357,6 +365,8 @@ package final class ViewGraph {
     }
 
     private func finishPass(animatedGeometry: Bool) {
+        isFinishingPass = true
+        defer { isFinishingPass = false }
         // 3. Lifecycle.
         let t0 = Self.clock()
         let appear = appearQueue
@@ -382,6 +392,7 @@ package final class ViewGraph {
         let t3 = Self.clock()
         phaseTimes.lifecycle += t1 - t0
         phaseTimes.layout += t2 - t1
+        if onLateInvalidation != nil { phaseTimes.passLayouts.append(t2 - t1) }
         phaseTimes.preferences += t3 - t2
 
         // Completions: the pass's transactions are complete; handlers whose

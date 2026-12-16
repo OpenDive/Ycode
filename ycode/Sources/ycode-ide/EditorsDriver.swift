@@ -224,6 +224,7 @@ enum EditorsDriver {
             case .assetCatalog(let m): say("reopened \(n): \(m.rows.map(\.name))")
             case .stringCatalog(let m): say("reopened \(n): \(m.catalog.keys.count) keys, languages \(m.languages)")
             case .interfaceBuilder(let m): say("reopened \(n): \(m.document.byID.count) objects")
+            case .project(let m): say("reopened \(n): project \(m.projectName)")
             case nil: say("reopened \(n): NOT IN ITS EDITOR")
             }
         }

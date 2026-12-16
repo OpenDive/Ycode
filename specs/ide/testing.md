@@ -279,6 +279,14 @@ One simulator run per host app, for every bundle it hosts:
    (900 s; a cold boot takes minutes), or a run longer than
    `YCODE_SIM_TEST_TIMEOUT` (3600 s) stops it too.
 
+On the host's own machine (`YCODE_SIM_HOST` empty or `local`, an arm64
+Linux host with KVM) the same steps run in a local shell and the app is
+copied with a local rsync (B7-SIMTEST). On Linux, ycodebuild builds the
+bundles with the user's SDK copy (`YCODE_USER_SDK`, `UserSDKRecipe`: the
+copy's simulator platform, Swift resources and clang runtime, an
+upstream `ld64.lld`; no signing) and leaves code coverage off.
+`YCODE_JUNIT_PATH` makes ycodebuild write a JUnit XML report of the run.
+
 Measured (the Thor, iPhone 18 Pro, iOS 27.0, two bundles, warm boot):
 about 25 s from ycode-simd's start to the tests' end; the boot slot can add
 minutes when the host is busy.
@@ -288,11 +296,42 @@ minutes when the host is busy.
 Ycode has no UI automation service. A UI test bundle runs in the
 platform's xctest runner (on this Mac): tests that do not drive an app
 pass or fail normally; a test that calls `XCUIApplication` fails with
-XCTest's own message that no target application was configured. On the
-Ycode simulator UI test bundles are reported as not supported. A Ycode
-runner that drives apps through the simulator's HID input
-(`specs/simulator/hid-input.md`) and an accessibility snapshot is future
-work; the facts it needs are dirty-room questions (Evidence).
+XCTest's own message that no target application was configured.
+
+On the Ycode simulator (B7-SIMTEST, 2026-12-10; `docs/beta7/b7-simtest.md`)
+a UI test bundle runs inside the app it tests (`TEST_TARGET_NAME`), as a
+hosted bundle does:
+
+- Build: with `YCODE_UI_TESTS_IN_APP=1` (set by `ycrun test`, `ycode
+  test` and the Linux IDE) the PIF gives UI test targets the plain
+  test-bundle product type and the setting `YCODE_UI_TESTS_IN_APP = YES`,
+  so no runner app is built (a user's SDK copy may lack the runner's
+  executable, which swift-build cannot copy). The test action reads the
+  setting back as a UI test bundle.
+- Staging: the bundle is copied into the target app's `PlugIns`, the agent
+  into its `Frameworks`; the testing libraries come from the runner's
+  `Frameworks` when one was built, else from the platform's developer
+  folders (`Library/Frameworks`, `Library/PrivateFrameworks`, `usr/lib`:
+  XCTest, XCUIAutomation, Testing, XCTestCore, XCUnit, XCTestSupport,
+  XCTAutomationSupport, `libXCTestSwiftSupport.dylib`,
+  `lib_TestingInterop.dylib`). Hosted and UI bundles of the same app run
+  in one launch; the plan marks UI bundles (`"ui": true`).
+- Automation: for a UI bundle the agent replaces the public methods of
+  `XCUIApplication`, `XCUIElement` and `XCUIElementQuery` (their documented
+  Objective-C selectors) with its own. `launch` and `activate` wait for the
+  app's key window; queries walk the app's own accessibility tree in the
+  process (`accessibilityElements`, `accessibilityElementCount`, visible
+  subviews; element types from the class and `accessibilityTraits`);
+  identifiers match `accessibilityIdentifier`, the label or the
+  placeholder; `tap` sends a control's `.touchUpInside` actions or calls
+  `accessibilityActivate`, `typeText` inserts into the first responder,
+  swipes scroll the nearest scroll view; each action lets the run loop
+  settle (0.25 s). An action whose element is not found within 5 s
+  records an XCTest failure at the test's line.
+- Limits: one app launch per run (`terminate` and a second `launch` keep
+  the same process), `launchArguments` and `launchEnvironment` are kept
+  but not applied, no screenshots, coordinates or system alerts; queries
+  see only the app's own windows.
 
 ### Test plans
 
@@ -397,6 +436,17 @@ Linux XCTest failure form; file resolution). End to end on Linux:
   Apache-2.0; react-native, sentry-cocoa, LLM.swift, MIT; level 2);
   `ylaunch`'s environment (`app-install-launch.md`). Runs of Ycode's own
   samples with Ycode's own agent (level 3, our code).
+- UI tests on the Ycode simulator (B7-SIMTEST): `XCUIApplication`,
+  `XCUIElement`, `XCUIElementQuery`, `XCUIElement.ElementType` and their
+  documented selectors (Apple's public XCUIAutomation documentation and
+  SDK headers as an interface, level 1); UIKit's `UIAccessibility`
+  properties and `UIControl` actions (public documentation, level 1);
+  JUnit XML elements and attributes as CI tools read them (the open
+  JUnit/Ant report format, level 1); the user's SDK recipe from Ycode's
+  own `scripts/ycode-ios-build-linux`. Runs of Ycode's SimCounter sample
+  with Ycode's own agent (level 3, our code). Ycode's automation is its
+  own design; how the reference's runner drives apps stays an open
+  dirty-room question (2 below).
 - DIRTY-ROOM QUESTIONS (for an observation; Ycode does not need them to
   run its own hosted tests):
   1. How the reference starts a hosted test: the variables its

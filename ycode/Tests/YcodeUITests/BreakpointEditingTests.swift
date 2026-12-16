@@ -2,6 +2,7 @@ import AppKit
 import Foundation
 import Testing
 import YcodeDebug
+import YcodeSubprocess
 @testable import YcodeIDECore
 @testable import YcodeUI
 
@@ -39,8 +40,8 @@ int main(void) {
         _ = ed.view
         ed.conditionField.stringValue = "i == 2"
         ed.ignoreField.stringValue = "1"
-        ed.actionPopUp.selectItem(at: 1)
-        ed.actionField.stringValue = "i is {i}"
+        ed.addAction()
+        ed.setActionText("i is {i}", at: 0)
         ed.continueCheckbox.state = .on
         ed.changed()
         let b = try #require(session.breakpoints.breakpoint(file: main, line: 8))
@@ -104,8 +105,9 @@ int main(void) {
         let cc = Process()
         cc.executableURL = URL(fileURLWithPath: "/usr/bin/xcrun")
         cc.arguments = ["clang", "-g", "-O0", "-o", exe, src.path]
+        let ccExit = ProcessExit(of: cc)
         try cc.run()
-        cc.waitUntilExit()
+        ccExit.wait()
 
         // A launch that cannot start (e.g. waiting for a debugging
         // authorization nobody can answer) is an environment problem: skip.

@@ -240,8 +240,8 @@ extension DarwinKernel {
     /// `vm_purgable_control(target, addr, control, state*)` (xnu
     /// osfmk/mach/vm_purgable.h): control 0 SET_STATE (in: new state, out:
     /// old), 1 GET_STATE, 2 PURGE_ALL. Ycode memory is never purged, so a
-    /// volatile region keeps its contents and reports VOLATILE, never EMPTY
-    /// (2). The state change is one section of the table's leaf lock; the
+    /// volatile region keeps its contents and reports VOLATILE; a region
+    /// set EMPTY (2) by its owner reports EMPTY. The state change is one section of the table's leaf lock; the
     /// guest memory is read before and written after it. The kern_return_t.
     func purgeableControl(_ a: [UInt64], _ mem: any KernelGuestMemory) -> UInt64 {
         let control = Int32(truncatingIfNeeded: a[2])
@@ -250,7 +250,8 @@ extension DarwinKernel {
         case 0, 1:
             guard let raw = try? mem.read(va: a[3], count: 4) else { return KernReturn.invalidAddress }
             let state = raw.readLE(Int32.self, at: 0) & 0x3
-            if control == 0, state == 2 { return KernReturn.invalidArgument }  // EMPTY may not be set
+            // SET_STATE EMPTY is a purge (xnu vm_object_purgable_control accepts it): recorded, the
+            // next SET reports EMPTY as the old state (b7-tvos: Network's segment freelist VERIFYs it).
             let old: Int32 = purgeableStore.withLock { table in
                 let old = table[page] ?? 0
                 if control == 0 { table[page] = state == 0 ? nil : state }

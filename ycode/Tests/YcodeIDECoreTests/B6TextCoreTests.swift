@@ -94,7 +94,7 @@ import Testing
         #expect(EditorFolding.ribbonLevel(depth: 0, dark: true) == 0x3A3A3A && EditorFolding.ribbonLevel(depth: 1, dark: true) == 0x4C4C4C)
         #expect(EditorFolding.ribbonHover(dark: true) == (0x222222, 0x6F6F6F, 0x9F9F9F) && EditorFolding.ribbonHoverWidth == 11)
         #expect(EditorAnnotationLook.band(error: false, dark: false) == 0xEFDA9F && EditorAnnotationLook.tint(error: false, dark: false) == 0xFCF4DE)
-        #expect(EditorAnnotationLook.band(error: true, dark: false) == 0xF8D2CC && EditorAnnotationLook.changeBar(staged: false, dark: false).fill == 0xABCFFD)
+        #expect(EditorAnnotationLook.band(error: true, dark: false) == 0xF8D2CC && EditorAnnotationLook.changeBar(staged: false, dark: false).fill == 0x1D94FE)
         #expect(EditorAnnotationLook.minimapMark(error: false, dark: false) == 0xDECB94 && EditorAnnotationLook.minimapMark(error: true, dark: false) == 0xE6C3BE)
     }
 
@@ -154,7 +154,7 @@ import Testing
         #expect(EditorAnnotationLook.markRuleStart == EditorAnnotationLook.tintStart)
         #expect(EditorAnnotationLook.tint(error: false, dark: true) == 0x3A3523 && EditorAnnotationLook.tint(error: true, dark: true) == 0x4E2825)
         #expect(EditorAnnotationLook.tile(error: false, dark: true) == 0x5B543A && EditorAnnotationLook.tile(error: true, dark: true) == 0x723A35)
-        #expect(EditorAnnotationLook.changeBar(staged: false, dark: true) == (0x0091FF, 0x1B558A))
-        #expect(EditorAnnotationLook.changeBarX == 3 && EditorAnnotationLook.changeBarWidth == 4)
+        #expect(EditorAnnotationLook.changeBar(staged: false, dark: true) == (0x0088FF, 0x1B518A))
+        #expect(EditorAnnotationLook.changeBarX == 3 && EditorAnnotationLook.changeBarWidth == 5)
     }
 }

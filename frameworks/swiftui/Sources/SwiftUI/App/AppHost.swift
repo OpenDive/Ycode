@@ -278,6 +278,12 @@ package final class WindowHost {
                           timeSource: clock)
         gestures = GestureEngine(graph: graph)
         self.presenter = presenter
+        if Self.logsCauses {
+            graph.onLateInvalidation = { [weak self] n in
+                let name = String(String(describing: type(of: n.view)).prefix(60))
+                self?.lateCauses[name, default: 0] += 1
+            }
+        }
         if Self.logsBodies {
             graph.onBodyEvaluation = { [weak self] n in
                 let name = String(String(describing: type(of: n.view)).prefix(60))
@@ -452,6 +458,12 @@ package final class WindowHost {
     /// bodies ran most.
     static let logsBodies = ProcessInfo.processInfo.environment["OV_FRAME_PHASES_BODIES"] != nil
     private var bodyCounts: [String: Int] = [:]
+    /// Beta 7: with `OV_FRAME_PHASES_CAUSES=1`, the line also gives each
+    /// pass's layout time and names the views invalidated after a pass's
+    /// bodies (by layout, geometry or preference actions), which cause the
+    /// frame's next pass.
+    static let logsCauses = ProcessInfo.processInfo.environment["OV_FRAME_PHASES_CAUSES"] != nil
+    private var lateCauses: [String: Int] = [:]
     static let phaseThreshold = Double(ProcessInfo.processInfo.environment["OV_FRAME_PHASES"] ?? "") ?? 0
 
     private func logPhases(since t0: Double, _ p0: ViewGraph.PhaseTimes, present: Double) {
@@ -465,6 +477,14 @@ package final class WindowHost {
                           total * 1000, b * 1000, c * 1000, l * 1000, r * 1000, present * 1000, list * 1000, (total - b - c - l - r - present) * 1000,
                           p.passes - p0.passes, graph.loweringStats.lowered, graph.loweringStats.reused)
         graph.loweringStats = .init()
+        if Self.logsCauses {
+            let layouts = p.passLayouts.dropFirst(p0.passLayouts.count).map { String(format: "%.1f", $0 * 1000) }
+            line += "; pass layouts " + layouts.joined(separator: " / ")
+            if !lateCauses.isEmpty {
+                line += "; next pass from: " + lateCauses.sorted { $0.value > $1.value }.prefix(12).map { "\($0.value) \($0.key)" }.joined(separator: ", ")
+                lateCauses = [:]
+            }
+        }
         if !bodyCounts.isEmpty {
             line += "; bodies: " + bodyCounts.sorted { $0.value > $1.value }.prefix(12).map { "\($0.value) \($0.key)" }.joined(separator: ", ")
             bodyCounts = [:]
@@ -999,6 +1019,7 @@ package final class AppHost: RunLoopClient {
         }
         configureDecorations(w, scene: scene, onDemandMenuBar: chrome.menuBarOnDemand)
         windows.append(w)
+        followRefreshRate(of: w)
         return w
     }
 
@@ -1129,7 +1150,7 @@ package final class AppHost: RunLoopClient {
             if p.phase == .down, closePopups(outside: p.window, at: p.location) { return }
             window(for: p.window)?.handlePointer(p)
         case .scroll(let s):
-            scrollGestures.configuration.step = runLoop.displayLink.period
+            followRefreshRate(of: window(for: s.window))
             for e in scrollGestures.feed(s) { window(for: e.window)?.handleScroll(e) }
         case .key(let k):
             if k.isDown { log?("key \(k.key) \(k.modifiers.rawValue) window \(k.window)") }
@@ -1165,7 +1186,10 @@ package final class AppHost: RunLoopClient {
         }
         switch kind {
         case .resized(let s): w.resized(to: s)
-        case .scaleChanged(let s): w.scaleChanged(s)
+        case .scaleChanged(let s):
+            // A new scale usually means another display: its refresh rate.
+            followRefreshRate(of: w)
+            w.scaleChanged(s)
         case .exposed: w.exposed()
         case .closeRequested:
             // The last window takes the app with it (closeWindow).
@@ -1211,6 +1235,21 @@ package final class AppHost: RunLoopClient {
         let apply: (inout EnvironmentValues) -> Void = { PlatformEnvironment.apply(settings, to: &$0) }
         appGraph?.updateEnvironment(apply)
         for w in windows { w.applySettings(apply) }
+    }
+
+    /// P-078 on Linux (beta 7, B7-CARRY): frames are paced at the refresh
+    /// rate of the display the window is on (it was a fixed 60 Hz), and the
+    /// touchpad momentum (ScrollGestureTracker.swift) takes one step a
+    /// refresh, so a coast draws a new position on every refresh of a
+    /// 120 Hz display as the macOS IDE's does (`EditorMomentumInterpolator`).
+    /// Rates outside 24…240 Hz are not followed.
+    package func followRefreshRate(of w: WindowHost?) {
+        guard let w, !w.isPopup else { return }
+        let rate = w.platform.refreshRate
+        guard rate.isFinite, rate >= 24 else { return }
+        let fps = min(rate, 240)
+        if abs(runLoop.displayLink.framesPerSecond - fps) > 0.01 { runLoop.displayLink.framesPerSecond = fps }
+        scrollGestures.configuration.step = 1 / fps
     }
 
     package var nextTimerDeadline: TimeInterval? {

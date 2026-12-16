@@ -7,6 +7,9 @@
 //   iPhone Duo        [Home · Screenshot · Record] [Rotate │ Closed · Partially Open · Open]
 //   Apple Watch       [Digital Crown · Side Button · Screenshot · Record]  (council rows 234, 252)
 //   visionOS          [Home · Screenshot · Record] [Reset Camera]  (§4.4: "interaction modes and Reset Camera")
+//   Apple TV          [TV · Screenshot · Record] [Back · Play/Pause │ Left · Up · Down · Right · Select]
+//                     (§4.4: "play/pause and navigation controls"; b7-tvos, Ycode decision: the
+//                     remote's TV button stands in Home's place, as it is the TV's Home)
 //
 // Measured (§11.1): capsules 36.5 tall, the first glyph's centre 20 from a
 // capsule's left edge and the last 20 from its right edge, glyphs on a
@@ -46,19 +49,23 @@ public enum DeviceControlsLayout {
         public var spatial: Bool
         /// A watch: its Digital Crown and side button lead its one capsule.
         public var watch: Bool
-        public init(showsHome: Bool = true, rotates: Bool = true, foldable: Bool = false, spatial: Bool = false, watch: Bool = false) {
+        /// An Apple TV: the remote's buttons in its capsules (`tvGroups`).
+        public var tv: Bool
+        public init(showsHome: Bool = true, rotates: Bool = true, foldable: Bool = false, spatial: Bool = false, watch: Bool = false,
+                    tv: Bool = false) {
             self.showsHome = showsHome
             self.rotates = rotates
             self.foldable = foldable
             self.spatial = spatial
             self.watch = watch
+            self.tv = tv
         }
 
         /// From the device's frame specification (and the stream's hello for a Vision Pro).
         public init(spec: DeviceFrameSpec, foldable: Bool? = nil, spatial: Bool? = nil) {
             let vision = spatial ?? (spec.family == .vision)
-            self.init(showsHome: spec.family != .watch, rotates: spec.rotates && !vision,
-                      foldable: foldable ?? spec.isFoldable, spatial: vision, watch: spec.family == .watch)
+            self.init(showsHome: spec.family != .watch && spec.family != .tv, rotates: spec.rotates && !vision,
+                      foldable: foldable ?? spec.isFoldable, spatial: vision, watch: spec.family == .watch, tv: spec.family == .tv)
         }
     }
 
@@ -68,9 +75,16 @@ public enum DeviceControlsLayout {
     /// each in Ycode's own drawing, then Screenshot and Record.
     public static let watchGroup: [DeviceCommand] = [.digitalCrown, .sideButton, .screenshot, .recordScreen]
 
+    /// An Apple TV's capsules (§4.4's "play/pause and navigation
+    /// controls"): the TV button in Home's place with Screenshot and Record,
+    /// then Back and Play/Pause │ the four arrows and Select.
+    public static let tvGroups: [[DeviceCommand]] = [[.remoteTV, .screenshot, .recordScreen],
+                                                     [.remoteBack, .remotePlayPause, .remoteLeft, .remoteUp, .remoteDown, .remoteRight, .remoteSelect]]
+
     /// The controls by capsule, left to right.
     public static func groups(_ d: Device) -> [[DeviceCommand]] {
         if d.watch { return [watchGroup] }
+        if d.tv { return tvGroups }
         var out: [[DeviceCommand]] = [(d.showsHome ? [.home] : []) + [.screenshot, .recordScreen]]
         var second: [DeviceCommand] = []
         if d.spatial { second = [.resetCamera] } else if d.rotates { second = [.rotateLeft] }
@@ -81,7 +95,7 @@ public enum DeviceControlsLayout {
 
     /// A divider follows this control (Rotate before the poses).
     public static func hasDivider(after c: DeviceCommand, in group: [DeviceCommand]) -> Bool {
-        (c == .rotateLeft || c == .resetCamera) && group.contains(.poseClosed)
+        (c == .rotateLeft || c == .resetCamera) && group.contains(.poseClosed) || c == .remotePlayPause && group.contains(.remoteLeft)
     }
 
     /// A capsule's width.

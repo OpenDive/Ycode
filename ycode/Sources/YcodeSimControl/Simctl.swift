@@ -68,6 +68,7 @@ public struct Simctl {
         case "unpair": try pairing("unpair", a, count: 1)
         case "pair_activate": try pairing("pair-activate", a, count: 1)
         case "view": try view(a)
+        case "remote": try remote(a)   // b7-tvos: an Apple TV's remote (SimctlRemote.swift)
         default:
             if let why = SimctlHelp.unsupported[verb] { throw YcrunError.unsupported("`simctl \(verb)`", why) }
             throw YcrunError.usage("unknown verb `\(verb)`; `ycrun simctl help` lists the verbs")
@@ -229,13 +230,13 @@ public struct Simctl {
             }
             runtime = r
         } else {
-            let compatible = ctx.runtimes.filter { $0.platform == type.platform && type.runs(onRuntimeVersion: $0.version) }
+            let compatible = ctx.runtimes.filter { SimDeviceTypes.supported(on: $0).contains(type) }
             guard let r = compatible.max(by: { DestinationCatalog.compareVersions($0.version ?? "0", $1.version ?? "0") == .orderedAscending }) else {
                 throw YcrunError("\(ctx.label) has no \(type.platform) runtime that runs \(type.name); add one with `ycrun remote setup`.")
             }
             runtime = r
         }
-        guard runtime.platform == type.platform, type.runs(onRuntimeVersion: runtime.version) else {
+        guard SimDeviceTypes.supported(on: runtime).contains(type) else {
             throw YcrunError("Incompatible device: \(type.name) does not run on \(runtime.name)")
         }
         let dir = RemoteCreatedDevice.directoryName(deviceName: ctx.settings.deviceName, typeID: type.id,
@@ -327,6 +328,7 @@ public struct Simctl {
     /// session, its output in `<data>/ycrun/<device>.log`, its pid in
     /// `.pid`), with the display server Device Hub and `view` use.
     func start(_ d: SimDevice, _ ctx: SimHostContext, extra: [String]) throws {
+        try FleetLimits.admit([d], ctx: ctx, env: env)
         let r = ctx.shell.run(Self.startCommand(d, ctx, extra: extra), timeout: 60)
         if r.status == 3 { throw YcrunError("Unable to boot device in current state: Booted") }
         guard r.ok else { throw YcrunError("could not start \(d.name) on \(ctx.shell.title): \(SimctlFormat.lastLines(r))") }
@@ -343,7 +345,7 @@ public struct Simctl {
 
     public static func startCommand(_ d: SimDevice, _ ctx: SimHostContext, extra: [String]) -> String {
         let pid = shq(ctx.pidFile(d)), log = shq(ctx.logFile(d))
-        let launch = ctx.remote(d).startCommand + extra.map { " " + shq($0) }.joined()
+        let launch = FleetLimits.wrap(ctx.remote(d).startCommand + extra.map { " " + shq($0) }.joined(), directory: d.directory, ctx: ctx)
         return "mkdir -p \(shq(ctx.stateDirectory)) && "
             + "if [ -f \(pid) ] && kill -0 \"$(cat \(pid))\" 2>/dev/null; then exit 3; fi; "
             + "nohup setsid sh -c \(shq(launch)) > \(log) 2>&1 < /dev/null & echo $! > \(pid); echo \"YCRUN-PID $!\""

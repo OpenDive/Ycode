@@ -38,6 +38,18 @@ public struct NavigatorBarSpec: Equatable, Sendable {
     public var toggles: [Toggle]
     /// The empty state's lines (none, one or two).
     public var emptyState: [String]
+    /// The filter field's help (`workflows-observed.md` §8; nil: not observed).
+    public var filterHelp: String?
+    /// The filter's placeholder (nil: "Filter").
+    public var placeholder: String?
+
+    public init(left: LeftButton, toggles: [Toggle], emptyState: [String], filterHelp: String? = nil, placeholder: String? = nil) {
+        self.left = left
+        self.toggles = toggles
+        self.emptyState = emptyState
+        self.filterHelp = filterHelp
+        self.placeholder = placeholder
+    }
 }
 public enum NavigatorBars {
     /// The selector buttons' tooltips, exactly (§5.2).
@@ -48,6 +60,10 @@ public enum NavigatorBars {
     ]
 
     public static let filterPlaceholder = "Filter"
+    /// Navigator `index`'s filter placeholder.
+    public static func placeholder(_ index: Int) -> String {
+        specs.indices.contains(index) ? specs[index].placeholder ?? filterPlaceholder : filterPlaceholder
+    }
     /// The Source Control navigator's empty state (P-039).
     public static let noRepositories = "No Git Repositories"
 
@@ -75,7 +91,9 @@ public enum NavigatorBars {
                 T("Show only latest issues", "Show only issues from open documents and recently built sources", "clock",
                   menu: "Show Only Latest Issues"),
                 T("Only errors", "Show only errors", "xmark.octagon", menu: "Show Only Errors"),
-            ], emptyState: ["No Issues"]),
+            // workflows-observed.md §9: no "+", so the filter is wider (276 pt
+            // against 241); its help.
+            ], emptyState: ["No Issues"], filterHelp: "Show issues with matching name"),
             // Tests
             // Tests: the action (…) button holds the add items (P-040).
             .init(left: .more, toggles: [
@@ -90,17 +108,19 @@ public enum NavigatorBars {
                   menu: "Show Only Interesting Content"),
                 T("Show only running blocks", "Show only running blocks when in Queues view", "play.circle",
                   menu: "Show Only Running Blocks", on: true),
-            ], emptyState: ["No Debug Session"]),
+            ], emptyState: ["No Debug Session"], filterHelp: "Show matching content based on filter string"),
             // Breakpoints
-            .init(left: .add("Create a breakpoint"), toggles: [
+            // §8: the menu button "Create breakpoint"; the filter's help.
+            .init(left: .add("Create breakpoint"), toggles: [
                 T("Modified breakpoints", "Show only modified breakpoints", "slider.horizontal.3", menu: "Show Only Modified Breakpoints"),
                 T("Enabled breakpoints", "Show only enabled breakpoints", "checkmark.circle", menu: "Show Only Enabled Breakpoints"),
-            ], emptyState: ["No Breakpoints"]),
-            // Reports
-            // Reports: the action (…) button (P-040).
-            .init(left: .more, toggles: [
+            ], emptyState: ["No Breakpoints"], filterHelp: "Show breakpoints with matching content"),
+            // Reports: an untitled "+" menu button, the filter "Show
+            // reports with matching name" and its Recent toggle
+            // (workflows-observed.md §7, P-122).
+            .init(left: .add(nil), toggles: [
                 T("Recent reports filter", "Show only recent reports", "clock", menu: "Show Only Recent Reports"),
-            ], emptyState: ["No Logs"]),
+            ], emptyState: ["No Logs"], placeholder: "Show reports with matching name"),
         ]
     }()
 

@@ -132,6 +132,7 @@ public final class XcodebuildDownloadRun: @unchecked Sendable {
         p.standardError = pipe.childEnd
         p.standardInput = FileHandle.nullDevice
         lock.withLock { process = p }
+        let exited = ProcessExit(of: p)
         do { try p.runWithSignalsUnblocked(closingChildEndsOf: pipe) } catch {
             return .failed(127, "\(tool): \(error.localizedDescription)")
         }
@@ -157,7 +158,7 @@ public final class XcodebuildDownloadRun: @unchecked Sendable {
                     }
                 }
                 if !line.isEmpty { parse(line) }
-                p.waitUntilExit()
+                exited.wait()
                 let wasInterrupted = lock.withLock { interrupted }
                 if p.terminationStatus == 0 { k.resume(returning: .finished) }
                 else if wasInterrupted { k.resume(returning: .cancelled) }

@@ -49,6 +49,7 @@ struct DeviceHubWindowView: View {
             }
         }
         .frame(minWidth: 800, minHeight: 500)
+        .overlay { DeviceHubFleetSheets(dark: dark) }  // B7-POOL
         .background(Color(chromeHex: DeviceChromePalette.toolbar(dark: dark)))
         .onAppear { model.startPolling() }
         .onDisappear { model.stopPolling() }
@@ -93,6 +94,7 @@ struct DeviceHubToolbar: View {
                 }
                 DeviceHubMoreMenu(model: model, dark: dark)
             }
+            .deviceHubSharePopover()   // B7-SHARE: Share… (DeviceHubShare.swift)
             capsule {
                 ForEach(DeviceHubShellModel.InspectorTab.allCases, id: \.self) { t in
                     let on = model.inspectorShown && model.inspectorTab == t
@@ -181,6 +183,9 @@ struct DeviceHubLifecycleItems: View {
             }
             Divider()
             Button("Open in New Window") { model.openDeviceWindow(d) }.disabled(!d.isRunning)
+            DeviceHubFleetItems(device: d)  // B7-POOL: Pause/Resume, Save State…, Restore State, Resource Limits…
+            DeviceHubShareItem(model: model, device: d)   // B7-SHARE: Share… (DeviceHubShare.swift)
+            DeviceHubTVMenuItems(model: model, device: d)   // DeviceHubTVRemote.swift
         }
     }
 }
@@ -222,6 +227,7 @@ struct DeviceHubSidebar: View {
                                 .padding(.leading, 18).frame(height: 28)
                                 .help(ShellRemoteRun.offlineMessage(host: h))
                         }
+                        DeviceHubPoolsSection(model: model, dark: dark)  // B7-POOL
                     }
                 }
             }
@@ -254,7 +260,7 @@ struct DeviceHubSidebar: View {
         return HStack(spacing: 8) {
             ZStack {
                 Circle().fill(d.isRunning ? Color.white : Color(chromeHex: dark ? 0x48484A : 0xD8D8DA))
-                ChromeGlyph(name: "iphone", color: d.isRunning ? Color(chromeHex: 0x007AFF) : Color(chromeHex: P.secondaryLabel(dark: dark)), size: 18)
+                HubRowGlyph(family: d.family, color: d.isRunning ? Color(chromeHex: 0x007AFF) : Color(chromeHex: P.secondaryLabel(dark: dark)), lit: d.isRunning, size: 18)   // b7-tvos: the TV glyph
             }
             .frame(width: 32, height: 32)
             VStack(alignment: .leading, spacing: 1) {

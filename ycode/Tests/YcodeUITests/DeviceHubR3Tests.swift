@@ -4,6 +4,7 @@ import Foundation
 import Testing
 @testable import YcodeDeviceUI
 import YcodeDisplayStream
+import YcodeSubprocess
 @testable import YcodeIDECore
 @testable import YcodeUI
 
@@ -195,8 +196,9 @@ import YcodeDisplayStream
         p.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
         p.arguments = ["-x", "-o", "-l\(w.windowNumber)", url.path]
         YcodeOffscreenOpaqueDuringCapture(w) {
-            try? p.run()
-            p.waitUntilExit()
+            let pExit = ProcessExit(of: p)
+            let pRan = (try? p.run()) != nil
+            if pRan { pExit.wait() }
         }
     }
 

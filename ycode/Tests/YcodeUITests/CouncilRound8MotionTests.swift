@@ -195,8 +195,13 @@ import Testing
         spin(0.6) { !wc.isInspectorSliding }
         if wc.isInspectorSliding { state.onFrame?(1) }
         #expect(!wc.isInspectorSliding)
-        // The exact height follows the last frame's commit.
-        spin(0.1) { !text.rowsState.needsSettle }
+        // The exact height follows the last frame's commit: a run-loop timer
+        // 8 ms after the slide's end (EditorBlurMotion.end). The wait is
+        // for that timer to fire, not a budget: on a loaded CI runner it had
+        // not fired within the 100 ms this waited before, while the frames
+        // themselves took 23–34 ms each (B7-CI-FLAKES).
+        #expect(!EditorBlurMotion.isHolding, "a motion still holds the bars, so nothing settles")
+        spin(5) { !text.rowsState.needsSettle }
         #expect(!text.rowsState.needsSettle)
         // The exact height, as a fresh settle finds it.
         let settled = text.frame.height

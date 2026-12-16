@@ -16,7 +16,7 @@ public enum SimDeviceState: String, Sendable, Codable {
 
 /// A simulator runtime on a host (a RuntimeRoot).
 public struct SimRuntime: Equatable, Sendable {
-    /// "iOS", "watchOS", "visionOS".
+    /// "iOS", "watchOS", "visionOS", "tvOS".
     public var platform: String
     public var version: String?
     public var build: String?
@@ -57,9 +57,9 @@ public enum SimDeviceTypes {
     public static let appleTypePrefix = "com.apple.CoreSimulator.SimDeviceType."
     public static let appleRuntimePrefix = "com.apple.CoreSimulator.SimRuntime."
 
-    /// Every type, phones and iPads first, then the watches and Vision Pro.
+    /// Every type, phones and iPads first, then the watches, Vision Pro and the Apple TVs.
     public static var all: [YcodeSimulatorDeviceType] {
-        YcodeSimulatorDeviceType.all + YcodeSimulatorDeviceType.watches + [YcodeSimulatorDeviceType.visionPro]
+        YcodeSimulatorDeviceType.all + YcodeSimulatorDeviceType.watches + [YcodeSimulatorDeviceType.visionPro] + YcodeSimulatorDeviceType.tvs
     }
 
     /// Letters and digits, lower case: "iPad Pro 13-inch (M5)" → "ipadpro13inchm5".
@@ -75,11 +75,21 @@ public enum SimDeviceTypes {
         return all.first { normalized($0.id) == n || normalized($0.name) == n }
     }
 
-    /// The product family simctl reports ("iPhone", "iPad", "Apple Watch", "Apple Vision").
+    /// The types a runtime offers, its default first: on iOS the rows of
+    /// the destination menu (`YcodeSimulatorDeviceType.supported`, which
+    /// narrows the iPhones per release: 27.1 the iPhone Duo only, 27.2 both
+    /// iPhones), on the other platforms every type that runs on its version.
+    public static func supported(on r: SimRuntime) -> [YcodeSimulatorDeviceType] {
+        if r.platform == "iOS" { return YcodeSimulatorDeviceType.supported(onRuntimeVersion: r.version) }
+        return all.filter { $0.platform == r.platform && $0.runs(onRuntimeVersion: r.version) }
+    }
+
+    /// The product family simctl reports ("iPhone", "iPad", "Apple Watch", "Apple Vision", "Apple TV").
     public static func productFamily(_ t: YcodeSimulatorDeviceType) -> String {
         switch t.platform {
         case "watchOS": return "Apple Watch"
         case "visionOS": return "Apple Vision"
+        case "tvOS": return "Apple TV"
         default: return t.id.hasPrefix("ipad") ? "iPad" : "iPhone"
         }
     }

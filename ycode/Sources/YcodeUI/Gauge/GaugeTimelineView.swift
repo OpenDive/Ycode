@@ -9,11 +9,12 @@ import YcodeProfiler
 @MainActor
 public final class GaugeTimelineView: NSView {
     public let model: GaugeModel
-    static let headerWidth: CGFloat = 132
-    static let rulerHeight: CGFloat = 22
-    static let cpuHeight: CGFloat = 64
-    static let rowHeight: CGFloat = 18
-    static let maxSignpostRows = 6
+    // The shared table (GaugeLayout, both IDEs).
+    static let headerWidth = CGFloat(GaugeLayout.headerWidth)
+    static let rulerHeight = CGFloat(GaugeLayout.rulerHeight)
+    static let cpuHeight = CGFloat(GaugeLayout.cpuHeight)
+    static let rowHeight = CGFloat(GaugeLayout.rowHeight)
+    static let maxSignpostRows = GaugeLayout.maxSignpostRows
     /// Track titles longer than the header end in "…".
     static let truncatingTail: NSParagraphStyle = {
         let p = NSMutableParagraphStyle()

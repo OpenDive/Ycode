@@ -277,6 +277,33 @@ import YcodeDisplayStream
         s.close()
     }
 
+    /// View ▸ Show / Hide Remote is an Apple TV window's item only: a TV's
+    /// View list ends with it, a phone's keeps the reference list, and a
+    /// View menu built before its device is known gains or loses it.
+    @Test func onlyAnAppleTVWindowHasHideRemote() {
+        final class Target: DeviceMenuTarget {
+            var activeCanvas: DeviceCanvasView?
+        }
+        let t = Target()
+        let canvas = DeviceCanvasView(mode: .hub)
+        t.activeCanvas = canvas
+        let menus = DeviceMenus(target: t)
+        let reference = ["Zoom In", "Zoom Out", "Zoom to Fit", "Physical Size", "", "Hide Bezels"]
+        let view = NSMenu(title: "View")
+        for i in menus.viewItems() { view.addItem(i) }
+        view.addItem(.separator())
+        canvas.showStopped(spec: .appleTV4K1080p, name: "Apple TV 4K (3rd generation) (at 1080p)", os: "tvOS 27.2", action: "Start")
+        #expect(menus.viewItems().map(\.title) == reference + ["Hide Remote"])
+        menus.syncRemoteItem(in: view)
+        #expect(view.items.map(\.title) == reference + ["Hide Remote", ""])
+        menus.syncRemoteItem(in: view)
+        #expect(view.items.count == reference.count + 2)
+        canvas.showStopped(spec: .iPhone18Pro, name: "iPhone 18 Pro (Ycode)", os: "iOS 27.2", action: "Start")
+        #expect(menus.viewItems().map(\.title) == reference)
+        menus.syncRemoteItem(in: view)
+        #expect(view.items.map(\.title) == reference + [""])
+    }
+
     @Test func menusCarryTheReferenceLabelsAndKeys() {
         final class Target: DeviceMenuTarget {
             var activeCanvas: DeviceCanvasView?

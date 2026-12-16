@@ -309,7 +309,7 @@ import YcodeProject
         let right = row.right.arrangedSubviews.compactMap { $0 as? NSTextField }
         #expect(left.map(\.stringValue) == ["Grace Hopper", "Bump the value"])
         #expect(left[0].font?.fontDescriptor.symbolicTraits.contains(.bold) == true)
-        #expect(right.map(\.stringValue) == ["0123456", "Today"])
+        #expect(right.map { $0.stringValue.trimmingCharacters(in: .whitespaces) } == ["0123456", HistoryInspectorLook.date(commit.date)])   // P-093: badge over date
         i.view.layoutSubtreeIfNeeded()
         let l = row.left.convert(row.left.bounds, to: i.view), r = row.right.convert(row.right.bounds, to: i.view)
         #expect(l.maxX <= r.minX && r.maxX > i.view.bounds.width - 24)

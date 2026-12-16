@@ -25,12 +25,13 @@ struct ReportModelTests {
                        report("Build", scheme: "Other", at: 250, ok: false, errors: 2), report("Build", at: 400, location: .cloud)]
         let g = ReportNavigatorModel.groups(reports, dayAndTime: { "T\(Int($0.timeIntervalSince1970))" })
         #expect(g.map(\.title) == ["Demo", "Other", "Package"])
-        #expect(g[0].rows.map(\.title) == ["Demo/Demo (Autocreated)", "Build"]) // newest first
+        #expect(g[0].rows.map(\.title) == ["Demo/Demo", "Build"]) // newest first; no "(Autocreated)" (P-119)
         #expect(g[0].rows[0].index == 1 && g[0].rows[0].detail == "T300" && g[0].rows[0].badge == "1")
         #expect(g[0].rows[0].children.map(\.title) == ReportNavigatorModel.testPages)
         #expect(g[0].rows[0].children[1].detail == "75.0%" && g[0].rows[0].children[2].badge == "1")
         #expect(g[0].rows[0].children.allSatisfy { $0.page == $0.title && $0.index == 1 })
-        #expect(g[0].rows[1].badge == nil && g[1].rows[0].badge == "2")
+        // A failed build: the red error image in place of a count (workflows-observed.md §7).
+        #expect(g[0].rows[1].badge == nil && g[1].rows[0].badge == nil && g[1].rows[0].errorImage && !g[0].rows[1].errorImage)
         #expect(g[2].isPackage && g[2].rows.map(\.title) == ["Resolve Packages"])
         let cloud = ReportNavigatorModel.groups(reports, location: .cloud)
         #expect(cloud.count == 1 && cloud[0].rows.map(\.index) == [4])
@@ -98,7 +99,7 @@ struct ReportModelTests {
                                               location: .init(file: "/x/ShapeTests.swift", line: 9))], duration: 0.0012),
         ]
         let m = TestReportModel.summary(r)
-        #expect(m.title == "Demo/Demo (Autocreated)" && m.builtWith == "Built with macOS 27.2" && m.total == "2 Tests")
+        #expect(m.title == "Demo/Demo" && m.builtWith == "Built with macOS 27.2" && m.total == "2 Tests")
         #expect(m.configurations.map(\.name) == ["MacBook Pro macOS 27.2", "Test Scheme Action"] && m.configurations[0].failedShare == 0.5)
         #expect(m.failuresHeader == "Test Failures  1 total failure" && m.failures == ["squareArea()  Expectation failed: (area → 3) == 4"])
         #expect(TestReportModel.testsHeader(r) == "1 failed and 1 passed · Test plan with 1 test target")
@@ -108,6 +109,29 @@ struct ReportModelTests {
         #expect(rows[1].duration == "0.00076s" && rows[3].kind == .failure && rows[4].kind == .expansion)
         #expect(TestReportModel.testRows(r, failedOnly: true).filter { $0.kind == .test }.map(\.title) == ["squareArea()"])
         #expect(TestReportModel.testRows(r, text: "circle").count == 2)
+    }
+
+    /// B7-F14-TESTS (bug 3): the header reads "Ran for <duration>", and the
+    /// run destination is named once (the host's name already ends with
+    /// its OS).
+    @Test func testSummaryRanForAndDestinationOnce() {
+        let saved = TestReportModel.hostName
+        TestReportModel.hostName = "MacBook Pro macOS 27.2"
+        defer { TestReportModel.hostName = saved }
+        var r = report("Test", at: 0, ok: true, errors: 0)
+        r.context.destination = TestReportModel.localName
+        r.context.sdk = "macOS 27.2"
+        r.context.duration = 1.44
+        r.context.tests = [TestOutcome(suite: "DemoTests", name: "testA", status: .passed)]
+        let m = TestReportModel.summary(r)
+        #expect(m.ranFor == "Ran for 1.4 seconds")
+        #expect(m.configurations.map(\.name) == ["MacBook Pro macOS 27.2", "Test Scheme Action"])
+        r.context.destination = "iPhone 17"
+        r.context.sdk = "iOS 27.0"
+        #expect(TestReportModel.summary(r).configurations.first?.name == "iPhone 17 iOS 27.0")
+        #expect(TestReportModel.ranFor(60) == "Ran for 1 minute")
+        #expect(TestReportModel.ranFor(125) == "Ran for 2 minutes 5 seconds")
+        #expect(TestReportModel.Card.ringDiameter == 72)
     }
 
     @Test func coverageRowsAndExport() throws {

@@ -40,7 +40,7 @@ extension ProjectEditorModel {
     }
 
     public mutating func setAutomaticSigning(_ on: Bool, target: String) {
-        setSetting("CODE_SIGN_STYLE", on ? "Automatic" : "Manual", target: target)
+        setAutomaticSigning(on, target: target, configuration: nil) // B7-AUTOPROV: with the settings the switch changes
     }
 
     /// The target's entitlements file: from `CODE_SIGN_ENTITLEMENTS`.
@@ -102,7 +102,9 @@ extension ProjectEditorModel {
     /// removes the capabilities that need it).
     public mutating func removeCapability(_ c: Capability, target: String, configuration: String) throws {
         let dependents = c == .appSandbox ? Capability.allCases.filter(\.requiresSandbox) : []
-        for s in c.settings { setSetting(s, "", target: target) }
+        // Hardened Runtime writes NO and keeps the key (workflows-observed.md §5).
+        let removed = CapabilityCatalog.definition(named: c.rawValue)?.settings ?? []
+        for s in c.settings { setSetting(s, removed.first { $0.name == s }?.removedValue ?? "", target: target) }
         guard let url = entitlementsURL(target: target, configuration: configuration),
               var doc = try? PropertyListDocument(data: Data(contentsOf: url)), case .dictionary(var d) = doc.root else { return }
         let keys = Set(([c] + dependents).flatMap(\.entitlements))

@@ -53,8 +53,30 @@ public final class DeviceMenus: NSObject, NSMenuItemValidation {
 
     /// The View menu's device items: Zoom In, Zoom Out, Zoom to Fit,
     /// Physical Size, then Show / Hide Bezels.
+    /// An Apple TV window adds Show / Hide Remote (Ycode decision); every
+    /// other window keeps the reference's list.
     public func viewItems() -> [NSMenuItem] {
-        DeviceCommand.zoomMenu.map(item) + [.separator(), item(.toggleBezels)]
+        DeviceCommand.zoomMenu.map(item) + [.separator(), item(.toggleBezels)] + (showsTV ? [item(.toggleRemote)] : [])
+    }
+
+    /// Whether the active canvas shows an Apple TV (live or stopped).
+    var showsTV: Bool {
+        guard let canvas = target?.activeCanvas else { return false }
+        return (canvas.session?.spec ?? canvas.stoppedSpec)?.family == .tv
+    }
+
+    /// For a View menu built before its device is known (the viewer):
+    /// puts Show / Hide Remote right after Show / Hide Bezels while an Apple
+    /// TV is shown and takes it away otherwise. Call from `menuNeedsUpdate`.
+    public func syncRemoteItem(in menu: NSMenu) {
+        let isRemote = { (i: NSMenuItem) in i.representedObject as? String == DeviceCommand.toggleRemote.rawValue }
+        let existing = menu.items.firstIndex(where: isRemote)
+        if showsTV, existing == nil,
+           let bezels = menu.items.firstIndex(where: { $0.representedObject as? String == DeviceCommand.toggleBezels.rawValue }) {
+            menu.insertItem(item(.toggleRemote), at: bezels + 1)
+        } else if !showsTV, let existing {
+            menu.removeItem(at: existing)
+        }
     }
 
     /// The Device menu's own items: Orientation ▸, Keyboard ▸ (Keyboard
@@ -132,6 +154,7 @@ public final class DeviceMenus: NSObject, NSMenuItemValidation {
         switch c {
         case .recordScreen: item.title = s?.isRecording == true ? "Stop Recording" : "Record Screen"
         case .toggleBezels: item.title = canvas.showsBezels ? "Hide Bezels" : "Show Bezels"
+        case .toggleRemote: item.title = canvas.showsRemote ? "Hide Remote" : "Show Remote"
         case .captureKeyboard: item.state = canvas.capturesKeyboard ? .on : .off
         case .poseClosed, .posePartiallyOpen, .poseOpen:
             let p: DevicePosture = c == .poseClosed ? .closed : c == .posePartiallyOpen ? .halfOpen : .openFlat
@@ -150,6 +173,7 @@ public final class DeviceMenus: NSObject, NSMenuItemValidation {
             item.isHidden = canvas.headsetCommandEnabled == nil || (s != nil && s?.isSpatial != true && s?.isTakenOver != true)
             item.title = canvas.headsetCommandTitle?() ?? c.title
         case .poseClosed, .posePartiallyOpen, .poseOpen: item.isHidden = s?.isFoldable != true
+        case .toggleRemote: item.isHidden = (s?.spec ?? canvas.stoppedSpec)?.family != .tv
         default: break
         }
         if canvas.mode == .compact, [.zoomIn, .zoomOut, .zoomToFit, .physicalSize].contains(c) { return false }

@@ -1,5 +1,7 @@
 import AppKit
+import YcodeCodeSigner
 import YcodeIDECore
+import YcodeXcodebuild
 
 /// The Organizer (Window ▸ Organizer): Archives grouped by application,
 /// the selected archive's details, and Distribute App…. See
@@ -156,6 +158,19 @@ public final class OrganizerController: NSViewController, NSTableViewDataSource,
 
     let details = NSStackView()
     let distributeButton = NSButton(title: OrganizerState.distributeTitle, target: nil, action: nil)
+    public let validateButton = NSButton(title: OrganizerState.validateTitle, target: nil, action: nil)
+    /// The comment's field in the details (edits are written to the archive).
+    public let commentField = NSTextField(string: "")
+    /// The Distribute App / Validate App sheet while it is shown.
+    public private(set) var distributionSheet: DistributeAppSheetController?
+    /// The runner the sheet uses (tests give a throwaway identity and a mock
+    /// App Store Connect). The default reads the user's identities and the
+    /// key in Settings ▸ Accounts; its HTTP layer is URLSession, used only
+    /// when the user presses Upload.
+    public var distributionRunner: () -> DistributionRunner = {
+        let key = DistributionRunner.storedKey()
+        return DistributionRunner(key: key, transport: key == nil ? nil : URLSessionTransport())
+    }
 
     public init(archivesDirectory: URL = Organizer.defaultArchivesDirectory) {
         self.archivesDirectory = archivesDirectory
@@ -206,7 +221,18 @@ public final class OrganizerController: NSViewController, NSTableViewDataSource,
         distributeButton.target = self
         distributeButton.action = #selector(distributeClicked)
         distributeButton.bezelStyle = .rounded
-        let side = NSStackView(views: [details, distributeButton])
+        validateButton.target = self
+        validateButton.action = #selector(validateClicked)
+        validateButton.bezelStyle = .rounded
+        commentField.placeholderString = "No Description"
+        commentField.font = .systemFont(ofSize: 11)
+        commentField.target = self
+        commentField.action = #selector(commentEdited)
+        commentField.widthAnchor.constraint(equalToConstant: 220).isActive = true
+        let buttons = NSStackView(views: [distributeButton, validateButton])
+        buttons.orientation = .vertical
+        buttons.alignment = .leading
+        let side = NSStackView(views: [buttons, details])
         side.orientation = .vertical
         side.alignment = .leading
         side.spacing = 14
@@ -267,7 +293,7 @@ public final class OrganizerController: NSViewController, NSTableViewDataSource,
     }
 
     public func reload() {
-        state.load(Organizer.archives(in: archivesDirectory), exported: Self.exportedPaths)
+        state.load(Organizer.archives(in: archivesDirectory), exported: Self.exportedPaths, statuses: Self.statuses)
         refreshAppPicker()
         guard isViewLoaded else { return }
         table.reloadData()
@@ -294,13 +320,21 @@ public final class OrganizerController: NSViewController, NSTableViewDataSource,
         for (l, v) in detailRows {
             let label = NSTextField(labelWithString: l)
             label.font = .boldSystemFont(ofSize: 11)
+            details.addArrangedSubview(label)
+            if l == "Comment", let a = selected {
+                // The comment is edited in place (written as Info.plist's Comment).
+                commentField.stringValue = a.comment
+                details.addArrangedSubview(commentField)
+                continue
+            }
             let value = NSTextField(wrappingLabelWithString: v)
             value.font = .systemFont(ofSize: 11)
             value.preferredMaxLayoutWidth = 220
-            details.addArrangedSubview(label)
             if !v.isEmpty { details.addArrangedSubview(value) }
         }
         distributeButton.isEnabled = state.canDistribute
+        validateButton.isEnabled = state.canValidate
+        validateButton.isHidden = selected.map { !$0.isDeviceApp } ?? false
     }
 
     /// Distribute App → Copy App into `folder`. Returns the exported app.
@@ -317,14 +351,108 @@ public final class OrganizerController: NSViewController, NSTableViewDataSource,
         return folder.appendingPathComponent(a.appName + ".app")
     }
 
+    // MARK: Comment, Delete, Distribute App and Validate App (distribution.md §3–§4)
+
+    /// Saves the selection's comment (Info.plist `Comment`).
+    @discardableResult
+    public func setComment(_ text: String) -> Bool {
+        guard let a = selected else { return false }
+        do { try OrganizerArchiveActions.setComment(text, archive: a.url) } catch { return false }
+        state.setComment(a.url, text)
+        if commentField.stringValue != text { commentField.stringValue = text }
+        table.reloadData()
+        return true
+    }
+
+    @objc func commentEdited() { setComment(commentField.stringValue) }
+
+    /// Moves an archive to the Trash (tests move it to a folder of their own).
+    public var trash: (URL) throws -> URL = { try OrganizerArchiveActions.trash($0) }
+
+    /// Delete Archive…: after the confirmation (on screen an alert), the
+    /// archive moves to the Trash. Returns where it went.
+    @discardableResult
+    public func deleteArchive(row: Int? = nil, confirmed: Bool = false) -> URL? {
+        let r = row ?? state.selectedRow
+        guard let r, rows.indices.contains(r), let a = rows[r].archive else { return nil }
+        if !confirmed {
+            guard let window = view.window, window.isVisible else { return nil }
+            let m = OrganizerState.deleteMessage(a)
+            let alert = NSAlert()
+            alert.messageText = m.title
+            alert.informativeText = m.detail
+            alert.addButton(withTitle: "Delete")
+            alert.addButton(withTitle: "Cancel")
+            alert.buttons[0].hasDestructiveAction = true
+            alert.beginSheetModal(for: window) { [weak self] resp in
+                if resp == .alertFirstButtonReturn { self?.deleteArchive(row: r, confirmed: true) }
+            }
+            return nil
+        }
+        guard let moved = try? trash(a.url) else { return nil }
+        if state.selected?.url == a.url { state.selectRow(nil) }
+        reload()
+        return moved
+    }
+
+    @objc private func deleteClicked() { deleteArchive(row: table.clickedRow >= 0 ? table.clickedRow : nil) }
+
+    /// Opens the Distribute App (or Validate App) sheet for the selection.
+    /// On screen it is a sheet on the Organizer's window; off screen the
+    /// controller is made and kept for the caller to drive.
+    @discardableResult
+    public func presentDistribution(_ mode: DistributionFlow.Mode = .distribute) -> DistributeAppSheetController? {
+        guard let a = selected, a.isDeviceApp, let contents = ArchiveContents.read(a.url) else { return nil }
+        let runner = distributionRunner()
+        var flow = DistributionFlow(archive: contents, mode: mode)
+        runner.prepare(&flow)
+        let sheet = DistributeAppSheetController(flow: flow, runner: runner)
+        sheet.onFinish = { [weak self] outcome in self?.distributionFinished(outcome, archive: a.url) }
+        distributionSheet = sheet
+        if let window = view.window, window.isVisible {
+            let w = NSWindow(contentViewController: sheet)
+            w.setContentSize(DistributeAppSheetController.size)
+            window.beginSheet(w)
+        } else {
+            _ = sheet.view
+        }
+        return sheet
+    }
+
+    func distributionFinished(_ outcome: DistributionOutcome?, archive: URL) {
+        distributionSheet = nil
+        let status: String?
+        switch outcome {
+        case .exported?: status = DistributionValues.statusExported
+        case .uploaded?: status = DistributionValues.statusUploaded
+        case .validated?: status = DistributionValues.statusValidated
+        default: status = nil
+        }
+        guard let status else { return }
+        Self.statuses[archive.standardizedFileURL.path] = status
+        if status == DistributionValues.statusExported { Self.exportedPaths.insert(archive.standardizedFileURL.path) }
+        state.mark(archive, status: status)
+        showDetails()
+        table.reloadData()
+    }
+
+    /// Statuses of this run of Ycode (`Uploaded`, `Validated`, …).
+    static var statuses: [String: String] = [:]
+
+    @objc private func validateClicked() { presentDistribution(.validate) }
+
     // MARK: Show in Finder
 
-    /// The archive rows' context menu: Show in Finder.
+    /// The archive rows' context menu: Show in Finder, Delete Archive….
     private lazy var rowMenu: NSMenu = {
         let m = NSMenu()
         let item = NSMenuItem(title: OrganizerState.showInFilesTitle, action: #selector(showClickedInFinder), keyEquivalent: "")
         item.target = self
         m.addItem(item)
+        m.addItem(.separator())
+        let delete = NSMenuItem(title: OrganizerState.deleteTitle, action: #selector(deleteClicked), keyEquivalent: "")
+        delete.target = self
+        m.addItem(delete)
         return m
     }()
 
@@ -341,12 +469,13 @@ public final class OrganizerController: NSViewController, NSTableViewDataSource,
     @objc private func showClickedInFinder() { showInFinder(row: table.clickedRow >= 0 ? table.clickedRow : nil) }
 
     public func validateMenuItem(_ item: NSMenuItem) -> Bool {
-        guard item.action == #selector(showClickedInFinder) else { return true }
+        guard item.action == #selector(showClickedInFinder) || item.action == #selector(deleteClicked) else { return true }
         let r = table.clickedRow >= 0 ? table.clickedRow : (state.selectedRow ?? -1)
         return rows.indices.contains(r) && rows[r].archive != nil
     }
 
     @objc private func distributeClicked() {
+        if selected?.isDeviceApp == true { presentDistribution(); return }
         guard view.window?.isVisible == true, let window = view.window else { return }
         let panel = NSOpenPanel()
         panel.canChooseDirectories = true

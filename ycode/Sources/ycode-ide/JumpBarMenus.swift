@@ -74,7 +74,10 @@ struct SymbolTileView: View {
 /// document items with their filter field (§7). OpenViews' menus cannot hold
 /// a text field, so the list is a popover under the segment: the field
 /// (magnifier, text, clear button) takes the keyboard, typing narrows the
-/// rows (`JumpBarSegmentMenus.filtered`), Return opens the first row.
+/// rows (`JumpBarSegmentMenus.filtered`), Return opens the first row. The
+/// field's row shows once something is typed (beta 7,
+/// `JumpBarSegmentMenus.showsFilterField`); until then it is zero points
+/// high and still holds the keyboard.
 struct JumpBarSymbolMenu: View {
     var model: WorkspaceShellModel
     var isActive = true
@@ -137,6 +140,7 @@ struct DocumentItemsList: View {
         let r = model.jumpBarMenuRequests
         let query = r.documentItemsQuery
         let rows = JumpBarSegmentMenus.filtered(model.symbolMenuItems, query: query)
+        let fieldShown = JumpBarSegmentMenus.showsFilterField(query: query)
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 6) {
                 Image(systemName: "magnifyingglass").font(.system(size: 11)).foregroundStyle(c.secondaryLabel)
@@ -156,8 +160,10 @@ struct DocumentItemsList: View {
                 }
             }
             .padding(.horizontal, 8)
-            .frame(height: 26)
-            Divider()
+            .frame(height: fieldShown ? 26 : 0)
+            .opacity(fieldShown ? 1 : 0)
+            .clipped()
+            if fieldShown { Divider() }
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
                     ForEach(Array(rows.enumerated()), id: \.offset) { pair in

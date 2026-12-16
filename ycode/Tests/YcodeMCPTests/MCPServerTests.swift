@@ -117,6 +117,12 @@ import YcodeAssistant
                         "build", "test", "clean", "build_log", "run", "run_output", "stop", "simulator_list", "simulator_boot",
                         "simulator_launch_app", "simulator_shutdown", "simulator_screenshot", "simulator_logs", "preview_list", "preview_render",
                         "strings_catalogs", "strings_list", "strings_set", "file_write", "file_edit", "complete"]
+            // B7-SIMAGENT: the simulator agent tools (YcodeTools+SimAgent.swift)
+            + ["ui_snapshot", "ui_find", "ui_tap", "ui_long_press", "ui_type", "ui_swipe", "ui_scroll", "ui_scroll_to", "ui_press",
+               "ui_perform", "ui_wait", "ui_expect", "device_launch_app", "device_terminate_app", "device_open_url", "device_push",
+               "device_logs", "device_crash_reports", "device_set_location", "device_set_appearance", "device_screenshot"]
+            + ["simulator_share"]   // B7-SHARE
+            + ["network_requests", "network_request", "network_capture", "network_mock_add", "network_mocks", "network_mock_remove", "network_har"]   // B7-NETINSPECT
         #expect(tools.map(\.name) == expected)
         for t in tools {
             let l = t.listing
@@ -130,6 +136,29 @@ import YcodeAssistant
             #expect(l["annotations"]?["readOnlyHint"] == .bool(!t.writes && t.annotations.readOnly))
         }
         #expect(Set(tools.filter(\.writes).map(\.name)) == ["strings_set", "file_write", "file_edit"])
+    }
+
+    @MainActor
+    @Test func networkRequestsRejectsALimitBelowOne() async throws {
+        let host = YcodeMCPHost()
+        let r = try await host.server.callTool("network_requests", ["limit": -1])
+        #expect(r.isToolError && r.resultText.contains("limit must be at least 1"), "\(r.resultText)")
+    }
+
+    @MainActor
+    @Test func simulatorShareKeepsItsExpiryWithinAWeek() async throws {
+        let host = YcodeMCPHost()
+        for minutes in [0, 10081, Int.max] {
+            let r = try await host.server.callTool("simulator_share", ["action": "link", "expiresInMinutes": .int(minutes)])
+            #expect(r.isToolError && r.resultText.contains("from 1 to 10080"), "\(minutes): \(r.resultText)")
+        }
+    }
+
+    @MainActor
+    @Test func uiToolsRejectANegativeIndex() async throws {
+        let host = YcodeMCPHost()
+        let r = try await host.server.callTool("ui_find", ["target": "General", "index": -1])
+        #expect(r.isToolError && r.resultText.contains("index is 0 or more"), "\(r.resultText)")
     }
 }
 

@@ -74,6 +74,7 @@
 #   YCODE_WARM_HOME_TIMEOUT_S  a restore that shows no home screen in this time has failed (default 120)
 #   YCODE_WARM_APP_TIMEOUT_S   a restore whose app steps have not finished in this time has failed (default 300)
 #   YCODE_WARM_STOP_TIMEOUT_S  how long a stop may take to save the device before ycode-simd is killed (default 120)
+#   YCODE_WARM_STOP_DEADLINE_MS  how long a stop waits for the guest to go quiet before it gives up the save (default 15000)
 #   YCODE_WARM_SAVE_SETTLE_S  a cold boot is saved at its stop only this long after its home screen
 #                          (default 30; a restore once its home screen shows): a device stopped
 #                          earlier shuts down without a save, and the next run boots it cold
@@ -270,6 +271,7 @@ for a in "$@"; do
 done
 
 cold_exec() {
+  [ "${YCODE_WARM_QUERY:-0}" = 1 ] && { echo "YCODE-WARM unavailable (no warm boot here)"; exit 3; }
   take_slot
   mkdir -p "$DATA/shots" "$DATA/crashes"
   [ -n "${SWIFT_BACKTRACE+x}" ] || export SWIFT_BACKTRACE="$(backtrace_settings "$DATA/crashes")"
@@ -340,6 +342,9 @@ fingerprint() {
     grep -A1 -E '<key>Product(Name|BuildVersion)</key>' "$RR/System/Library/CoreServices/SystemVersion.plist" 2>&1
   } | sha256sum | cut -d' ' -f1
 }
+
+# ycrun's pools and saved states (docs/beta7/b7-pool.md): the fingerprint and folders this run would use, nothing else.
+[ "${YCODE_WARM_QUERY:-0}" = 1 ] && { printf 'YCODE-WARM fingerprint %s\nYCODE-WARM snapshots %s\nYCODE-WARM runs %s\nYCODE-WARM simd %s\nYCODE-WARM timeout-ms %s\nYCODE-WARM slots %s\n' "$(fingerprint)" "$SR" "$RUN" "$SIMD" "${YCODE_SIM_TIMEOUT_MS:-1500000}" "$SLOTS"; exit 0; }
 
 # The device lock (fd 8): held from here to the end of the run. ycode-simd
 # inherits it, and the save after a stop takes it over, so the next run of
@@ -497,7 +502,7 @@ run_simd() {
   # (snapshot.md §12.4: a save from the middle of a boot does not restore).
   # YCODE_EXIT_WITH_PARENT: should this launcher end without stopping
   # ycode-simd (killed, or a shell failure), ycode-simd gets SIGTERM.
-  envs=(YCODE_EXIT_WITH_PARENT=1 YCODE_SNAPSHOT_STOP_DIR="$stage" YCODE_SNAPSHOT_DEADLINE_MS=15000 YCODE_SNAPSHOT_STOP_CLOSE_FDS=8,9
+  envs=(YCODE_EXIT_WITH_PARENT=1 YCODE_SNAPSHOT_STOP_DIR="$stage" YCODE_SNAPSHOT_DEADLINE_MS=${YCODE_WARM_STOP_DEADLINE_MS:-15000} YCODE_SNAPSHOT_STOP_CLOSE_FDS=8,9
         YCODE_SNAPSHOT_STOP_REQUIRES="$RUN/settled")
   local settle=${YCODE_WARM_SAVE_SETTLE_S:-30}
   [ "$mode" = restore ] && settle=0

@@ -36,12 +36,12 @@ extension WorkspaceWindowController {
             return await Task.detached { repo.blame(of: url.path, contents: contents) }.value
         }
         e.gutter.onAuthorsClick = { [weak self, weak e] line in
-            guard let self, let e, let url = e.fileURL else { return }
-            Task { await self.sourceControl.showLastChange(path: url.path, line: line, contents: e.isDirty ? e.text : nil) }
+            guard let self, let e else { return }
+            Task { await self.sourceControl.showAuthorsDetails(line: line, in: e) }   // P-073: the details popover
         }
         e.gutter.onChangeClick = { [weak self, weak e] line in
             guard let self, let e else { return }
-            self.showChangeInCodeReview(line: line, in: e)
+            self.popUpChangeBarMenu(line: line, in: e)   // P-135: Show / Stage / Discard Change
         }
     }
 

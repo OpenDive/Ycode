@@ -29,6 +29,11 @@ final class EditorWrapState {
     fileprivate var lineHeight: CGFloat = 0
     /// The folds the rows were made for (`EditorFoldState.revision`).
     fileprivate var foldRevision = -1
+    /// Empty rows above lines (0-based line → rows): Code Review's removed
+    /// lines (P-135, SourceEditorPainter+CodeReview.swift).
+    var reserved: [Int: Int] = [:] { didSet { if reserved != oldValue { key = nil } } }
+    /// The room Editor ▸ Authors takes on the right (P-073, SourceEditorPainter+Authors.swift).
+    var authorsRoom: CGFloat = 0 { didSet { if authorsRoom != oldValue { key = nil } } }
 
     func readPreferences() {
         wraps = Preferences.shared.wrapLines
@@ -41,7 +46,7 @@ extension SourceEditorController {
     /// The cells a row holds, or nil when lines do not wrap.
     var wrapColumns: Int? {
         guard wrap.wraps, measured, layout.advance > 0 else { return nil }
-        let room = viewport.width - textOrigin - CGFloat(EditorMetrics.textToMinimap)
+        let room = viewport.width - textOrigin - CGFloat(EditorMetrics.textToMinimap) - wrap.authorsRoom
         return room > layout.advance * 8 ? EditorMetrics.wrapColumns(room: Double(room), advance: Double(layout.advance)) : nil
     }
 
@@ -67,7 +72,9 @@ extension SourceEditorController {
         var row = 0
         let units = doc.units
         let tab = layout.tabWidth
+        let reserved = w.reserved
         for n in 0..<count {
+            if !reserved.isEmpty, let k = reserved[n] { row += k }
             first[n] = row
             if !hidden.isEmpty, hidden.contains(n + 1) { continue }
             row += 1
@@ -88,6 +95,8 @@ extension SourceEditorController {
             w.indent[n] = indent
             row += s.count
         }
+        // A removal at the end takes rows below the last line (P-135).
+        if !reserved.isEmpty, let k = reserved[count] { row += k }
         first[count] = row
         w.firstRow = first
         if let previous, previous.rows.count == first.count { keepTopLine(old: previous.rows, oldPitch: previous.pitch, new: first) }

@@ -201,6 +201,23 @@ public enum EditorAnnotationLook {
     }
     public static let tileSize = 14.0
     public static let tileCorner = 3.0
+
+    // A failed test's line (P-118, `workflows-observed.md` §6, observed):
+    // the band over the line, the line-number column included, and the
+    // annotation at its end with a 15 × 15 red diamond and the message.
+
+    /// The failed assertion's line band: dark #4E2825, light #FDF2F0.
+    public static func testFailureTint(dark: Bool) -> UInt32 { dark ? 0x4E2825 : 0xFDF2F0 }
+    /// The annotation: dark #723A35, light #F8D2CC.
+    public static func testFailureBand(dark: Bool) -> UInt32 { dark ? 0x723A35 : 0xF8D2CC }
+    /// The 1-pt divider at the annotation's left edge (dark #6C3732; none
+    /// observed in light).
+    public static func testFailureDivider(dark: Bool) -> UInt32? { dark ? 0x6C3732 : nil }
+    /// The message's ink: dark #F9F1F0; light: the editor's text colour.
+    public static func testFailureText(dark: Bool) -> UInt32? { dark ? 0xF9F1F0 : nil }
+    /// The diamond icon's fill (light #FE383C; dark: the marks' red).
+    public static func testFailureIcon(dark: Bool) -> UInt32 { dark ? 0xFF383C : 0xFE383C }
+    public static let testFailureIconSize = 15.0
     /// The band's padding: before the tile, between the tile and the
     /// message, after the message; it ends this far before the text's end.
     public static let bandPadding = 4.0
@@ -216,15 +233,17 @@ public enum EditorAnnotationLook {
     public static let dotLength = 1.5
     public static let dotGap = 1.5
 
-    /// The change bar: an outline in #0091FF, filled #1B558A, at x 3–7 of
-    /// the editor (4 wide, inside the 11-point change column). A staged
-    /// change: the same shape in grey.
+    /// The change bar (`workflows-observed.md` §11): 5 wide with rounded
+    /// ends, at x 3–8 of the editor; dark #1B518A with a 1-point #0088FF
+    /// edge, light #1D94FE (beta 6's light #ABCFFD was the edge pixel
+    /// only). A deletion is a 5 × 5 circle on the boundary between its two
+    /// lines. A staged change: the same shape in grey.
     public static let changeBarX = 3.0
-    public static let changeBarWidth = 4.0
-    public static let changeBarCorner = 1.5
+    public static let changeBarWidth = 5.0
+    public static let changeBarCorner = 2.5
     public static func changeBar(staged: Bool, dark: Bool) -> (outline: UInt32, fill: UInt32) {
         if staged { return dark ? (0x8E8E93, 0x48484A) : (0x8E8E93, 0xD1D1D6) }
-        return dark ? (0x0091FF, 0x1B558A) : (0xABCFFD, 0xABCFFD)   // light: §10
+        return dark ? (0x0088FF, 0x1B518A) : (0x1D94FE, 0x1D94FE)
     }
 
     /// The instances of the symbol at the insertion point: thin rounded

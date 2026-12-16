@@ -2,6 +2,7 @@ import AppKit
 import Foundation
 import Testing
 import YcodeDebug
+import YcodeSubprocess
 @testable import YcodeIDECore
 @testable import YcodeUI
 
@@ -40,8 +41,9 @@ int main(int argc, char **argv) {
         let cc = Process()
         cc.executableURL = URL(fileURLWithPath: "/usr/bin/xcrun")
         cc.arguments = ["clang", "-g", "-O0", "-o", exe, src.path]
+        let ccExit = ProcessExit(of: cc)
         try cc.run()
-        cc.waitUntilExit()
+        ccExit.wait()
         return cc.terminationStatus == 0 ? (dir, exe, src.path) : nil
     }
 
@@ -133,9 +135,17 @@ int main(int argc, char **argv) {
         let session = WorkspaceSession(model: try WorkspaceModel(url: dir))
         await session.attach(to: "\(p.processIdentifier)")
         #expect(session.debugClient != nil)
-        // Attaching stops the process; pause again if it was resumed.
-        if !(await waitUntil(30) { session.stoppedThread != nil }) { await session.continueOrPause() }
-        #expect(await waitUntil(30) { session.stoppedThread != nil && !session.threads.isEmpty })
+        // Attaching stops the process, but lldb-dap resumes it at
+        // configurationDone without a stop event (no stop on entry), so the
+        // attach is followed by Pause, as a user would. Pause names the
+        // thread kept from lldb-dap's baseline: while the process runs,
+        // lldb-dap has no thread list to give (B7-CI-FLAKES: on CI this
+        // waited 30 s for a stop that never came, then the Pause sent
+        // nothing). An adapter that does report the attach's stop needs no
+        // Pause.
+        if !(await waitUntil(5) { session.stoppedThread != nil }) { await session.continueOrPause() }
+        #expect(await waitUntil(30) { session.stoppedThread != nil && !session.threads.isEmpty },
+                "activity: \(session.activity), console: \(session.console.suffix(600))")
         #expect(await session.evaluateInConsole("p counter") != nil)
         session.stop()
         #expect(await waitUntil(30) { session.debugClient == nil })

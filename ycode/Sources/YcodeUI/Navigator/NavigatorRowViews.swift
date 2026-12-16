@@ -70,6 +70,9 @@ final class NavigatorCellView: NSTableCellView {
     /// A filtered row's title (match bold, the rest dimmed, P-037): on
     /// the accent band it is drawn white throughout, keeping its weights.
     var filterTitle: NSAttributedString?
+    /// The symbol at the row's right end and its tint off the accent band.
+    var trailingGlyph: NSImageView?
+    var trailingTint: NSColor?
     /// #3B3B3C in light, the system label colour in dark.
     static var rowLabelColor: NSColor {
         NSColor(name: nil) { a in
@@ -98,6 +101,7 @@ final class NavigatorCellView: NSTableCellView {
         }
         let selected = (superview as? NSTableRowView)?.isSelected == true
         imageView?.contentTintColor = on ? .alternateSelectedControlTextColor : selected ? (unfocusedSelectedTint ?? iconTint) : iconTint
+        trailingGlyph?.contentTintColor = on ? .alternateSelectedControlTextColor : trailingTint
     }
 }
 

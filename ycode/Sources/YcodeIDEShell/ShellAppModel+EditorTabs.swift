@@ -19,7 +19,9 @@ extension ShellAppModel {
         }
         switch action {
         case "newTab:": return (true, false)
-        case "duplicateEditorTab:": return (w.document != nil, false)
+        // With a workspace, file or not, as macOS (P-008; with no file the
+        // new tab is empty, as macOS's).
+        case "duplicateEditorTab:": return (true, false)
         case "openInNewTab:": return (w.selectedNavigatorFile != nil || w.document != nil, false)
         case "showPreviousTab:", "showNextTab:": return (t.tabs.count > 1, false)
         case "toggleEditorTabBar:": return (true, t.isBarVisible)

@@ -42,7 +42,20 @@ final class SourceTextView: NSTextView {
         if let s = window?.backingScaleFactor { Theme.noteDisplayScale(s) }
     }
 
-    var issues: [Int: [Diagnostic]] = [:] { didSet { needsDisplay = true } }
+    var issues: [Int: [Diagnostic]] = [:] { didSet { needsDisplay = true; if !issues.isEmpty { installAnnotationOverlay() } } }
+    /// The annotation boxes above the text (B7-F15, IssueAnnotationOverlay.swift).
+    weak var annotationOverlay: IssueAnnotationOverlay?
+    override var needsDisplay: Bool {
+        get { super.needsDisplay }
+        set { super.needsDisplay = newValue; if newValue { annotationOverlay?.needsDisplay = true } }
+    }
+    override func setNeedsDisplay(_ invalidRect: NSRect) {
+        super.setNeedsDisplay(invalidRect)
+        annotationOverlay?.setNeedsDisplay(invalidRect)
+    }
+    /// The last test run's failure messages: their lines draw as failed
+    /// tests (P-118).
+    var testFailureMessages: Set<String> = [] { didSet { if oldValue != testFailureMessages { needsDisplay = true } } }
     /// The text changed since the issues were set: annotations draw grey.
     var issuesStale = false { didSet { if oldValue != issuesStale { needsDisplay = true } } }
     /// Editor ▸ Hide All Issues turns the inline annotations off.
@@ -294,6 +307,7 @@ final class SourceTextView: NSTextView {
     /// chain: NSTextView itself has no `cancelOperation:`, and calling
     /// super raised "unrecognized selector" (Escape with nothing to cancel).
     override func cancelOperation(_ sender: Any?) {
+        if owner?.closeDataTipOnEscape() == true { return }   // P-124 (+DataTips.swift)
         if !multipleRanges.isEmpty { multipleRanges = []; return }
         _ = nextResponder?.tryToPerform(#selector(cancelOperation(_:)), with: sender)
     }
@@ -344,6 +358,7 @@ final class SourceTextView: NSTextView {
         if owner?.handleCompletionKey(event) == true { return }
         if owner?.handlePredictionKey(event) == true { return }
         if owner?.handlePlaceholderKey(event) == true { return }
+        if owner?.handleJumpBarMenuKey(event) == true { return }   // ⌃1–⌃6 never type (B7-F15, +JumpBarKeys.swift)
         super.keyDown(with: event)
     }
 
@@ -382,7 +397,10 @@ final class SourceTextView: NSTextView {
               let frag = tlm.textLayoutFragment(for: loc) else { return nil }
         var f = frag.layoutFragmentFrame
         f.size.height = Self.height(of: frag)
-        f.origin.y += textContainerOrigin.y
+        // Code Review's removed lines sit in the room above the first row (P-135).
+        let room = frag.textLineFragments.first?.typographicBounds.minY ?? 0
+        f.origin.y += textContainerOrigin.y + room
+        f.size.height -= room + (owner?.reviewGapAfterSnapshot[r.location] ?? 0)   // …and the room after the last line
         f.origin.x = 0
         f.size.width = bounds.width
         return f
@@ -441,9 +459,8 @@ final class SourceTextView: NSTextView {
             p.fill()
         }
         if let l = highlightedLine, let r = lineRect(l) {
-            Theme.currentLineColor.setFill()
-            r.fill()
-            if let a = stopAnnotation { drawStopAnnotation(a, in: r) }
+            // P-127 (§8): the band to the annotation, left of the minimap (+StopAnnotation.swift).
+            drawProgramCounterLine(r, annotation: stopAnnotation, rightEdge: owner?.textContainerEnd)
         }
         // Find matches and symbol instances over the current-line band, so
         // the one on the caret's line shows too (row 227).
@@ -856,6 +873,8 @@ public final class SourceEditorController: NSViewController, NSTextViewDelegate,
     /// The editor stopped showing a file (it opened another one).
     public var onDocumentClosed: ((URL) -> Void)?
     public var onDocumentChanged: ((URL, String) -> Void)?
+    /// The text was replaced with the disk's (B7-F14, bug 5; +DiskChanges.swift).
+    public var onReloadedFromDisk: ((URL, String) -> Void)?
     public var completionProvider: ((URL, Position) async -> [CompletionItem])?
     /// Predictive completion (SourceEditorController+Prediction.swift): its
     /// state, the status for the window's activity view, the other open
@@ -1005,7 +1024,7 @@ public final class SourceEditorController: NSViewController, NSTextViewDelegate,
         textView.textLayoutManager?.textContentManager?.delegate = self
         textView.textLayoutManager?.delegate = self   // over-long words (+LineBreaks.swift)
 
-        findBar.onChange = { [weak self] in self?.findChanged() }
+        findBar.onChange = { [weak self] in self?.findChanged(selectingFirst: true) }   // B7-F15 item 6
         findBar.onStep = { [weak self] f in self?.findStep(forward: f) }
         findBar.onReplace = { [weak self] all in all ? self?.replaceAll() : self?.replaceCurrent() }
         findBar.onDone = { [weak self] in self?.hideFindBar() }
@@ -1138,8 +1157,9 @@ public final class SourceEditorController: NSViewController, NSTextViewDelegate,
     /// title names it, reference-ui-6.md §1.1).
     public private(set) var auxiliaryFile: URL?
 
-    public func showAuxiliary(_ v: NSView, path: [(String, String)], file: URL? = nil) {
+    public func showAuxiliary(_ v: NSView, path: [(String, String)], file: URL? = nil, title: String? = nil) {
         _ = view
+        auxiliaryTitle = title
         try? save()
         hideComparison()
         hideEmptyState()
@@ -1159,9 +1179,14 @@ public final class SourceEditorController: NSViewController, NSTextViewDelegate,
         stickyHeader.isHidden = true
     }
 
+    /// The shown view's title where it is not the jump bar's last item
+    /// (the build log: "Build <scheme> - Log", P-122).
+    public private(set) var auxiliaryTitle: String?
+
     public func hideAuxiliary() {
         auxiliary?.removeFromSuperview()
         auxiliary = nil
+        auxiliaryTitle = nil
         auxiliaryFile = nil
         scrollView.isHidden = false
         minimap.isHidden = showsNoDocument
@@ -1224,7 +1249,7 @@ public final class SourceEditorController: NSViewController, NSTextViewDelegate,
         findBar.setReplace(replace)
         slideFindBar(to: CGFloat(FindBarMetrics.height(replace: replace)))   // +FindBarSlide.swift (P-079)
         view.window?.makeFirstResponder(findBar.queryField)
-        findChanged()
+        findChanged(selectingFirst: true)
     }
 
     public func hideFindBar() {
@@ -1241,15 +1266,19 @@ public final class SourceEditorController: NSViewController, NSTextViewDelegate,
         findBar.queryField.stringValue = query
         findBar.replaceField.stringValue = replacement
         findBar.options = options
-        findChanged()
+        findChanged(selectingFirst: true)
     }
 
-    func findChanged() {
+    /// The query or options changed. Typing in the bar (`selectingFirst`)
+    /// selects the first match at or after the insertion point and scrolls
+    /// to it, so the line number and the jump bar follow, while every match
+    /// is highlighted (B7-F15-EDITOR, item 6); the keyboard stays in the bar.
+    func findChanged(selectingFirst: Bool = false) {
         find.query = findBar.queryField.stringValue
         find.replacement = findBar.replaceField.stringValue
         find.options = findBar.options
         find.update(text: textView.string, from: textView.selectedRange().location)
-        showFindState(select: false)
+        showFindState(select: selectingFirst)
     }
 
     public func findStep(forward: Bool) {
@@ -1562,6 +1591,7 @@ public final class SourceEditorController: NSViewController, NSTextViewDelegate,
     public func textDidChange(_ notification: Notification) {
         symbolCache.symbols = nil
         isDirty = true
+        textView.annotationOverlay?.needsDisplay = true   // the boxes follow the text (B7-F15)
         if !isMirroringEdit { textChangedForUndo() }   // +TextUndo.swift
         reindex()
         caretLineAfterEdit()   // the line index is current now (+IssueLines.swift)
@@ -1845,6 +1875,10 @@ public final class SourceEditorController: NSViewController, NSTextViewDelegate,
     /// What the paragraph delegate reads for wrapped-line indentation
     /// (SourceEditorController+Layout.swift).
     nonisolated(unsafe) var wrapSnapshot = WrapSnapshot()
+    /// Inline Code Review's room above lines, by paragraph start (P-135, CodeReviewViews.swift).
+    nonisolated(unsafe) var reviewGapSnapshot: [Int: CGFloat] = [:]
+    /// The room after the last line for a removal at the end (P-135).
+    nonisolated(unsafe) var reviewGapAfterSnapshot: [Int: CGFloat] = [:]
     /// Where wrapped rows break (+LineBreaks.swift).
     nonisolated let lineBreaks = EditorLineBreaks()
     /// Whether this pane has focus (always, with one pane): a split's
@@ -1976,8 +2010,17 @@ public final class SourceEditorController: NSViewController, NSTextViewDelegate,
         placeIssues(mine)
     }
 
+    /// The last test run's failure messages (P-118): their lines get the
+    /// failed-test band and annotation.
+    public func setTestFailureMessages(_ messages: Set<String>) {
+        textView.testFailureMessages = messages
+        syncIssueMarks()
+    }
+
     func syncIssueMarks() {
         gutter.marks.issues = textView.issues.mapValues { list in list.contains { $0.severity == .error } ? .error : .warning }
+        let failures = textView.testFailureMessages
+        gutter.marks.testFailureLines = Set(textView.issues.filter { $0.value.contains { $0.severity == .error && failures.contains($0.message) } }.keys)
         gutter.marks.fixable = Set(textView.issues.filter { $0.value.contains { !$0.fixIts.isEmpty } }.keys)
     }
 

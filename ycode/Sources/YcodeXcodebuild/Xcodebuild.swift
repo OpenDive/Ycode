@@ -2,6 +2,7 @@ import Foundation
 import YcodeRelease
 import YcodeProject
 import YcodeWorkspace
+import YcodeBuild
 
 /// Ycode's own version, printed by `-version` in the reference tool's
 /// two-line format. See `specs/xcodebuild/info-commands.md` §1.
@@ -362,9 +363,10 @@ struct Plan {
             let arena = Arena.forContainer(container, derivedDataPath: derivedData, derivedDataRoot: ctx.derivedDataRoot)
             let (dest, deviceSettings) = try Destinations.runDestination(for: inv.destinations, targets: targets, configuration: configuration, overrides: overrides,
                                                                          generic: schemeAction == .archiving, context: ctx)
-            var synthesized = deviceSettings
+            var synthesized = deviceSettings + UITestsInApp.userSDKOverrides(sdk: dest?.sdk, overrides: overrides, destinations: inv.destinations)
             // Code coverage: from the scheme, or -enableCodeCoverage YES|NO.
-            let coverage = schemeAction != .archiving && (inv.value("-enableCodeCoverage").map { $0.uppercased() == "YES" } ?? AutocreatedScheme.collectsCoverage(scheme))
+            let coverage = schemeAction != .archiving && !UserSDKRecipe.blocksCoverage(destinations: inv.destinations, commandLine: overrides)
+                && (inv.value("-enableCodeCoverage").map { $0.uppercased() == "YES" } ?? AutocreatedScheme.collectsCoverage(scheme))
             if coverage {
                 let buildFolder = URL(fileURLWithPath: arena.buildProductsPath).deletingLastPathComponent().path
                 synthesized += [("CLANG_COVERAGE_MAPPING", "YES"), ("CLANG_PROFILE_DATA_DIRECTORY", buildFolder + "/ProfileData")]

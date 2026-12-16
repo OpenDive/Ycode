@@ -95,6 +95,7 @@ final class ViewerController: NSObject, DeviceMenuTarget, NSMenuDelegate {
         view.addItem(item("Show Frame Rate", #selector(DeviceWindowController.toggleStatistics(_:)), target: windowController))
         view.addItem(.separator())
         view.addItem(item("Enter Full Screen", #selector(NSWindow.toggleFullScreen(_:)), "f", [.command, .control]))
+        view.delegate = self  // b7-tvos: Show / Hide Remote in an Apple TV's window only
         top(view)
 
         // Device (simulator-features.md §7.1 order: Accessibility, Appearance,
@@ -135,6 +136,7 @@ final class ViewerController: NSObject, DeviceMenuTarget, NSMenuDelegate {
         settingsMenu.refresh()
         foldItem?.isHidden = !session.isFoldable
         roomItem?.isHidden = !session.isSpatial
+        if menu.title == "View" { menus.syncRemoteItem(in: menu) }
     }
 }
 #endif

@@ -21,9 +21,12 @@ struct ReportLooseEndsTests {
         var second = report(["[1/1] Compiling Demo b.swift"])
         second.context.carriedOver = BuildLogModel.carriedOver(from: first, into: second)
         let v = BuildLogView(report: second)
+        // P-122: the log opens on Recent and All Issues (a clean build
+        // shows no steps); All Messages shows this build's steps.
+        #expect(v.scope.selectedSegment == 1 && v.kind.selectedSegment == 1 && v.shownSections.flatMap(\.steps).isEmpty)
         v.kind.selectedSegment = 0
-        #expect(v.shownSections.flatMap(\.steps).count == 2)
-        v.scope.selectedSegment = 1
         #expect(v.shownSections.flatMap(\.steps).count == 1)
+        v.scope.selectedSegment = 0
+        #expect(v.shownSections.flatMap(\.steps).count == 2)
     }
 }

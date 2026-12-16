@@ -238,7 +238,7 @@ public enum QuickHelpPopover {
         let inner = width - 2 * padding
         let stack = doc.isModule ? moduleStack(doc, width: inner) : QuickHelpView.make(doc, width: inner, popover: true)
         stack.translatesAutoresizingMaskIntoConstraints = false
-        let root = FlippedView()
+        let root = QuickHelpPopoverBody()   // opaque over the code (B7-F15)
         root.addSubview(stack)
         NSLayoutConstraint.activate([
             stack.topAnchor.constraint(equalTo: root.topAnchor, constant: CGFloat(m.topInset)),
@@ -259,7 +259,8 @@ public enum QuickHelpPopover {
             return vc
         }
         let scroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: width, height: cap))
-        scroll.drawsBackground = false
+        scroll.drawsBackground = true
+        scroll.backgroundColor = QuickHelpPopoverBody.fill
         scroll.hasVerticalScroller = true
         scroll.scrollerStyle = .overlay
         scroll.autohidesScrollers = true

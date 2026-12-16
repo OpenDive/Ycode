@@ -35,6 +35,8 @@ final class TestAgent: @unchecked Sendable {
     private var session = ""
     private var bundles: [BundleRun] = []
     private var current = BundleRun(path: "", module: "", only: [], skip: [])
+    /// The XCTest case that is running (UI automation records its failures there).
+    nonisolated(unsafe) static var currentTestCase: AnyObject?
     private var only: [String] { current.only }
     private var skip: [String] { current.skip }
     private var repetition = Repetition(mode: .once, count: 1)
@@ -51,6 +53,8 @@ final class TestAgent: @unchecked Sendable {
         var module: String
         var only: [String]
         var skip: [String]
+        /// A UI test bundle: it runs in the app it tests, with Ycode's UI automation.
+        var ui = false
     }
 
     struct Repetition {
@@ -70,11 +74,16 @@ final class TestAgent: @unchecked Sendable {
         session = plan["session"] as? String ?? ""
         bundles = (plan["bundles"] as? [[String: Any]] ?? []).compactMap { b in
             guard let path = b["path"] as? String else { return nil }
-            return BundleRun(path: path, module: b["module"] as? String ?? "", only: b["only"] as? [String] ?? [], skip: b["skip"] as? [String] ?? [])
+            return BundleRun(path: path, module: b["module"] as? String ?? "", only: b["only"] as? [String] ?? [], skip: b["skip"] as? [String] ?? [],
+                             ui: b["ui"] as? Bool ?? false)
         }
         if let r = plan["repetition"] as? [String: Any], let mode = (r["mode"] as? String).flatMap(Repetition.Mode.init(rawValue:)) {
             repetition = Repetition(mode: mode, count: max(1, r["count"] as? Int ?? 1))
         }
+        // UI tests read the identifiers the app sets from here on.
+        #if canImport(UIKit)
+        if bundles.contains(where: \.ui) { UIIdentifiers.install() }
+        #endif
         // Processes the app starts do not get the agent.
         unsetenv("DYLD_INSERT_LIBRARIES")
         unsetenv("YCODE_TEST_PLAN")
@@ -151,6 +160,7 @@ final class TestAgent: @unchecked Sendable {
             return runNext(index + 1, loadFailed: true)
         }
         if current.module.isEmpty { current.module = bundle.executableURL?.lastPathComponent ?? "" }
+        if current.ui { installUIAutomation() }
         let xctests = runXCTest(bundle)
         // Swift Testing runs when the bundle has test content (its
         // `__DATA_CONST,__swift5_tests` section, where the testing library
@@ -195,6 +205,17 @@ final class TestAgent: @unchecked Sendable {
         }
         report(["kind": "bundleLoaded", "path": path])
         return bundle
+    }
+
+    /// UI test bundles drive the app they run in through Ycode's UI
+    /// automation (`UIAutomation.swift`, UIKit platforms only).
+    func installUIAutomation() {
+        #if canImport(UIKit)
+        let ok = UIAutomation.install { [weak self] in self?.report($0) }
+        #else
+        let ok = false
+        #endif
+        if !ok { report(["kind": "error", "message": "UI tests in \(current.path) need Ycode's UI automation, which runs on the Ycode simulator only."]) }
     }
 
     // MARK: XCTest
@@ -396,6 +417,7 @@ final class XCTestReporter: NSObject {
     }
 
     @objc func testCaseWillStart(_ testCase: AnyObject) {
+        TestAgent.currentTestCase = testCase
         let n = names(testCase)
         agent.report(["kind": "testStarted", "framework": "XCTest", "suite": n.suite, "name": n.name])
     }
@@ -413,6 +435,7 @@ final class XCTestReporter: NSObject {
     }
 
     @objc func testCaseDidFinish(_ testCase: AnyObject) {
+        TestAgent.currentTestCase = nil
         let n = names(testCase)
         let run = (testCase as? NSObject)?.value(forKey: "testRun") as? NSObject
         let skipped = run?.value(forKey: "hasBeenSkipped") as? Bool ?? false

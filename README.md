@@ -29,11 +29,11 @@
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/hero-dark.png">
   <source media="(prefers-color-scheme: light)" srcset="docs/images/hero-light.png">
-  <img alt="The Ycode workspace window on Linux, showing a Swift package: the project navigator, a highlighted source file, and the file inspector." src="docs/images/hero-light.png">
+  <img alt="The Ycode workspace window on Linux, showing a SwiftUI iOS app that has just run on a local Ycode iPhone simulator (iOS 27.2): the project navigator, ContentView.swift with its @State properties in the editor, the run destination in the toolbar, the app's output in the console, and the file inspector." src="docs/images/hero-light.png">
 </picture>
 
 > [!NOTE]
-> **This is a public beta (1.0.0-beta.6).** The project file formats and command-line tools are the most
+> **This is a public beta (1.0.0-beta.7).** The project file formats and command-line tools are the most
 > mature part. The IDE is usable and still has rough edges, and the Linux IDE is well behind the macOS one.
 > Keep your projects under version control, and please [report what you find](https://github.com/MarcoDotIO/Ycode/issues/new/choose).
 
@@ -114,7 +114,7 @@ numbers end in `-beta.N`, and each release has a `SHA256SUMS.txt`.
 anything you also need Xcode from Apple, which provides the compilers and SDKs. Ycode is developed against
 Xcode 27.1.
 
-1. Download `Ycode-1.0.0-beta.6.dmg` and open it.
+1. Download `Ycode-1.0.0-beta.7.dmg` and open it.
 2. Drag **Ycode** to **Applications**.
 3. Open Ycode from Applications.
 
@@ -144,7 +144,7 @@ Or install the bundle from the Releases page:
 
 ```sh
 flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
-flatpak install --user ./Ycode-1.0.0-beta.6-x86_64.flatpak      # or -aarch64
+flatpak install --user ./Ycode-1.0.0-beta.7-x86_64.flatpak      # or -aarch64
 flatpak run io.github.MarcoDotIO.Ycode
 ```
 
@@ -277,7 +277,10 @@ The full gap list is in [docs/PARITY.md](docs/PARITY.md) and the longer view in 
   New Project, find, schemes, source control and the panes. 1.0.0-beta.5 brought Xcode's motion, popovers and window
   layout, the navigators' depth, and Device Hub that starts simulators on both IDEs. 1.0.0-beta.6 brought the editor in
   depth and its overlays (folding, several insertion points, tabs, jump-bar menus, the find bar, completion, Quick Help,
-  rename and Open Quickly) and a live picture of the Mac's simulators in Device Hub.
+  rename and Open Quickly) and a live picture of the Mac's simulators in Device Hub. 1.0.0-beta.7 takes an iOS app from
+  New Project through build, signing and a run on a Ycode simulator to archive and Distribute App, from the Linux IDE
+  on an arm64 Linux machine. It also deepens the project and scheme editors, the build log, the debugger and source
+  control, and adds the 27.2 and tvOS simulator runtimes.
 - **Fixes from beta reports.** Please [file them](https://github.com/MarcoDotIO/Ycode/issues/new/choose).
 - **Distribution:** listed on [FlatPark](https://flatpark.org/apps/io.github.MarcoDotIO.Ycode/) since 1.0.0-beta.1, alongside the GitHub release.
 

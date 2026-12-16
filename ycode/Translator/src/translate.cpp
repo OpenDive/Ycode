@@ -1198,6 +1198,21 @@ void Translator::prologue() {
                 r = E.op("OpLoad", v3f, {builtin(n.has("air.no_perspective") ? "BaryCoordNoPerspKHR" : "BaryCoordKHR", v3f)});
                 if (T->getScalarType()->isHalfTy()) r = E.op("OpFConvert", type(T), {r});
                 if (!T->isVectorTy() || cast<FixedVectorType>(T)->getNumElements() != 3) fail("unsupported-type", "barycentric_coord " + printType(T));
+            } else if (k == "air.amplification_count") {
+                // Metal vertex amplification ([[amplification_count]], the
+                // count of setVertexAmplificationCount:viewMappings:; 1 when
+                // the encoder never sets one). A specialization constant,
+                // default 1: the simulator device supports count 1 only
+                // and its driver sends the host no amplification record or
+                // pipeline key (visionos.md section 4.5,
+                // metal-sim-protocol.md section 8.3), so every draw has one
+                // view. A host that renders N views with Vulkan multiview
+                // (view mask of N bits; [[amplification_id]] is ViewIndex,
+                // 0 without multiview) sets it to N.
+                std::string spec = E.global("specampcount", "OpSpecConstant " + u32 + " 1");
+                E.decorate(spec, "SpecId " + std::to_string(abi::kSpecAmplificationCount));
+                uses.insert("amplification_count");
+                if (used) r = fitBuiltin(spec, u32, 1, T);
             } else if (b != table.end()) {
                 if (b->second.first == "PrimitiveId") E.caps.insert("Geometry");
                 if (b->second.first == "Layer") E.caps.insert("Geometry");
@@ -1885,6 +1900,9 @@ Json Translator::reflection() {
         }
     }
     r.set("builtins", jBuiltins);
+    // Vertex amplification: the specialization ID of [[amplification_count]]
+    // (default 1); [[amplification_id]] reads Vulkan's ViewIndex.
+    if (uses.count("amplification_count")) r.set("amplification_count_spec_id", abi::kSpecAmplificationCount);
     r.set("function_constants", jFunctionConstants);
     r.set("private_bytes", (unsigned long long)privateBytes);
     if (!loopBudgetVar.empty()) r.set("loop_limit", (unsigned long long)opts.loopLimit);

@@ -201,6 +201,9 @@ public struct DeviceFrameGeometry: Equatable, Sendable {
     /// 10 rows 250–251): a soft light rim, a dark band fading to black, the
     /// crown and the side button rim-outlined and dark inside.
     public var drawsWatchCase = false
+    /// An Apple TV's on-screen remote beside the picture (`TVRemoteGeometry`;
+    /// View ▸ Show / Hide Remote); nil: none.
+    public var remote: CGRect?
 
     /// How far buttons stand out from the body (a watch's side and Action
     /// buttons, an iPad's).
@@ -243,8 +246,20 @@ public struct DeviceFrameGeometry: Equatable, Sendable {
         case .pad: 60
         case .vision: 0
         case .watch: watchSideBorder
+        case .tv: tvBand
         }
     }
+
+    /// An Apple TV's picture (b7-tvos, Ycode decision; device-hub.md §4.3
+    /// leaves the TV's frame open): the 16:9 picture in a thin dark bezel of
+    /// even width, its outer corners very slightly rounded, nothing standing
+    /// out of it (no buttons, no stand): the remote drives it.
+    public static let tvBand: Double = 24
+    /// The bezel's outer corner (the picture's own corners are square).
+    public static let tvBodyCorner: Double = 14
+    /// The bezel's tones from its edge inwards: a faint lighter rim, then
+    /// near black to the picture.
+    public static let tvRimWidth: Double = 3
 
     /// A foldable's band (§14.2: 8.5 window points at 0.531, about 16).
     public static let foldableBand: Double = 16
@@ -259,7 +274,7 @@ public struct DeviceFrameGeometry: Equatable, Sendable {
     public static func innerBand(_ family: DeviceFamily) -> Double? {
         switch family {
         case .phone, .pad: band(family) - outlineEdge - outlineGrey
-        case .vision, .watch: nil
+        case .vision, .watch, .tv: nil
         }
     }
 
@@ -283,6 +298,8 @@ public struct DeviceFrameGeometry: Equatable, Sendable {
         case .phone, .pad:
             return [BandRing(inset: 0, color: Palette.edge), BandRing(inset: outlineEdge, color: Palette.greyBand),
                     BandRing(inset: outlineEdge + outlineGrey, color: Palette.inner)]
+        case .tv:
+            return [BandRing(inset: 0, color: Palette.tvRim), BandRing(inset: tvRimWidth, color: Palette.tvBezel)]
         case .vision, .watch:
             return []
         }
@@ -310,6 +327,9 @@ public struct DeviceFrameGeometry: Equatable, Sendable {
         public static let edge: UInt32 = 0x707071
         public static let greyBand: UInt32 = 0x2C2C2C
         public static let flushButton: UInt32 = 0x8A8A8B
+        /// An Apple TV's bezel: its rim and the rest of the band.
+        public static let tvRim: UInt32 = 0x3A3A3C
+        public static let tvBezel: UInt32 = 0x0E0E0F
     }
 
     /// The space left round the body for what stands out of it: the
@@ -320,6 +340,7 @@ public struct DeviceFrameGeometry: Equatable, Sendable {
         case .watch: crownProtrusion
         case .phone: phoneProtrusion
         case .pad: padProtrusion
+        case .tv: 0
         default: protrusion
         }
     }
@@ -329,7 +350,7 @@ public struct DeviceFrameGeometry: Equatable, Sendable {
     /// the bezel (View ▸ Show / Hide Bezels). Without the bezel (or for
     /// visionOS) the drawing is the screen alone with its rounded corners.
     public init(spec: DeviceFrameSpec, panelIndex: Int = 0, clockwiseQuarterTurns: Int = 0,
-                posture: DevicePosture? = nil, bezels: Bool = true) {
+                posture: DevicePosture? = nil, bezels: Bool = true, remote: Bool = true) {
         let panel = spec.panels[min(max(panelIndex, 0), spec.panels.count - 1)]
         let screenSize = panel.uprightPointSize
         let screenRadii = panel.uprightCornerRadii
@@ -338,6 +359,7 @@ public struct DeviceFrameGeometry: Equatable, Sendable {
             var g = DeviceFrameGeometry(size: screenSize, body: CGRect(origin: .zero, size: screenSize), bodyRadii: screenRadii,
                                         screen: CGRect(origin: .zero, size: screenSize), screenRadii: screenRadii, buttons: [])
             g.turn(turns)
+            if remote, spec.family == .tv { g.addRemote() }
             self = g
             return
         }
@@ -363,7 +385,8 @@ public struct DeviceFrameGeometry: Equatable, Sendable {
         // corners concentric with its screen's.
         let outline = !spec.isFoldable && (spec.family == .phone || spec.family == .pad)
         let shownScreenRadii = outline && spec.family == .pad ? CornerRadii(all: Self.padScreenCorner) : screenRadii
-        let bodyRadii = outline ? CornerRadii(all: max(Self.outlineBodyCorner, shownScreenRadii.largest + b)) : screenRadii.grown(by: bx)
+        let bodyRadii = outline ? CornerRadii(all: max(Self.outlineBodyCorner, shownScreenRadii.largest + b))
+            : spec.family == .tv ? CornerRadii(all: Self.tvBodyCorner) : screenRadii.grown(by: bx)
         var g = DeviceFrameGeometry(size: CGSize(width: body.width + step + 2 * m, height: body.height + 2 * mv), body: body,
                                     bodyRadii: bodyRadii, screen: screen, screenRadii: shownScreenRadii, buttons: [])
         g.innerBand = spec.isFoldable ? 8.5 : Self.innerBand(spec.family)
@@ -386,7 +409,15 @@ public struct DeviceFrameGeometry: Equatable, Sendable {
             g.shadedArea = CGRect(x: screen.minX, y: screen.minY, width: screen.width / 2, height: screen.height)
         }
         g.turn(turns)
+        if remote, spec.family == .tv { g.addRemote() }
         self = g
+    }
+
+    /// Puts the remote beside the body and widens the drawing for it.
+    mutating func addRemote() {
+        let r = TVRemoteGeometry.rect(besideBody: body)
+        remote = r
+        size.width = max(size.width, r.maxX)
     }
 
     private init(size: CGSize, body: CGRect, bodyRadii: CornerRadii, screen: CGRect, screenRadii: CornerRadii, buttons: [Button]) {
@@ -426,7 +457,7 @@ public struct DeviceFrameGeometry: Equatable, Sendable {
             CGRect(x: body.maxX - outlineEdge - 0.5, y: body.minY + y * H, width: outlineEdge + 0.5, height: len * H)
         }
         switch spec.family {
-        case .vision:
+        case .vision, .tv:
             return []
         case .watch:
             // Row 251: the crown 13 out at 22.5–38.5 % of the body's height,
@@ -506,6 +537,7 @@ public struct DeviceFrameGeometry: Equatable, Sendable {
         var r = body
         if let s = hingeStep { r = r.union(s) }
         for b in buttons { r = r.union(b.rect) }
+        if let remote { r = r.union(remote) }
         return r
     }
 

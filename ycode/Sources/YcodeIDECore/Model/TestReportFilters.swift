@@ -22,7 +22,7 @@ public struct TestReportFilters: Equatable, Sendable {
     /// Each pop-up's title and items (the first item means "all").
     public static func menus(_ r: BuildReport) -> [(title: String, items: [String])] {
         let titles = TestReportModel.filterTitles(r)
-        let device = r.context.destination.isEmpty ? "My Mac" : r.context.destination
+        let device = r.context.destination.isEmpty ? TestReportModel.localName : r.context.destination
         return [(titles[0], ["All Tests", "Failed Tests Only"]), (titles[1], ["All Runs", "Failed Runs Only"]),
                 (titles[2], ["All Run Destinations", device]), (titles[3], ["All Configurations", configurationTitle]),
                 (titles[4], ["All Tags", untagged])]
@@ -30,7 +30,7 @@ public struct TestReportFilters: Equatable, Sendable {
 
     /// The Tests page rows under every filter.
     public func rows(_ r: BuildReport, failedOnly: Bool, text: String) -> [TestReportModel.TestRow] {
-        let device = r.context.destination.isEmpty ? "My Mac" : r.context.destination
+        let device = r.context.destination.isEmpty ? TestReportModel.localName : r.context.destination
         if let d = self.device, d != device { return [] }
         if let c = configuration, c != Self.configurationTitle { return [] }
         if let t = tag, t != Self.untagged { return [] }

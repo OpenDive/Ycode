@@ -11,6 +11,8 @@ public enum StructuredEditor {
     case assetCatalog(AssetCatalogEditorModel)
     case stringCatalog(StringCatalogEditorModel)
     case interfaceBuilder(InterfaceBuilderShellModel)
+    /// The project editor (P-107; ProjectEditorShellModel.swift).
+    case project(ProjectEditorShellModel)
 
     public var path: String {
         switch self {
@@ -18,6 +20,7 @@ public enum StructuredEditor {
         case .assetCatalog(let m): m.path
         case .stringCatalog(let m): m.path
         case .interfaceBuilder(let m): m.path
+        case .project(let m): m.path
         }
     }
 
@@ -28,6 +31,7 @@ public enum StructuredEditor {
         case .assetCatalog: .assetCatalog
         case .stringCatalog: .other
         case .interfaceBuilder: .interfaceBuilder
+        case .project: .other
         }
     }
 
@@ -38,6 +42,7 @@ public enum StructuredEditor {
         case .assetCatalog: "Asset Catalog"
         case .stringCatalog: "String Catalog"
         case .interfaceBuilder: "Interface Builder"
+        case .project: "Project"
         }
     }
 
@@ -75,7 +80,8 @@ extension WorkspaceShellModel {
     /// Shows `path` in its structured editor unless the user chose its
     /// source view; true when it did.
     func showStructured(_ path: String) -> Bool {
-        guard !sourceViewPaths.contains(path), let s = StructuredEditor.open(path) else {
+        let made = Self.opensProjectEditor(path) ? projectEditor(for: path).map(StructuredEditor.project) : StructuredEditor.open(path)
+        guard !sourceViewPaths.contains(path), let s = made else {
             structuredEditor = nil
             return false
         }

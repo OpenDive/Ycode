@@ -557,42 +557,60 @@ public final class GeneralSettingsPane: SettingsPane {
 // MARK: Accounts
 
 @MainActor
-public final class AccountsSettingsPane: SettingsPane, NSTableViewDataSource {
-    public init(prefs: Preferences = .shared) { super.init(AccountsPage.title, prefs: prefs) }
-    // Informational only: Ycode never asks for or stores credentials.
-    /// The explanation shown by + (for tests).
+public final class AccountsSettingsPane: SettingsPane, NSTableViewDataSource, NSTableViewDelegate {
+    /// The store a pane uses unless it is given one: Ycode's key list in
+    /// its user data. Tests set a scratch store so they never read it.
+    public static var defaultKeyStore: any AppStoreConnectKeyStore = AppStoreConnectKeyFileStore()
+
+    public init(prefs: Preferences = .shared, keyStore: (any AppStoreConnectKeyStore)? = nil) {
+        self.keyStore = keyStore ?? Self.defaultKeyStore
+        super.init(AccountsPage.title, prefs: prefs)
+        AppleIDAccountsUI.install()   // Apple Accounts after the keys (AppleIDAccountSheets.swift)
+    }
+    // Ycode never stores passwords; a key is its IDs and a file path.
+    /// The explanation the add sheet starts with (for tests).
     public static let notSupported = AccountsPage.explanation(keychain: true)
     public private(set) var shownMessage: String?
-    /// The App Store Connect API keys the list shows (none until #43).
-    var keyStore: any AppStoreConnectKeyStore = NoAppStoreConnectKeys()
+    /// The App Store Connect API keys the list shows.
+    let keyStore: any AppStoreConnectKeyStore
+    /// The add sheet's values, and why they cannot be added (shown in the sheet).
+    public var form = AccountsPage.KeyForm()
+    public private(set) var formProblem: String?
 
-    /// The list's card: the list, then a bar with + under a separator.
+    /// The list's card: the list, then a bar with + and − under a separator.
     public static let listHeight: CGFloat = 240
     public static let barHeight: CGFloat = 28
     /// The empty list's text (for tests).
     public private(set) var emptyLabel: NSTextField?
     public private(set) var addButton: NSButton?
+    public private(set) var removeButton: NSButton?
+    public private(set) var table: NSTableView?
 
     override func build() {
         let table = NSTableView()
         table.addTableColumn(NSTableColumn(identifier: .init("a")))
         table.headerView = nil
         table.dataSource = self
+        table.delegate = self
         table.backgroundColor = .clear
         table.style = .plain
         let scroll = NSScrollView()
         scroll.documentView = table
         scroll.drawsBackground = false
         scroll.borderType = .noBorder
-        let add = NSButton(image: NSImage(systemSymbolName: "plus", accessibilityDescription: AccountsPage.addLabel)!, target: self, action: #selector(addClicked))
-        add.isBordered = false
-        add.toolTip = AccountsPage.addLabel
+        func barButton(_ symbol: String, _ label: String, _ action: Selector) -> NSButton {
+            let b = NSButton(image: NSImage(systemSymbolName: symbol, accessibilityDescription: label)!, target: self, action: action)
+            b.isBordered = false
+            b.toolTip = label
+            return b
+        }
+        let add = barButton("plus", AccountsPage.addLabel, #selector(addClicked))
+        let remove = barButton("minus", AccountsPage.removeLabel, #selector(removeClicked))
         let empty = NSTextField(labelWithString: AccountsPage.emptyText)
         empty.textColor = .secondaryLabelColor
-        empty.isHidden = numberOfRows(in: table) > 0
         let line = SettingsSeparatorView()
         let box = NSView()
-        for v in [scroll, empty, line, add] as [NSView] {
+        for v in [scroll, empty, line, add, remove] as [NSView] {
             v.translatesAutoresizingMaskIntoConstraints = false
             box.addSubview(v)
         }
@@ -609,10 +627,24 @@ public final class AccountsSettingsPane: SettingsPane, NSTableViewDataSource {
             add.leadingAnchor.constraint(equalTo: box.leadingAnchor, constant: SettingsMetrics.labelInset),
             add.centerYAnchor.constraint(equalTo: box.bottomAnchor, constant: -Self.barHeight / 2),
             add.widthAnchor.constraint(equalToConstant: 20), add.heightAnchor.constraint(equalToConstant: 20),
+            remove.leadingAnchor.constraint(equalTo: add.trailingAnchor, constant: 4), remove.centerYAnchor.constraint(equalTo: add.centerYAnchor),
+            remove.widthAnchor.constraint(equalToConstant: 20), remove.heightAnchor.constraint(equalToConstant: 20),
         ])
         emptyLabel = empty
         addButton = add
+        removeButton = remove
+        self.table = table
+        reload()
         cardContent(box, inset: 0)
+        AppleIDAccountsUI.addDetails(to: self)   // the selected Apple Account's teams (AppleIDAccountSheets.swift)
+        endCard(); cardContent(AccountsProvisioningCard(pane: self), inset: 0) // B7-AUTOPROV: teams, profiles, certificates
+    }
+
+    func reload() {
+        table?.reloadData()
+        let count = AccountsPage.rows(from: keyStore).count
+        emptyLabel?.isHidden = count > 0
+        removeButton?.isEnabled = (table?.selectedRow ?? -1) >= 0
     }
 
     public func numberOfRows(in tableView: NSTableView) -> Int { AccountsPage.rows(from: keyStore).count }
@@ -622,18 +654,120 @@ public final class AccountsSettingsPane: SettingsPane, NSTableViewDataSource {
         return "\(r.title) (\(r.detail))"
     }
 
-    /// The sheet + shows.
+    public func tableViewSelectionDidChange(_ notification: Notification) {
+        removeButton?.isEnabled = (table?.selectedRow ?? -1) >= 0
+    }
+
+    /// The sheet + shows: the explanation, what a key is for, and the
+    /// key's fields (issuer ID, key ID, the .p8 file with Choose…).
     public func makeAlert() -> NSAlert {
         let a = NSAlert()
         a.messageText = AccountsPage.sheetTitle
-        a.informativeText = Self.notSupported
+        a.informativeText = Self.notSupported + "\n\n" + AccountsPage.keyNote
+        a.addButton(withTitle: AccountsPage.addTitle)
+        a.addButton(withTitle: "Cancel")
+        a.accessoryView = makeFields()
         return a
+    }
+
+    public private(set) var issuerField: NSTextField?
+    public private(set) var keyIDField: NSTextField?
+    public private(set) var fileLabel: NSTextField?
+    public private(set) var problemLabel: NSTextField?
+
+    func makeFields() -> NSView {
+        let issuer = NSTextField(string: form.issuerID)
+        issuer.placeholderString = "00000000-0000-0000-0000-000000000000"
+        let keyID = NSTextField(string: form.keyID)
+        keyID.placeholderString = "ABCDE12345"
+        let file = NSTextField(labelWithString: form.keyFile?.lastPathComponent ?? AccountsPage.noFileText)
+        file.lineBreakMode = .byTruncatingMiddle
+        file.textColor = form.keyFile == nil ? .secondaryLabelColor : .labelColor
+        let choose = NSButton(title: AccountsPage.chooseTitle, target: self, action: #selector(chooseKeyFile))
+        let problem = NSTextField(wrappingLabelWithString: formProblem ?? "")
+        problem.textColor = .systemRed
+        problem.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+        problem.isHidden = formProblem == nil
+        let fileRow = NSStackView(views: [file, choose])
+        fileRow.spacing = 8
+        let grid = NSGridView(views: [
+            [NSTextField(labelWithString: AccountsPage.issuerLabel), issuer],
+            [NSTextField(labelWithString: AccountsPage.keyIDLabel), keyID],
+            [NSTextField(labelWithString: AccountsPage.keyFileLabel), fileRow],
+        ])
+        grid.column(at: 0).xPlacement = .trailing
+        grid.rowAlignment = .firstBaseline
+        issuer.widthAnchor.constraint(equalToConstant: 260).isActive = true
+        keyID.widthAnchor.constraint(equalToConstant: 260).isActive = true
+        file.widthAnchor.constraint(equalToConstant: 170).isActive = true
+        let stack = NSStackView(views: [grid, problem])
+        stack.orientation = .vertical
+        stack.alignment = .leading
+        stack.frame = NSRect(x: 0, y: 0, width: 360, height: formProblem == nil ? 90 : 120)
+        issuerField = issuer
+        keyIDField = keyID
+        fileLabel = file
+        problemLabel = problem
+        return stack
+    }
+
+    /// Reads the fields into `form`.
+    func readFields() {
+        if let issuerField { form.issuerID = issuerField.stringValue }
+        if let keyIDField { form.keyID = keyIDField.stringValue }
+    }
+
+    @objc func chooseKeyFile() {
+        readFields()
+        let p = NSOpenPanel()
+        p.allowedContentTypes = [UTType(filenameExtension: "p8") ?? .data]
+        p.allowsMultipleSelection = false
+        guard p.runModal() == .OK, let url = p.url else { return }
+        form.choose(url)
+        keyIDField?.stringValue = form.keyID
+        fileLabel?.stringValue = url.lastPathComponent
+        fileLabel?.textColor = .labelColor
+    }
+
+    /// Adds the form's key, or records why it cannot (returns whether it was added).
+    @discardableResult public func addKey() -> Bool {
+        formProblem = form.problem
+        guard let key = form.key else { return false }
+        do {
+            try keyStore.add(key)
+        } catch {
+            formProblem = "Ycode could not save the key list (\(error.localizedDescription))."
+            return false
+        }
+        form = AccountsPage.KeyForm()
+        reload()
+        return true
     }
 
     @objc public func addClicked() {
         shownMessage = Self.notSupported
         guard view.window?.isVisible == true, let w = view.window else { return }
-        makeAlert().beginSheetModal(for: w)
+        if AppleIDAccountsUI.offerKinds(for: self, in: w) { return }   // the account kind chooser (AppleIDAccountSheets.swift)
+        let a = makeAlert()
+        a.beginSheetModal(for: w) { [weak self] response in
+            guard let self, response == .alertFirstButtonReturn else {
+                self?.form = AccountsPage.KeyForm()
+                self?.formProblem = nil
+                return
+            }
+            self.readFields()
+            if !self.addKey() { self.addClicked() }   // show it again with the problem
+        }
+    }
+
+    /// Removes the selected key from the list (the .p8 file is left alone).
+    @objc public func removeClicked() {
+        guard let row = table?.selectedRow, row >= 0 else { return }
+        let keys = keyStore.keys()
+        guard row < keys.count else { return AppleIDAccountsUI.remove(row: row - keys.count, from: self) }   // Apple Accounts
+        try? keyStore.remove(keyID: keys[row].keyID)
+        table?.deselectAll(nil)
+        reload()
     }
 }
 

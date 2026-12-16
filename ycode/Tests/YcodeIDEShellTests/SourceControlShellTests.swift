@@ -103,12 +103,15 @@ struct GitPackage {
         let m = try await model(g)
         let scm = m.sourceControl
         scm.mode = .repositories
-        // At first only Branches is open; no "(current)" (navigators.md round 3 §2).
+        // B7-F14: it opens collapsed; opened, no "(current)" (navigators.md round 3 §2).
+        #expect(scm.rows.map(\.title) == ["Demo"])
+        scm.setExpanded("repository", true)
+        scm.setExpanded("group:Branches", true, recursive: true)
         #expect(scm.rows.map(\.title) == ["Demo", "Branches", "feature", "observe", "main", "Recents", "Tags", "Stashes", "Remotes"])
         #expect(scm.rows.first { $0.id == "branch:main" }?.detail == nil)
         let groupRows = scm.rows.filter { $0.id.hasPrefix("group:") }
         #expect(groupRows.allSatisfy { $0.isExpandable })
-        scm.collapsed = []
+        scm.repositoriesExpanded = Set(SourceControlRows.repositoriesExpandableIDs(scm.snapshot))
         let titles = scm.rows.map(\.title)
         #expect(titles == ["Demo", "Branches", "feature", "observe", "main", "Recents", "Tags", "v1.0", "Stashes", "Remotes", "origin", "main"])
         #expect(scm.rows.contains { $0.id == "branch:feature/observe" })
@@ -137,6 +140,10 @@ struct GitPackage {
         #expect(scm.author?.name == "Shell Tester")
         #expect(!scm.canCommit)
         scm.message = "Second commit"
+        // P-133: a message and staged changes; nothing is staged for the user.
+        #expect(!scm.canCommit)
+        scm.stageAll()
+        await scm.idle()
         #expect(scm.canCommit)
         scm.commit()
         await scm.idle()
@@ -190,7 +197,7 @@ struct GitPackage {
         let m = try await model(g)
         let scm = m.sourceControl
         #expect(m.isEnabled(.scmCommit))
-        m.perform(.scmCommit)
+        scm.showCommitSheet()   // the sheet itself; Integrate ▸ Commit… is commit mode (P-133)
         var sheet = try #require(scm.commitSheet)
         #expect(sheet.files.map(\.relativePath) == ["Package.swift", "README.md"])
         #expect(!sheet.canCommit)
@@ -235,6 +242,10 @@ struct GitPackage {
         await scm.idle()
         #expect(scm.snapshot.currentBranch == "topic")
         try g.write("README.md", "on topic\n")
+        scm.refresh()
+        await scm.idle()
+        scm.stageAll()
+        await scm.idle()
         scm.message = "Topic work"
         scm.commit()
         await scm.idle()
@@ -338,6 +349,8 @@ struct GitPackage {
         // Commit and Push.
         try g.write("README.md", "pushed\n")
         scm.refresh()
+        await scm.idle()
+        scm.stageAll()
         await scm.idle()
         scm.message = "Pushed"
         scm.commit(andPush: true)

@@ -2,6 +2,7 @@ import AppKit
 import CYcodeTestOffscreen
 import Foundation
 import Testing
+import YcodeSubprocess
 
 private let onScreenRun = ProcessInfo.processInfo.environment["YCODE_TESTS_ON_SCREEN"] == "1"
 
@@ -149,6 +150,28 @@ struct OffscreenGuardTests {
         expectOff(w, "after a run loop pass")
     }
 
+    /// A window the window server moved by itself, with AppKit's frame
+    /// unchanged and off every display, is moved off again at once. When the
+    /// main display drops out for a second and comes back, the window server
+    /// puts every window that is off all displays at the main display's top
+    /// left (0, 0), and AppKit is not told: AppKit's frame still says the
+    /// window is parked, so moving it by that frame did nothing, and the
+    /// windows stayed on the display (B7-GUARD).
+    @Test(arguments: [NSPoint(x: 0, y: 0), NSPoint(x: 200, y: 300)])
+    func aWindowTheWindowServerMovedIsMovedBackAtOnce(_ topLeft: NSPoint) throws {
+        let w = try window()
+        defer { w.orderOut(nil) }
+        w.orderBack(nil)
+        pump()
+        let parked = w.frame
+        try #require(YcodeOffscreenMoveOnWindowServerForTesting(w, topLeft), "the window server's move call is not available")
+        #expect(w.frame == parked, "AppKit is not told: \(w.frame)")
+        let end = Date().addingTimeInterval(2)
+        while serverShows(w), Date() < end { pump(0.02) }
+        expectOff(w, "moved by the window server to \(topLeft)")
+        #expect(w.frame.size == parked.size)
+    }
+
     /// After a display change every visible window is moved off again, and
     /// a moved window sits far enough left that a display attached to the
     /// left of the others does not reach it.
@@ -196,8 +219,9 @@ struct OffscreenGuardTests {
         p.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
         p.arguments = ["-x", "-o", "-l\(w.windowNumber)", out.path]
         YcodeOffscreenOpaqueDuringCapture(w) {
-            try? p.run()
-            p.waitUntilExit()
+            let pExit = ProcessExit(of: p)
+            let pRan = (try? p.run()) != nil
+            if pRan { pExit.wait() }
         }
         // A process without screen recording permission gets no file (the
         // shot helpers then draw the view themselves); with it, the content.

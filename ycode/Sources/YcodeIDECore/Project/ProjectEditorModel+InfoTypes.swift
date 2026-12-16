@@ -21,7 +21,7 @@ extension ProjectEditorModel {
     /// The key in each entry that names it in its row.
     static let infoTypeNameKeys = [
         "CFBundleDocumentTypes": "CFBundleTypeName", "UTExportedTypeDeclarations": "UTTypeIdentifier",
-        "UTImportedTypeDeclarations": "UTTypeIdentifier", "CFBundleURLTypes": "CFBundleURLName",
+        "UTImportedTypeDeclarations": "UTTypeIdentifier", "CFBundleURLTypes": "CFBundleURLName", "NSServices": "NSMessage",
     ]
 
     /// A new entry's keys (public Info.plist key reference).
@@ -30,6 +30,9 @@ extension ProjectEditorModel {
         case "CFBundleDocumentTypes":
             .dictionary([.init(key: "CFBundleTypeName", value: .string("Untitled")), .init(key: "CFBundleTypeRole", value: .string("Editor")),
                          .init(key: "LSItemContentTypes", value: .array([]))])
+        case "NSServices":
+            .dictionary([.init(key: "NSMenuItem", value: .dictionary([.init(key: "default", value: .string(""))])),
+                         .init(key: "NSMessage", value: .string("")), .init(key: "NSPortName", value: .string("$(PRODUCT_NAME)"))])
         case "CFBundleURLTypes":
             .dictionary([.init(key: "CFBundleURLName", value: .string("")), .init(key: "CFBundleTypeRole", value: .string("Editor")),
                          .init(key: "CFBundleURLSchemes", value: .array([]))])

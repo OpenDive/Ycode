@@ -62,7 +62,7 @@ final class MCPProcessClient: @unchecked Sendable {
         #expect(initialized["protocolVersion"] == "2025-11-25" && initialized["serverInfo"]?["name"] == "ycode")
         client.peer.notify("notifications/initialized")
         let tools = try await client.peer.request("tools/list")
-        #expect(tools["tools"]?.array?.count == 29)
+        #expect(tools["tools"]?.array?.count == 58)   // 29 + B7-SIMAGENT's 21 + B7-SHARE's 1 + B7-NETINSPECT's 7
 
         // The workspace in the current folder is open already; open it by path anyway.
         let open = try await client.tool("workspace_open", ["path": .string(sample.url.path)])

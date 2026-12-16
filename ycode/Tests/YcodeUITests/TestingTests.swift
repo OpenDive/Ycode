@@ -65,8 +65,9 @@ func writeTestPackage(at dir: URL) throws {
 
         wc.navigator.select(5)
         let plan = try #require(wc.navigator.rows(5).first)
-        // reference-ui-6.md §5.4 (R45): "<n> Tests" only.
-        #expect(plan.detail?.hasSuffix("Tests") == true && plan.detail?.contains("Failing") == false)
+        // "<n> Tests, <m> Failing" after a run with failures
+        // (workflows-observed.md §6, P-118; it replaces R45's "<n> Tests").
+        #expect(plan.detail == "3 Tests, 1 Failing")
         let suite = try #require(plan.children.first?.children.first)
         #expect(suite.title == "CalcTests" && suite.trailingSymbol == "xmark.diamond.fill")
         _ = try WindowSnapshotTests().render(wc.window!.contentView!.superview!, to: "test-navigator.png")

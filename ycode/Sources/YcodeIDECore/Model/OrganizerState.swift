@@ -1,4 +1,5 @@
 import Foundation
+import YcodeXcodebuild
 
 /// The Organizer window's state, shared by the macOS IDE
 /// (`OrganizerController`) and the Linux IDE (`OrganizerShellModel`): the
@@ -61,12 +62,16 @@ public struct OrganizerState: Sendable {
     // MARK: Archives
 
     /// Takes a fresh list of archives (`Organizer.archives(in:)`); those
-    /// whose standardized paths are in `exported` read "Exported". Keeps the
-    /// chosen application and the selection when they are still there.
-    public mutating func load(_ archives: [ArchiveEntry], exported: Set<String> = []) {
+    /// whose standardized paths are in `exported` read "Exported" (or the
+    /// status `statuses` gives them). Keeps the chosen application and the
+    /// selection when they are still there.
+    public mutating func load(_ archives: [ArchiveEntry], exported: Set<String> = [], statuses: [String: String] = [:]) {
         groups = Organizer.grouped(archives).map { g in
             var g = g
-            for i in g.archives.indices where exported.contains(g.archives[i].url.standardizedFileURL.path) { g.archives[i].status = "Exported" }
+            for i in g.archives.indices {
+                let path = g.archives[i].url.standardizedFileURL.path
+                if let s = statuses[path] { g.archives[i].status = s } else if exported.contains(path) { g.archives[i].status = "Exported" }
+            }
             return g
         }
         if let a = selectedApp, !groups.contains(where: { $0.app == a }) { selectedApp = nil }
@@ -118,14 +123,22 @@ public struct OrganizerState: Sendable {
     }
 
     /// Marks an archive "Exported" (after a successful Distribute App).
-    public mutating func markExported(_ url: URL) {
+    public mutating func markExported(_ url: URL) { update(url) { $0.status = DistributionValues.statusExported } }
+
+    /// Sets an archive's status (`Exported`, `Uploaded`, `Validated`).
+    public mutating func mark(_ url: URL, status: String) { update(url) { $0.status = status } }
+
+    /// Sets an archive's comment in the list (the caller writes the file).
+    public mutating func setComment(_ url: URL, _ comment: String) { update(url) { $0.comment = comment } }
+
+    mutating func update(_ url: URL, _ change: (inout ArchiveEntry) -> Void) {
         let path = url.standardizedFileURL.path
         func same(_ a: ArchiveEntry?) -> Bool { a?.url.standardizedFileURL.path == path }
         for g in groups.indices {
-            for i in groups[g].archives.indices where same(groups[g].archives[i]) { groups[g].archives[i].status = "Exported" }
+            for i in groups[g].archives.indices where same(groups[g].archives[i]) { change(&groups[g].archives[i]) }
         }
-        for i in rows.indices where same(rows[i].archive) { rows[i].archive?.status = "Exported" }
-        if same(selected) { selected?.status = "Exported" }
+        for i in rows.indices where same(rows[i].archive) { change(&rows[i].archive!) }
+        if same(selected) { change(&selected!) }
     }
 
     // MARK: Texts
@@ -156,13 +169,24 @@ public struct OrganizerState: Sendable {
     public var detailRows: [(String, String)] {
         guard let a = selected else { return [("No Selection", "")] }
         return [("Name", a.name), ("Creation Date", Self.dateText(a.created)),
-                ("Version", a.versionText), ("Identifier", a.bundleIdentifier ?? ""), ("Type", a.hasApplication ? "macOS App Archive" : "Generic Archive"),
+                ("Version", a.versionText), ("Identifier", a.bundleIdentifier ?? ""), ("Type", a.typeText),
                 ("Architectures", a.architectures.joined(separator: ", ")), ("Status", a.status), ("Comment", a.comment.isEmpty ? "No Description" : a.comment)]
     }
 
     /// Whether Distribute App applies to the selection (an archive with an
     /// application).
     public var canDistribute: Bool { selected?.hasApplication == true }
+
+    /// Whether Validate App applies (an iOS-family app; `distribution.md` §3).
+    public var canValidate: Bool { selected?.isDeviceApp == true }
+    public static let validateTitle = "Validate App"
+    /// The archive row's menu items besides Show in Finder/Files.
+    public static let deleteTitle = "Delete Archive…"
+    public static let editCommentTitle = "Edit Comment…"
+    /// The delete confirmation (the archive goes to the Trash).
+    public static func deleteMessage(_ a: ArchiveEntry) -> (title: String, detail: String) {
+        ("Delete the archive “\(a.name)”?", "The archive moves to the Trash. Exported packages are not affected.")
+    }
 
     // MARK: Pages and history
 

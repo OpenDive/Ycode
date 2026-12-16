@@ -4,6 +4,7 @@ import Foundation
 import Testing
 @testable import YcodeIDECore
 import YcodeProject
+import YcodeSubprocess
 @testable import YcodeUI
 
 /// A probe of Ycode's own windows for the spacing audit
@@ -123,8 +124,9 @@ import YcodeProject
         p.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
         p.arguments = ["-x", "-o", "-l\(win.windowNumber)", url.path]
         YcodeOffscreenOpaqueDuringCapture(win) {
-            try? p.run()
-            p.waitUntilExit()
+            let pExit = ProcessExit(of: p)
+            let pRan = (try? p.run()) != nil
+            if pRan { pExit.wait() }
         }
         if !wasVisible { win.orderOut(nil) }
         // A window kept off every display cannot be captured by the window

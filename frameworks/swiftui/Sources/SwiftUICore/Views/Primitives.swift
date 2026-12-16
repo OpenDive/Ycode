@@ -230,6 +230,15 @@ public struct ForEach<Data: RandomAccessCollection, ID: Hashable, Content> {
     public typealias Body = Never
 }
 
+extension ForEach {
+    /// (B7) Any content with an ID function (table rows build on it).
+    package init(_data data: Data, idOf: @escaping (Data.Element) -> ID, content: @escaping (Data.Element) -> Content) {
+        self.data = data
+        self.content = content
+        self.idOf = idOf
+    }
+}
+
 extension ForEach: View where Content: View {
     public init(_ data: Data, id: KeyPath<Data.Element, ID>, @ViewBuilder content: @escaping (Data.Element) -> Content) {
         self.data = data

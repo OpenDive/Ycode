@@ -1,6 +1,7 @@
 import AppKit
 import Foundation
 import Testing
+import YcodeSubprocess
 @testable import YcodeIDECore
 @testable import YcodeUI
 
@@ -61,6 +62,7 @@ private let onScreenRun = ProcessInfo.processInfo.environment["YCODE_TESTS_ON_SC
         rec.executableURL = URL(fileURLWithPath: wincapPath!)
         rec.arguments = ["record", "--pid", "\(getpid())", "--window-id", "\(window.windowNumber)", "-o", out.path, "--duration", "3", "--fps", "120"]
         rec.standardOutput = FileHandle.nullDevice
+        let recExit = ProcessExit(of: rec)
         try rec.run()
         pump(1)
         // editor-area.md §D.4's input: 8 gesture events of 40 points over
@@ -90,7 +92,7 @@ private let onScreenRun = ProcessInfo.processInfo.environment["YCODE_TESTS_ON_SC
         }
         send(0, phase: 0, momentum: 3)
         pump(1.5)
-        rec.waitUntilExit()
+        recExit.wait()
         if bounce { print("flick: peak \(scroll.topBounce.lastPeak)") }
         window.close()
     }

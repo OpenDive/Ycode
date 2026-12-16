@@ -27,7 +27,9 @@ Ycode ▸
     Edit Behaviors…
   —
   Open Developer Tool ▸
+    Gauge
     Device Hub
+    Accessibility Inspector
     Compare Files…
     —
     More Developer Tools…
@@ -480,7 +482,6 @@ Debug ▸
     Synchronize Insertion Point to Program Counter
     Always Show Disassembly
     Show Library Info…
-    Load Symbols… | when
     View Memory | ⌃⌥⇧⌘M
     Interrupt Debugger Operation | ⌃C
   —
@@ -511,7 +512,7 @@ Debug ▸
     Warsaw, Poland
     —
     Add GPS Exchange to Project…
-  Induce Device Conditions ▸
+  Induce Device Conditions
   View Debugging ▸
     Capture View Hierarchy
     —
@@ -542,7 +543,7 @@ Debug ▸
       High Contrast Dark
   —
   StoreKit ▸
-    Manage Transactions…
+    Manage Transactions...
     —
     Approve Transaction
     Decline Transaction
@@ -550,11 +551,10 @@ Debug ▸
     Resolve Issue
     Request Price Increase Consent
     Edit Subscription
-    —
     Delete Transaction
   —
   GameKit ▸
-    Manage Game Progress…
+    Manage Game Progress...
 Integrate ▸
   [Source Control]
   Commit… | ⌥⌘C

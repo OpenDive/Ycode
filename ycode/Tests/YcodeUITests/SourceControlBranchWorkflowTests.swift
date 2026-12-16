@@ -478,7 +478,7 @@ private func find(_ items: [OutlineItem], key: String) -> OutlineItem? {
         let thin = e.gutter.ruleThickness
         wc.toggleAuthors(nil)
         await waitFor("the blame read") { await e.authorsIdle() }
-        #expect(e.showsAuthors && e.gutter.ruleThickness == thin + GutterView.authorsColumnWidth)
+        #expect(e.showsAuthors && e.gutter.ruleThickness == thin)   // P-073: the column is on the right of the text
         _ = wc.validateEditorMenuItem(item)
         #expect(item.state == .on)
         #expect(e.authorBlocks.map(\.lines) == [1...1, 2...2, 3...3])

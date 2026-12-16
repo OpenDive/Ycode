@@ -4,18 +4,12 @@ import YcodeIDECore
 import YcodeSimFeatures
 
 /// The paused debug bar's extra buttons, path and branch; the variables
-/// view's badges and spinner; the highlighted "killed" console line
-/// (specs/ide/reference-ui-4.md §1.2, §5.4–5.6).
+/// view's badges and spinner (specs/ide/reference-ui-4.md §1.2, §5.4–5.6;
+/// `workflows-observed.md` §8).
 extension DebugAreaController {
     /// After Step Out: Backtrace in Editor, View Hierarchy, Memory Graph,
     /// Environment Overrides, Simulate Location.
-    public static let extraBarButtons: [(String, String, String)] = [
-        ("list.bullet.indent", "Enable Backtrace in Editor", "toggleBacktraceInEditor:"),
-        ("square.3.layers.3d.down.right", "Debug View Hierarchy", "debugViewHierarchy:"),
-        ("circle.hexagongrid", "Debug Memory Graph", "debugMemoryGraph:"),
-        ("slider.horizontal.3", "Environment Overrides", "showEnvironmentOverrides:"),
-        ("location", "Simulate Location", "simulateLocation:"),
-    ]
+    public static let extraBarButtons: [(String, String, String)] = DebugBarExtrasTable.buttons.map { ($0.symbol, $0.title, $0.action) }
 
     /// The branch button: a branch glyph and the branch name; it opens a
     /// menu of the local branches (reference-ui-5.md §6.2).
@@ -46,7 +40,7 @@ extension DebugAreaController {
         return v
     }
 
-    public static let branchButtonToolTip = "Shows a list of available branches"
+    public static let branchButtonToolTip = DebugBarBranches.toolTip
 
     /// The branch menu: the local branches, the current one checked.
     public func branchMenu() -> NSMenu {
@@ -57,7 +51,7 @@ extension DebugAreaController {
             item.state = current ? .on : .off
             menu.addItem(item)
         }
-        if menu.items.isEmpty { menu.addItem(NSMenuItem(title: "No Branches", action: nil, keyEquivalent: "")) }
+        if menu.items.isEmpty { menu.addItem(NSMenuItem(title: DebugBarBranches.noBranches, action: nil, keyEquivalent: "")) }
         return menu
     }
 
@@ -89,7 +83,56 @@ extension DebugAreaController {
         setFrame(path)
     }
 
-    public var shownPath: String { _ = view; return frameLabel.stringValue }
+    public var shownPath: String { _ = view; return pathView.menus?.text ?? frameLabel.stringValue }
+
+    /// The path's three pop-up menus while paused (P-129); the plain frame
+    /// label otherwise.
+    public func setPathMenus(_ m: DebugBarPathMenus?) {
+        _ = view
+        pathView.apply(m)
+        frameLabel.isHidden = m != nil
+    }
+
+    /// What choosing a thread or a frame in the path does (set by the window).
+    public var onSelectPathThread: ((Int) -> Void)? {
+        get { pathView.onSelectThread }
+        set { pathView.onSelectThread = newValue }
+    }
+    public var onSelectPathFrame: ((Int) -> Void)? {
+        get { pathView.onSelectFrame }
+        set { pathView.onSelectFrame = newValue }
+    }
+    /// A frame chosen in a thread's submenu (P-129): (thread, frame).
+    public var onSelectPathThreadFrame: ((Int, Int) -> Void)? {
+        get { pathView.onSelectThreadFrame }
+        set { pathView.onSelectThreadFrame = newValue }
+    }
+    /// A thread row's submenu titles, and choosing a frame there (tests).
+    public func pathThreadSubmenuTitles(_ thread: String) -> [String]? {
+        _ = view
+        return pathView.threadButton.itemArray.dropFirst().first { $0.title == thread }?.submenu?.items.map(\.title)
+    }
+    public func choosePathFrame(_ frame: String, inThread thread: String) {
+        _ = view
+        pathView.choose(frame: frame, inThread: thread)
+    }
+    /// The thread pop-up's menu (tests: its row height).
+    public var pathThreadMenu: NSMenu? { _ = view; return pathView.threadButton.menu }
+
+    /// The path's segments' titles, and choosing an item in one (tests).
+    public var pathSegmentTitles: [String] {
+        _ = view
+        return [pathView.processButton, pathView.threadButton, pathView.frameButton].filter { !$0.isHidden }.map { $0.itemArray.first?.title ?? "" }
+    }
+    public func pathMenuTitles(segment: Int) -> [String] {
+        _ = view
+        let b = [pathView.processButton, pathView.threadButton, pathView.frameButton][segment]
+        return b.itemArray.dropFirst().map(\.title)
+    }
+    public func choosePathItem(_ title: String, segment: Int) {
+        _ = view
+        pathView.choose(title, in: segment == 1 ? pathView.threadButton : pathView.frameButton)
+    }
 
     public func setVariableBadges(_ b: [String: String]) {
         guard b != variableBadges else { return }
@@ -138,17 +181,8 @@ extension DebugAreaController {
         return variableBadges[name].map { DebugPresentation.variableRow(badge: $0, n.variable) }
     }
 
-    /// "Debug session ended with code 9: killed" is drawn highlighted.
-    func highlightKilledLine() {
-        guard let storage = consoleView.textStorage else { return }
-        let text = storage.string as NSString
-        var r = text.range(of: DebugPresentation.killedLine)
-        while r.location != NSNotFound {
-            storage.addAttributes([.backgroundColor: NSColor.systemRed.withAlphaComponent(0.2), .font: NSFont.boldSystemFont(ofSize: consoleView.font?.pointSize ?? 11)], range: r)
-            let next = NSMaxRange(r)
-            r = text.range(of: DebugPresentation.killedLine, range: NSRange(location: next, length: text.length - next))
-        }
-    }
+    // "Debug session ended with code 9: killed" closes the history area,
+    // on its fill (§8; +Look.swift's `markConsoleHistory`).
 
     // MARK: Extra buttons
 
@@ -157,15 +191,32 @@ extension DebugAreaController {
         sender.contentTintColor = backtraceInEditor ? .controlAccentColor : .secondaryLabelColor
     }
 
-    /// Debug View Hierarchy and Debug Memory Graph (D4) stay disabled
-    /// placeholders until the simulator can capture them
-    /// (`reference-ui-5.md` §0, R37): listed in the bar, never enabled.
-    public static let placeholderBarActions: Set<String> = ["debugViewHierarchy:", "debugMemoryGraph:"]
+    /// No bar button is a disabled placeholder (§8: Debug View Hierarchy
+    /// and Debug Memory Graph are enabled).
+    public static let placeholderBarActions = DebugBarExtrasTable.placeholderActions
+
+    /// Debug View Hierarchy and Debug Memory Graph (§8, enabled): a short
+    /// note that the capture needs a run on the Ycode simulator, as
+    /// Environment Overrides says without one.
+    @objc func debugViewHierarchy(_ sender: NSButton) { showCaptureNote("debugViewHierarchy:", from: sender) }
+    @objc func debugMemoryGraph(_ sender: NSButton) { showCaptureNote("debugMemoryGraph:", from: sender) }
+
+    /// The note a capture button shows now (tests).
+    public func captureNote(_ action: String) -> String? {
+        syncWithRun()
+        return DebugBarExtrasTable.captureNote(action, simulatorRun: overridesRunKey != nil)
+    }
+
+    func showCaptureNote(_ action: String, from sender: NSButton) {
+        guard let note = captureNote(action) else { return }
+        lastCaptureNote = note
+        showPopover(text: note, from: sender)
+    }
 
     @objc func showEnvironmentOverrides(_ sender: NSButton) {
         syncWithRun()
         guard applyEnvironmentOverrides != nil, overridesRunKey != nil else {
-            showPopover(text: "Environment overrides (Appearance, Text, Accessibility) apply to an app running on the Ycode simulator.", from: sender)
+            showPopover(text: DebugBarExtrasTable.overridesNeedSimulator, from: sender)
             return
         }
         guard view.window?.isVisible == true else { return }
@@ -194,7 +245,7 @@ extension DebugAreaController {
         add("Don't Simulate Location", ["clear"])
         menu.addItem(.separator())
         guard on else {
-            let note = NSMenuItem(title: "Location simulation needs a run on the Ycode simulator", action: nil, keyEquivalent: "")
+            let note = NSMenuItem(title: DebugBarExtrasTable.locationNeedsSimulator, action: nil, keyEquivalent: "")
             note.isEnabled = false
             menu.addItem(note)
             return menu

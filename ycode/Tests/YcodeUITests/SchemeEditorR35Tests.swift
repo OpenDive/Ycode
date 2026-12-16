@@ -1,6 +1,7 @@
 import AppKit
 import Foundation
 import Testing
+import YcodeIDECore
 import YcodeWorkspace
 @testable import YcodeUI
 
@@ -26,20 +27,23 @@ private let ycodeDir = URL(fileURLWithPath: #filePath).deletingLastPathComponent
 
     @Test func buildTargetsTableHasPlusMinusAndFilter() throws {
         let e = try editor()
+        e.availableTargets.append(.init(blueprintIdentifier: "0E0000000000000000000003", buildableName: "Tool", blueprintName: "Tool",
+                                        referencedContainer: "container:App.xcodeproj"))
         e.select(action: 0)
         let t = try #require(e.buildTargetsTable)
-        #expect(t.titles == ["App"] && t.table.tableColumns.map(\.title) == ["Targets", "Analyze", "Test", "Run", "Profile", "Archive"])
+        // The Test action's AppTests is a row too (B7-F14-SCHEME item 4).
+        #expect(t.titles == ["App", "AppTests"] && t.table.tableColumns.map(\.title) == ["Targets", "Analyze", "Test", "Run", "Profile", "Archive"])
         #expect(t.filterField.placeholderString == "Filter" && t.plusButton.isEnabled)
-        #expect(e.addableBuildTargets.map(\.blueprintName) == ["AppTests"])
+        #expect(e.addableBuildTargets.map(\.blueprintName) == ["Tool"])
         e.addBuildTarget(e.addableBuildTargets[0])
         let t2 = try #require(e.buildTargetsTable)
-        #expect(t2.titles == ["App", "AppTests"] && !t2.plusButton.isEnabled)
-        #expect(e.scheme.buildEntries[1].actions == [.testing])
-        #expect(e.subtitle(forAction: 0) == "2 targets")
+        #expect(t2.titles == ["App", "Tool", "AppTests"] && !t2.plusButton.isEnabled)
+        #expect(e.scheme.buildEntries[1].actions == Set(Scheme.Action.allCases))
+        #expect(e.subtitle(forAction: 0) == "3 targets")
         // Filter.
-        t2.filterField.stringValue = "tests"
+        t2.filterField.stringValue = "tool"
         t2.filterChanged()
-        #expect(e.buildTargetsTable?.titles == ["AppTests"] && e.buildTargetsTable?.filterField.stringValue == "tests")
+        #expect(e.buildTargetsTable?.titles == ["Tool"] && e.buildTargetsTable?.filterField.stringValue == "tool")
         // − removes the selected row.
         let t3 = try #require(e.buildTargetsTable)
         t3.table.selectRowIndexes([0], byExtendingSelection: false)
@@ -59,12 +63,13 @@ private let ycodeDir = URL(fileURLWithPath: #filePath).deletingLastPathComponent
     @Test func testPlansTableWithSubtitleArrowAndDefault() throws {
         let e = try editor()
         e.select(action: 2)
-        // No plans yet: the autocreated row with its subtitle.
-        let t = try #require(e.testPlansTable)
-        #expect(t.titles == ["App (Autocreated)"] && t.table.tableColumns.map(\.title) == ["Test Plans", "Default"])
+        // No plans yet: the test targets table (P-115, beta 7) in place of
+        // the autocreated plan row.
+        #expect(e.testPlansTable == nil)
+        let targets = try #require(e.testablesTable)
+        #expect(targets.table.tableColumns.map(\.title) == SchemeEditorSpec.testColumns)
         func all(_ v: NSView) -> [NSView] { [v] + v.subviews.flatMap(all) }
         func cells(_ t: SchemeTable) -> [NSView] { t.rows.flatMap { $0 }.flatMap(all) }
-        #expect(cells(t).contains { ($0 as? NSTextField)?.stringValue == "1 test target \u{2014} from the scheme" })
         let dir = try #require(e.containerDirectory)
         e.addTestPlan(file: dir.appendingPathComponent("App/App.xctestplan"))
         e.addTestPlan(file: dir.appendingPathComponent("Smoke.xctestplan"))

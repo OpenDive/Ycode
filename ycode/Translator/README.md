@@ -99,6 +99,7 @@ The steps in `src/prepare.*`:
 | 0–2 | Workgroup size |
 | 3 | Threadgroup bytes |
 | 4 | Raster sample count |
+| 5 | Vertex amplification count (`[[amplification_count]]`, default 1) |
 | 100 + n | Offset of threadgroup slot n |
 | 2²⁰ + 8·index + component | Function constants |
 
@@ -110,6 +111,13 @@ The steps in `src/prepare.*`:
 - **Stage I/O:** 8- and 16-bit stage I/O is widened to 32 bits. Varyings are
   matched by their match string. The vertex shader keeps Metal's y-up
   convention; the host flips with a negative viewport height.
+- **Vertex amplification:** `[[amplification_id]]` is `ViewIndex` (0
+  without Vulkan multiview) and `[[amplification_count]]` is specialization
+  constant 5, default 1. The simulator's Metal device supports count 1
+  only and its driver sends no amplification record or pipeline key, so
+  the host leaves the constant at 1 (`docs/beta7/b7-xr272.md`). A host that
+  draws N views with multiview sets it to N; the reflection names it
+  (`amplification_count_spec_id`).
 
 ## Testing
 
@@ -129,8 +137,9 @@ On the Thor, copy `OUT_DIR` and `ORACLE_DIR` over, then:
   and runs the own corpus (with and without spirv-opt), the GPU tests
   (`run-gpu-tests.sh` with `tests/gpu/airc-gpu.c`, compared with the
   oracle), the texture operand forms (`tests/ir/texture-forms.sh`), the
-  loop guard and helper outlining checks (`tests/ir/control-flow.sh`) and
-  the serve tests (`serve-test.py`). If a runtime root is given, it also prints
+  loop guard and helper outlining checks (`tests/ir/control-flow.sh`), the
+  vertex amplification forms (`tests/ir/amplification.sh`) and the serve
+  tests (`serve-test.py`). If a runtime root is given, it also prints
   statistics for the runtime's home-screen libraries.
 - `airc-gpu --compile VS.spv VS_ENTRY FS.spv FS_ENTRY` times a pipeline
   creation. Set `__GL_SHADER_DISK_CACHE=0` to measure a cold compile.

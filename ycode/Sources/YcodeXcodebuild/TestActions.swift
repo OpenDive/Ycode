@@ -93,7 +93,7 @@ enum TestActions {
                 bundleIdentifier: s["PRODUCT_BUNDLE_IDENTIFIER"] ?? "", bundlePath: bundle,
                 executablePath: dir + "/" + (s["EXECUTABLE_PATH"] ?? ""), productsDirectory: dir,
                 testHost: s["TEST_HOST"].flatMap { $0.isEmpty ? nil : $0 })
-            target.productType = s["PRODUCT_TYPE"] ?? ""
+            target.productType = UITestsInApp.productType(s)
             target.platform = s["PLATFORM_NAME"] ?? "macosx"
             target.uiTargetName = s["TEST_TARGET_NAME"].flatMap { $0.isEmpty ? nil : $0 }
             if let e = testPlan?.entries.first(where: { $0.targetName == t.name }) {
@@ -310,6 +310,7 @@ enum TestActions {
         p.standardOutput = pipe.childEnd
         p.standardError = lines == nil ? FileHandle.nullDevice : pipe.childEnd
         p.standardInput = FileHandle.nullDevice
+        let exited = ProcessExit(of: p)
         guard (try? p.runWithSignalsUnblocked(closingChildEndsOf: pipe)) != nil else { return (-1, "") }
         var all = Data()
         var buffer = Data()
@@ -326,7 +327,7 @@ enum TestActions {
             }
         }
         if let lines, !buffer.isEmpty { lines(String(decoding: buffer, as: UTF8.self)) }
-        p.waitUntilExit()
+        exited.wait()
         return (p.terminationStatus, String(decoding: all, as: UTF8.self))
     }
 

@@ -148,7 +148,17 @@ private let ycodeDir = URL(fileURLWithPath: #filePath).deletingLastPathComponent
             wc.window?.makeFirstResponder(nav.outlineView)
             let down = try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: wc.window?.windowNumber ?? 0,
                                                      context: nil, characters: "\u{F701}", charactersIgnoringModifiers: "\u{F701}", isARepeat: false, keyCode: 125))
-            nav.outlineView.keyDown(with: down)
+            // The key press arrives as a real one does: taken from the
+            // queue, so it is the application's current event. The
+            // navigator opens a row for a keyboard selection, not for a
+            // mouse one, and tells them apart by the current event; called
+            // directly, keyDown left the current event as whatever an
+            // earlier suite took last (a posted mouse-up), and the row did
+            // not open (B7-CI-FLAKES).
+            NSApp.postEvent(down, atStart: true)
+            let taken = NSApp.nextEvent(matching: .keyDown, until: Date().addingTimeInterval(1), inMode: .default, dequeue: true)
+            #expect(NSApp.currentEvent?.type == .keyDown)
+            nav.outlineView.keyDown(with: taken ?? down)
             #expect(nav.selectedItem === rows[0].children[1])
             #expect(wc.editor.fileURL?.path == main && wc.editor.textView.selectedRange() == NSRange(location: 18, length: 3))
 

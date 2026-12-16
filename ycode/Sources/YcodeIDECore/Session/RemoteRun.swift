@@ -120,9 +120,11 @@ public struct RemoteSimulatorSettings: Equatable, Sendable {
     /// version in the runtime root's path ("…/iOS 27.1/…"), else nil.
     public var runtimeVersion: String?
 
-    /// A dotted version after "iOS" in a path ("/rt/iOS_27.1.simruntime" → "27.1").
+    /// A dotted version after a platform name in a path ("/rt/iOS_27.1.simruntime"
+    /// → "27.1", "…/watchOS-27.2-24S118/RuntimeRoot" → "27.2"; B7-RT272: watchOS,
+    /// xrOS, visionOS and tvOS folders too).
     public static func version(inPath p: String) -> String? {
-        guard let r = p.range(of: #"iOS[ _-]?([0-9]+(\.[0-9]+)+)"#, options: .regularExpression) else { return nil }
+        guard let r = p.range(of: #"(iOS|watchOS|xrOS|visionOS|tvOS)[ _-]?([0-9]+(\.[0-9]+)+)"#, options: .regularExpression) else { return nil }
         let m = p[r].drop { !$0.isNumber }
         return String(m)
     }
@@ -258,6 +260,7 @@ public struct RemoteSimulator: Sendable {
     /// §13; also a row of watchOS schemes).
     public static func destinations(_ settings: RemoteSimulatorSettings, pairs: [RemoteDevicePair] = []) -> [Destination] {
         settings.targets.map(\.destination) + settings.watchTargets.map(\.destination) + settings.pairedDestinations(pairs)
+            + settings.tvTargets.map(\.destination)   // b7-tvos: Apple TVs, rows of tvOS schemes
     }
 
     /// How long Stop waits for the launcher to save the device and end
@@ -520,12 +523,13 @@ public struct RemoteSimulator: Sendable {
         p.standardOutput = out.childEnd
         p.standardError = errors ? out.childEnd : FileHandle.nullDevice
         p.standardInput = FileHandle.nullDevice
+        let exited = ProcessExit(of: p)
         guard (try? p.runWithSignalsUnblocked(closingChildEndsOf: out)) != nil else { return (127, Data("could not run \(exe)".utf8)) }
         if let timeout {
             DispatchQueue.global().asyncAfter(deadline: .now() + timeout) { if p.isRunning { p.terminate() } }
         }
         let d = out.fileHandleForReading.readDataToEndOfFile()
-        p.waitUntilExit()
+        exited.wait()
         return (p.terminationStatus, d)
     }
 
@@ -614,6 +618,7 @@ public struct RemoteSimulator: Sendable {
         switch p["ProductName"] as? String {
         case "Watch OS": return "watchOS"
         case "xrOS": return "visionOS"
+        case "Apple TVOS": return "tvOS"   // b7-tvos
         default: return "iOS"
         }
     }

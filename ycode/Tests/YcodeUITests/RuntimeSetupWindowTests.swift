@@ -2,6 +2,7 @@ import AppKit
 import CYcodeTestOffscreen
 import Foundation
 import Testing
+import YcodeSubprocess
 @testable import YcodeIDECore
 @testable import YcodeUI
 
@@ -181,8 +182,9 @@ import Testing
         p.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
         p.arguments = ["-x", "-o", "-l", String(win.windowNumber), path.path]
         YcodeOffscreenOpaqueDuringCapture(win) {
-            try? p.run()
-            p.waitUntilExit()
+            let pExit = ProcessExit(of: p)
+            let pRan = (try? p.run()) != nil
+            if pRan { pExit.wait() }
         }
         if p.terminationStatus == 0, FileManager.default.fileExists(atPath: path.path) { return }
         let frame = try #require(win.contentView?.superview)

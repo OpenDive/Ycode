@@ -16,6 +16,9 @@ public enum DeviceFamily: String, Sendable, Codable, CaseIterable {
     /// Apple Watch (watchos.md §3): a small rounded screen in a body with
     /// the Digital Crown and the side button on its right edge.
     case watch
+    /// Apple TV (b7-tvos): a 16:9 picture with no touch screen, driven by
+    /// the remote (`TVRemote` in YcodeDisplayStream).
+    case tv
 }
 
 extension DeviceFamily {
@@ -31,6 +34,7 @@ extension DeviceFamily {
         switch self {
         case .pad: return replacing("iOS", with: "iPadOS") ?? title
         case .vision: return replacing("xrOS", with: "visionOS") ?? title
+        case .tv: return replacing("Apple TVOS", with: "tvOS") ?? title
         case .phone, .watch: return title
         }
     }
@@ -215,7 +219,19 @@ public struct DeviceFrameSpec: Equatable, Sendable {
     /// Apple Watch Series 12 (46mm), the default watch.
     public static var appleWatchSeries12_46mm: DeviceFrameSpec { watches[0] }
 
-    public static let all: [DeviceFrameSpec] = [iPhoneDuo, iPhone18Pro, iPadA16, iPadPro13M5, visionPro] + watches
+    /// The Apple TV types (ycode-simd's `TVDeviceTypes.swift`): 1080p at
+    /// scale 1 (the default) and 4K at scale 2; square corners.
+    public static let appleTV4K1080p = DeviceFrameSpec(
+        typeID: "apple-tv-4k-3rd-gen-1080p", name: "Apple TV 4K (3rd generation) (at 1080p)", modelIdentifier: "AppleTV14,1",
+        family: .tv, panels: [DevicePanelSpec(name: "LCD", pixelWidth: 1920, pixelHeight: 1080, scale: 1, pixelsPerInch: 72,
+                                              cornerRadii: CornerRadii(all: 0))])
+    public static let appleTV4K = DeviceFrameSpec(
+        typeID: "apple-tv-4k-3rd-gen", name: "Apple TV 4K (3rd generation)", modelIdentifier: "AppleTV14,1",
+        family: .tv, panels: [DevicePanelSpec(name: "LCD", pixelWidth: 3840, pixelHeight: 2160, scale: 2, pixelsPerInch: 72,
+                                              cornerRadii: CornerRadii(all: 0))])
+    public static let tvs: [DeviceFrameSpec] = [appleTV4K1080p, appleTV4K]
+
+    public static let all: [DeviceFrameSpec] = [iPhoneDuo, iPhone18Pro, iPadA16, iPadPro13M5, visionPro] + watches + tvs
 
     public static func named(typeID: String) -> DeviceFrameSpec? { all.first { $0.typeID == typeID } }
 
@@ -232,6 +248,7 @@ public struct DeviceFrameSpec: Equatable, Sendable {
         case .pad: matching(pixelWidth: 1640, pixelHeight: 2360, scale: 2)
         case .watch: matching(pixelWidth: 416, pixelHeight: 496, scale: 2)
         case .vision: visionPro
+        case .tv: appleTV4K1080p
         case .phone: matching(pixelWidth: 1206, pixelHeight: 2622, scale: 3)
         }
     }
@@ -251,6 +268,7 @@ public struct DeviceFrameSpec: Equatable, Sendable {
         // 211 points) is a watch, 600 points or more an iPad.
         let named = [typeID, model].compactMap { $0?.lowercased() }.lazy.compactMap { text -> DeviceFamily? in
             if text.contains("vision") || text.hasPrefix("realitydevice") { return .vision }
+            if text.contains("apple-tv") || text.contains("appletv") || text.contains("apple tv") { return .tv }
             if text.contains("watch") { return .watch }
             if text.contains("ipad") { return .pad }
             if text.contains("iphone") { return .phone }

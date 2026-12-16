@@ -34,7 +34,10 @@ import YcodeBuild
         #expect(rows.map(\.title).suffix(3) == ["Edit Scheme…", "New Scheme…", "Manage Schemes…"])
         let place = try #require(m.popovers.placement(.scheme))
         #expect(abs(place.body.midX - 670) <= 1 && place.arrowTip.y == 44)
-        // Down to Edit Scheme… is skipped (disabled here), New Scheme… next.
+        // Down to Edit Scheme… (enabled since the Linux scheme editor,
+        // L-155), New Scheme… next.
+        m.moveChooserHighlight(1)
+        #expect(m.popovers.list.current?.title == "Edit Scheme…")
         m.moveChooserHighlight(1)
         #expect(m.popovers.list.current?.title == "New Scheme…")
         #expect(m.chooseHighlightedRow() == .newScheme)

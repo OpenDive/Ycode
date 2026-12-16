@@ -490,6 +490,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
         if MotionProbe.startIfRequested() { return }
         // P-197: Ycode's tooltips in every window, before any workspace opens.
         ToolTipPresenter.shared.install(on: nil)
+        AppleIDAccountsUI.registerProvisioning()   // Apple Accounts for automatic signing (B7-APPLEID, AppleIDAccountSheets.swift)
         YcodeDocumentController.showWelcome = { [weak self] in self?.showWelcomeWindow(nil) }
         if case .open(let all) = LaunchAction.decide(arguments: Array(CommandLine.arguments.dropFirst()), openDocumentCount: 0) {
             // Gauge traces open in a profiler window (specs/ide/profiler.md §6).

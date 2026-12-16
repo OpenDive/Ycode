@@ -4,6 +4,7 @@ import Testing
 @testable import YcodeIDECore
 import YcodePlist
 import YcodeProject
+import YcodeSubprocess
 @testable import YcodeUI
 
 private let ycodeDir = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
@@ -25,9 +26,10 @@ private let ycodeDir = URL(fileURLWithPath: #filePath).deletingLastPathComponent
         let pipe = Pipe()
         p.standardError = pipe
         p.standardOutput = pipe
+        let pExit = ProcessExit(of: p)
         do { try p.run() } catch { return (-1, "\(error)") }
         let out = pipe.fileHandleForReading.readDataToEndOfFile()
-        p.waitUntilExit()
+        pExit.wait()
         return (p.terminationStatus, String(decoding: out, as: UTF8.self))
     }
 

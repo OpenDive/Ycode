@@ -98,10 +98,14 @@ extension View {
     public func contextMenu<I: Hashable, M: View>(forSelectionType itemType: I.Type = I.self,
                                                   @ViewBuilder menu: @escaping (Set<I>) -> M,
                                                   primaryAction: ((Set<I>) -> Void)? = nil) -> some View {
+        var primary: (@MainActor ([AnyHashable]) -> Void)?
+        if let primaryAction {
+            primary = { ids in primaryAction(Set(ids.compactMap { $0.base as? I })) }
+        }
         let make = ListContextMenu(make: { ids in
             let set = Set(ids.compactMap { $0.base as? I })
             return AnyView(menu(set))
-        })
+        }, primary: primary)
         return environment(\._listContextMenu, make)
             .modifier(ContextMenuModifier(items: { AnyView(menu([])) }))
     }
@@ -110,6 +114,8 @@ extension View {
 /// A list's selection context menu (rows read it from the environment).
 struct ListContextMenu {
     let make: @MainActor ([AnyHashable]) -> AnyView
+    /// (B7) The primary action: a double click on a row (tables).
+    var primary: (@MainActor ([AnyHashable]) -> Void)?
 }
 
 private enum ListContextMenuKey: EnvironmentKey { static let defaultValue: ListContextMenu? = nil }

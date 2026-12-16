@@ -5,6 +5,7 @@ import YcodeBuild
 @testable import YcodeDeviceUI
 @testable import YcodeIDECore
 import YcodeIDEShell
+import YcodeSubprocess
 @testable import YcodeUI
 
 private let ycodeDir = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
@@ -66,8 +67,9 @@ private let ycodeDir = URL(fileURLWithPath: #filePath).deletingLastPathComponent
         make.executableURL = URL(fileURLWithPath: "/bin/sh")
         make.arguments = [ycodeDir.appendingPathComponent("scripts/linux-ui-parity/make-parity5.sh").path, repos.path]
         make.standardOutput = FileHandle.nullDevice
+        let makeExit = ProcessExit(of: make)
         try make.run()
-        make.waitUntilExit()
+        makeExit.wait()
         let rest = repos.appendingPathComponent("rest/Merger")
         let look = NSAppearance(named: appearance == "dark" ? .darkAqua : .aqua)
         let prefs = IsolatedPreferences("b5-parity-\(appearance)")

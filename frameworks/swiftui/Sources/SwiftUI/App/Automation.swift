@@ -82,14 +82,57 @@ public enum OpenViewsAutomation {
 
     /// The frames of the views marked with `accessibilityIdentifier(_:)` in
     /// a main window (its accessibility tree, R10), in points; the first
-    /// view with an identifier wins.
+    /// view with an identifier wins. Beta 7 (for B7-DEBUG): an identifier
+    /// set on a container (a stack, a bar; not an accessibility element)
+    /// gives the container's frame, not that of the first element inside
+    /// that inherits it.
     public static func identifiedFrames(_ index: Int = 0) -> [String: CGRect] {
         guard mainWindows.indices.contains(index) else { return [:] }
+        return identifiedFrames(in: mainWindows[index])
+    }
+
+    package static func identifiedFrames(in w: WindowHost) -> [String: CGRect] {
         var out: [String: CGRect] = [:]
-        for e in AccessibilityTree.build(mainWindows[index]).flattened {
-            if let id = e.identifier, out[id] == nil { out[id] = e.frame }
+        var elementNodes: [String: ViewNode] = [:]
+        for e in AccessibilityTree.build(w).flattened {
+            guard let id = e.identifier, out[id] == nil else { continue }
+            out[id] = e.frame
+            elementNodes[id] = e.node
         }
+        let mirror = w.graph.layoutResult?.mirrorWidth
+        var seen = Set<String>()
+        func walk(_ n: ViewNode) {
+            guard n.isAlive, !n.isSuspended else { return }
+            if let m = (n.view as? any ModifierAccessing)?._anyModifier as? AccessibilityModifier {
+                if m.attributes.hidden == true { return }
+                if let id = m.attributes.identifier, seen.insert(id).inserted, let f = HitTesting.frame(of: n, mirrorWidth: mirror) {
+                    // The tree's element for it lies inside this view: the
+                    // identifier was inherited from a container.
+                    if let e = elementNodes[id], e !== n, isInside(e, n) {
+                        out[id] = f
+                    } else if out[id] == nil {
+                        out[id] = f
+                    }
+                }
+            }
+            for c in n.children { walk(c) }
+        }
+        if let root = w.graph.root { walk(root) }
         return out
+    }
+
+    private static func isInside(_ node: ViewNode, _ ancestor: ViewNode) -> Bool {
+        var p = node.parent
+        while let x = p {
+            if x === ancestor { return true }
+            p = x.parent
+        }
+        return false
+    }
+
+    /// The title of a main window (`WindowControls.title`).
+    public static func windowTitle(_ index: Int = 0) -> String? {
+        mainWindows.indices.contains(index) ? mainWindows[index].platform.title : nil
     }
 
     /// What a main window tells the input method (issue 23): whether text

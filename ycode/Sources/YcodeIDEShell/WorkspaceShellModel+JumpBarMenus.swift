@@ -41,7 +41,9 @@ public final class ShellJumpBarMenuRequests {
 extension WorkspaceShellModel {
     /// The menu of path segment `index` (0 is the project) of the file at `path`.
     public func jumpBarSegmentMenu(_ index: Int, path: String) -> [JumpBarMenuItem] {
-        JumpBarSegmentMenus.menu(segment: index, path: path, root: session.model.root)
+        let full = WorkspaceChrome.jumpPath(for: URL(fileURLWithPath: path), root: session.model.root, workspaceName: workspaceName,
+                                            hideExtension: hidesFileExtensions).count
+        return JumpBarSegmentMenus.menu(segment: index + Self.jumpPathSkip(path, count: full), path: path, root: session.model.root)
     }
 
     /// The symbol segment's rows: the open file's outline, its MARK

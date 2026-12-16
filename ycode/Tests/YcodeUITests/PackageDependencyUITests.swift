@@ -3,6 +3,7 @@ import Foundation
 import Testing
 @testable import YcodeIDECore
 import YcodeProject
+import YcodeSubprocess
 @testable import YcodeUI
 
 private let ycodeDir = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
@@ -27,8 +28,9 @@ func makeLocalPackageRemote(in dir: URL) throws -> URL {
         p.environment = ProcessInfo.processInfo.environment.merging(
             ["GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@t"]) { $1 }
         p.standardOutput = FileHandle.nullDevice
+        let pExit = ProcessExit(of: p)
         try p.run()
-        p.waitUntilExit()
+        pExit.wait()
     }
     try git("init", "-q", "-b", "main")
     for (i, tag) in ["1.0.0", "1.1.0"].enumerated() {

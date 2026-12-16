@@ -229,6 +229,9 @@ extension WorkspaceShellModel {
     /// A file chosen in the navigator: in a new tab to the right when the
     /// current tab is pinned (or another tab shows it: that tab is selected).
     public func openFromNavigator(_ path: String) {
+        // P-133: a Project navigator selection keeps commit mode.
+        sourceControl.openingFromProjectNavigator = true
+        defer { sourceControl.openingFromProjectNavigator = false }
         snapshotEditorTab()
         let t = editorTabs
         switch EditorTabPolicy.openTarget(path: path, currentPath: document?.path, currentPinned: t.selectedTab.isPinned,
@@ -248,6 +251,8 @@ extension WorkspaceShellModel {
         let content: EditorTabDescriptor.Content
         if let name = tab.renameFile {
             content = .rename(name)
+        } else if isSelected, let title = debug.disassemblyJumpPath?.first?.title {
+            content = .titled(title)   // the disassembly in the focused pane (P-130), as macOS
         } else if let path {
             content = .file(path)
         } else {

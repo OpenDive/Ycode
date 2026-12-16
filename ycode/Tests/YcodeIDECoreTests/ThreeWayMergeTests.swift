@@ -160,11 +160,13 @@ struct ThreeWayMergeTests {
 
     @Test func sourceControlRowMenus() {
         typealias M = SourceControlRowMenu
-        func titles(_ key: String, _ ctx: M.Context) -> [String] { M.items(forKey: key, in: ctx).map { $0.action == nil ? "|" : $0.title } }
-        let ctx = M.Context(currentBranch: "main", remotes: ["origin"])
-        // The current branch (Ycode's choice): no merge group, Pull and Push.
-        #expect(titles("branch:main", ctx) == ["Switch to \u{201C}main\u{201D}…", "New Branch from \u{201C}main\u{201D}…",
+        func titles(_ key: String, _ ctx: M.Context) -> [String] { M.items(forKey: key, in: ctx).map { $0.isSeparator ? "|" : $0.title } }
+        let ctx = M.Context(currentBranch: "main", remotes: ["origin"], branches: ["main", "dev"])
+        // The current branch (P-136): the "Current location" header, Merge
+        // from / into Branch…, then Pull and Push.
+        #expect(titles("branch:main", ctx) == ["Current location", "New Branch from \u{201C}main\u{201D}…",
                                               "Rename \u{201C}main\u{201D}…", "Tag \u{201C}main\u{201D}…", "|",
+                                              "Merge from Branch…", "Merge into Branch…", "|",
                                               "New \u{201C}Repository\u{201D} Remote…", "Add Existing Remote…", "Pull…", "Push \u{201C}main\u{201D}…", "|",
                                               "View on Host…", "|", "Apply Stashed Changes…", "Export Stashed Changes as Patch File…", "|", "Delete…"])
         #expect(M.items(forKey: "branch:main", in: ctx).last?.isEnabled == false)
@@ -175,7 +177,24 @@ struct ThreeWayMergeTests {
         #expect(titles("tag:v1", ctx) == ["New Branch from \u{201C}v1\u{201D}…", "Push \u{201C}v1\u{201D}…", "|", "Delete…"])
         #expect(titles("tag:v1", M.Context(currentBranch: "main")) == ["New Branch from \u{201C}v1\u{201D}…", "|", "Delete…"])
         #expect(titles("stash:stash@{1}", ctx) == ["Apply Stashed Changes", "Apply and Delete Stash", "|", "Delete…"])
-        #expect(titles("repository", ctx) == ["New Branch…", "New Tag…", "|", "Add Remote…"])
+        #expect(titles("repository", ctx) == ["New Branch from \u{201C}main\u{201D}…", "New Tag from \u{201C}main\u{201D}…", "|",
+                                              "Switch to Branch", "Merge from Branch…", "Merge into Branch…", "|",
+                                              "Fetch Changes", "Pull…", "Push \u{201C}main\u{201D}…", "|",
+                                              "Branches", "Tags", "Remotes", "Stashes", "|",
+                                              "Add Existing Remote…", "New \u{201C}Repository\u{201D} Remote…"])
+        // No row menu starts or ends with a separator or has two in a row, at any level.
+        func tidy(_ items: [M.Item]) -> Bool {
+            let s = items.map(\.isSeparator)
+            return s.first != true && s.last != true && !zip(s, s.dropFirst()).contains { $0 && $1 }
+                && items.allSatisfy { $0.submenu.map(tidy) ?? true }
+        }
+        for key in ["repository", "branch:main", "branch:dev", "tag:v1", "remote:origin", "remoteBranch:origin/dev", "stash:stash@{0}", "group:Tags"] {
+            #expect(tidy(M.items(forKey: key, in: ctx)), "\(key)")
+            #expect(tidy(M.items(forKey: key, in: M.Context(currentBranch: "main"))), "\(key) bare")
+        }
+        #expect(M.tidy([.separator, .init(title: "A", action: .addRemote), .separator, .separator,
+                        .init(title: "G", submenu: [.separator]), .separator]).map(\.title) == ["A", "", "G"])
+        #expect(M.tidy([.init(title: "G", submenu: [.separator])]).first?.isEnabled == false)
         #expect(titles("group:Tags", ctx) == ["New Tag…"] && titles("unknown", ctx).isEmpty)
         #expect(titles("change:/r/a.swift", ctx).isEmpty)
         #expect(titles("change:/r/a.swift", M.Context(conflicted: ["/r/a.swift"])) == ["Resolve Conflicts…", "Mark as Resolved"])

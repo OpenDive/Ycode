@@ -44,6 +44,8 @@ public struct FindMatchRow: Identifiable, Equatable, Sendable {
 /// files, then issues by line.
 public struct IssueGroupRow: Identifiable, Equatable, Sendable {
     public var id: String
+    /// The project row (not a target's).
+    public var isProjectRow: Bool { id.hasPrefix("project:") }
     public var title: String
     public var countText: String
     /// Issues with no file (the project row's own).
@@ -78,8 +80,9 @@ public struct IssueRow: Identifiable, Equatable, Sendable {
 public enum IssueRows {
     /// The navigator's rows for the session's issues, grouped as the core
     /// groups them. Row ids are unique within the tree.
-    public static func tree(_ diagnostics: [Diagnostic], grouping: IssueGrouping, model: IssueNavigatorModel = IssueNavigatorModel()) -> [IssueGroupRow] {
-        let entries = model.entries(fresh: diagnostics)
+    public static func tree(_ diagnostics: [Diagnostic], grouping: IssueGrouping, model: IssueNavigatorModel = IssueNavigatorModel(),
+                            keepFile: (String) -> Bool = { _ in true }) -> [IssueGroupRow] {
+        let entries = model.entries(fresh: diagnostics, keepFile: keepFile)
         var counter = 0
         func row(_ e: IssueNavigatorModel.Entry, _ scope: String) -> IssueRow {
             counter += 1
@@ -99,6 +102,6 @@ public enum IssueRows {
 
     /// Every issue in navigator order (⌘' and ⇧⌘' step through these).
     public static func flattened(_ groups: [IssueGroupRow]) -> [IssueRow] {
-        groups.flatMap { g in g.files.flatMap(\.issues) + g.issues }
+        groups.flatMap { g in g.issues + g.files.flatMap(\.issues) }   // the navigator's order (P-046)
     }
 }

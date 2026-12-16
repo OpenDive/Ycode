@@ -289,6 +289,46 @@ Linux walks `_TESTS`, `_DEBUG*`, `_SCM`, a new project-editor walk.
 **Size.** 74 agent-days of item work; ≈ 84 in all. P-107 (XL) is the largest single
 item; if it slips it slips alone.
 
+#### Beta 7 wave 2: the app loop end to end, and simulator tooling (added 2026-12-10)
+
+**Goal, first priority.** Show one app going the whole way in Ycode alone: New Project
+(iOS App) → build → sign → install and run on a Ycode iOS simulator → archive →
+Distribute App (export for App Store Connect, upload ready). The demo runs on the arm64
+Linux simulator host, with Ycode's Linux IDE running there and the simulator on the same
+machine. The macOS IDE does the same through its link to that host.
+
+**Second.** Close the gaps against other Linux simulator tools (x86sim, simbox), each with a
+finished UI in both IDEs: the 27.2 runtimes, tvOS, agent tools (screen as text, tap and
+type by reference, MCP), an Accessibility Inspector with an audit, a network inspector
+with mocking, device pools with pause, resume and saved states, sharing a device by link,
+XCTest and XCUITest runs on Ycode simulators with JUnit output, and a CI recipe for
+arm64 Linux runners.
+
+| Workstream | What | Where it runs |
+|---|---|---|
+| B7-SIGNBUILD | Signing as a build step on both engines: simulator apps signed ad hoc with their entitlements, device builds with an identity, a profile and `embedded.mobileprovision`; `CODE_SIGN_*` settings; the build log's Sign step and its errors; the Signing & Capabilities status rows from the real resolver; Accounts: import identities (`.p12`) and profiles, Manage Certificates | Mac, x86 |
+| B7-E2E | The Linux IDE builds an iOS app with the user's own SDK copy, signs it (B7-SIGNBUILD), installs and runs it on a local Ycode simulator, with console output; the demo script and walk | the Thor |
+| B7-ARCHIVE | Product ▸ Archive for iOS on both IDEs, the Organizer's Archives on both, Distribute App (App Store Connect, TestFlight Internal Only, Release Testing, Enterprise, Debugging, Custom), export options, `.ipa` export with re-signing, App Store Connect validate and upload through the public API with the user's key (requests mocked in tests; live use is the owner's decision) | Mac, x86 |
+| B7-RT272 | iOS, watchOS and visionOS 27.2 runtimes boot and run apps | the Thor |
+| B7-TVOS | tvOS 27.2: Apple TV device types, Siri Remote on screen and keys, the destination menu and Device Hub | the Thor |
+| B7-SIMAGENT | Screen as text (accessibility snapshot with stable references), tap, type, scroll, wait-for and expect by reference, logs and crash reports, `ycrun` verbs and MCP tools (`ycode mcp`, `ycrun mcp`) | the Thor, Mac |
+| B7-AXINSPECT | The Accessibility Inspector window (both IDEs): target picker, inspection pointer, hierarchy, attributes, actions, audit with fixes | Mac, x86 |
+| B7-NETINSPECT | Per-app HTTP(S) capture and response mocking on Ycode simulators, and its inspector UI (both IDEs) | the Thor, Mac |
+| B7-POOL | Warm device pools with leases and clean returns, pause and resume, saved device states, per-device resource limits; Device Hub and `ycrun` | the Thor, Mac |
+| B7-SHARE | Share a device by link: a browser viewer (watch only or full control) with expiring links | the Thor, Mac |
+| B7-SIMTEST | ⌘U and `ycrun test`: XCTest and XCUITest on Ycode simulators from both IDEs, per-test results, JUnit XML | the Thor, Mac |
+| B7-AUTOPROV | Automatically manage signing through the public App Store Connect API with the user's key: Team menu, bundle IDs, capabilities, certificates and profiles created and downloaded as needed, Download Manual Profiles; `-allowProvisioningUpdates` with an API key | Mac, the Thor |
+| B7-APPLEID | Apple ID sign-in in Accounts (password and two-factor code typed by the user), then automatic signing through Apple's developer services, adapted from xtool (MIT) with attribution (owner's decision, 2026-12-11) | Mac, the Thor |
+| B7-CI | A GitHub Action and a recipe for other CI systems that boot a Ycode simulator on arm64 Linux and run tests | the Thor |
+
+**Specs first.** Distribution (archive contents for iOS, export options, the Distribute App
+flow) and the Accessibility Inspector come from public documentation and `xcodebuild`
+black-box runs (`specs/ide/distribution.md`, `specs/ide/accessibility-inspector.md`).
+The network inspector, pools, sharing and agent tools have no counterpart in the
+reference: they follow the HIG in the Liquid Glass language, the same on both IDEs.
+
+**Out of scope here.** Installing on physical devices, notarization, and any live request to Apple with the owner's account (`b7-signing.md` §6).
+
 ### 1.0.0-beta.8: non-source editors, Interface Builder and previews
 
 **Goals.** Asset catalog, property list, String Catalog, image viewer and file-type glyphs

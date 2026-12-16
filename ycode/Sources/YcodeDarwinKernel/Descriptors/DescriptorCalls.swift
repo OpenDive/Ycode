@@ -39,6 +39,7 @@ enum DescriptorBSD {
                getsockopt = 118, readv = 120, writev = 121, sendto = 133, shutdown = 134, socketpair = 135,
                pread = 153, pwrite = 154, lseek = 199, pthreadChdir = 348, pthreadFchdir = 349, unlinkat = 472,
                readlink = 58, readlinkat = 473, mkdir = 136, rmdir = 137, mkdirat = 475,
+               link = 9, symlink = 57, linkat = 471, symlinkat = 474,
                guardedOpen = 441, guardedClose = 442, guardedKqueue = 443, changeFdguard = 444,
                guardedOpenDprotected = 484, guardedWrite = 485, guardedPwrite = 486, guardedWritev = 487,
                flock = 131, fsync = 95, fdatasync = 187,
@@ -58,6 +59,8 @@ enum DescriptorControl {
                fionbio: UInt32 = 0x8004_667E, fioasync: UInt32 = 0x8004_667D
     /// `unlinkat` flag that makes it `rmdir`.
     static let atRemoveDir: Int32 = 0x80
+    /// `linkat` flag that follows a final symbolic link of the source (`sys/fcntl.h`).
+    static let atSymlinkFollow: UInt32 = 0x40
 }
 
 extension DarwinKernel {
@@ -153,6 +156,28 @@ extension DarwinKernel {
 
         case DescriptorBSD.readlink, DescriptorBSD.readlinkat:
             return .value(try readlinkCall(n, a, &call, mem))
+
+        case DescriptorBSD.symlink, DescriptorBSD.symlinkat:
+            // symlink(target, path), symlinkat(target, fd, path).
+            let isAt = n == DescriptorBSD.symlinkat
+            let target = try readPath(a[0], mem)
+            let path = isAt ? try resolveAtPath(Int32(truncatingIfNeeded: a[1]), a[2], mem) : try readPath(a[1], mem)
+            call.set(isAt ? "symlinkat(\"\(target)\", \(Int32(truncatingIfNeeded: a[1])), \"\(path)\")"
+                : "symlink(\"\(target)\", \"\(path)\")")
+            try hostFileSystemUnlocked { try $0.symlink(target, at: path) }
+            return .value(0)
+
+        case DescriptorBSD.link, DescriptorBSD.linkat:
+            // link(from, to), linkat(fd1, from, fd2, to, flags); flags: AT_SYMLINK_FOLLOW 0x40 only.
+            let isAt = n == DescriptorBSD.linkat
+            let from = isAt ? try resolveAtPath(Int32(truncatingIfNeeded: a[0]), a[1], mem) : try readPath(a[0], mem)
+            let to = isAt ? try resolveAtPath(Int32(truncatingIfNeeded: a[2]), a[3], mem) : try readPath(a[1], mem)
+            let flags = isAt ? UInt32(truncatingIfNeeded: a[4]) : 0
+            call.set(isAt ? "linkat(\"\(from)\", \"\(to)\", flags=\(hx(UInt64(flags))))" : "link(\"\(from)\", \"\(to)\")")
+            guard flags & ~DescriptorControl.atSymlinkFollow == 0 else { throw Failure(errno: Errno.EINVAL) }
+            let follow = flags & DescriptorControl.atSymlinkFollow != 0
+            try hostFileSystemUnlocked { try $0.link(from, to: to, follow: follow) }
+            return .value(0)
 
         case DescriptorBSD.chdir, DescriptorBSD.pthreadChdir:
             let path = try readPath(a[0], mem)

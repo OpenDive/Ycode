@@ -239,7 +239,7 @@ extension ShellRemoteRun {
     }
 
     public static func defaultDestination(_ groups: [DestinationGroup], productPlatform: String?) -> Destination? {
-        guard productPlatform == "iOS" else { return nil }
-        return groups.lazy.flatMap(\.destinations).first { target(of: $0).map { !$0.device.isEmpty } ?? false }
+        guard productPlatform == "iOS" || productPlatform == "tvOS" else { return nil }   // b7-tvos: a tvOS app starts on an Apple TV
+        return groups.lazy.flatMap(\.destinations).first { $0.platform == productPlatform && (target(of: $0).map { !$0.device.isEmpty } ?? false) }
     }
 }

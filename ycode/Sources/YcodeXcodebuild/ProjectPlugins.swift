@@ -149,8 +149,9 @@ public enum ProjectPlugins {
         p.environment = ProcessInfo.processInfo.environment.merging(c.environment) { $1 }
         if let d = c.workingDirectory { p.currentDirectoryURL = URL(fileURLWithPath: d) }
         p.standardInput = FileHandle.nullDevice
+        let exited = ProcessExit(of: p)
         try p.runWithSignalsUnblocked()
-        p.waitUntilExit()
+        exited.wait()
         guard p.terminationStatus == 0 else {
             throw PIFGenerator.GenerationError.unsupported("prebuild command \(c.displayName ?? c.executable) failed (\(p.terminationStatus))")
         }
@@ -295,6 +296,7 @@ public enum ProjectPlugins {
             p.standardInput = input.childEnd
             p.standardOutput = output.childEnd
             p.standardError = errors.childEnd
+            let exited = ProcessExit(of: p)
             try p.runWithSignalsUnblocked(closingChildEndsOf: input, output, errors)
             var length = UInt64(message.count).littleEndian
             input.fileHandleForWriting.write(withUnsafeBytes(of: &length) { Data($0) } + message)
@@ -308,7 +310,7 @@ public enum ProjectPlugins {
             let data = output.fileHandleForReading.readDataToEndOfFile()
             try? input.fileHandleForWriting.close()
             group.wait()
-            p.waitUntilExit()
+            exited.wait()
             var replies = WireOutput.replies(in: data)
             if let d = FileManager.default.contents(atPath: commandsFile.path) { replies += WireOutput.commands(inFile: d) }
             guard p.terminationStatus == 0 else {

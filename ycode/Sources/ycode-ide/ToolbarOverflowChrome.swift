@@ -145,8 +145,11 @@ struct CenterToolbar: View {
                 GlassSegments(segments: [
                     .init(symbol: modes.symbols[0], help: modes.toolTips[0], isOn: model.previewCanvas.isModeOn, isEnabled: model.isEnabled(.toggleCanvas),
                           target: "tb canvas") { model.perform(.toggleCanvas) },
-                    .init(symbol: modes.symbols[1], help: ShellText.notInBeta(modes.toolTips[1]), isEnabled: false, target: "tb assistant editor") {},
-                    .init(symbol: modes.symbols[2], help: ShellText.notInBeta(modes.toolTips[2]), isEnabled: false, target: "tb code review") {},
+                    // P-067: the assistant and Code Review (ShellAssistantEditor.swift, ShellCodeReview.swift).
+                    .init(symbol: modes.symbols[1], help: modes.toolTips[1], isOn: model.isAssistantShown, isEnabled: model.editor != nil,
+                          target: "tb assistant editor") { model.toggleAssistantEditor() },
+                    .init(symbol: modes.symbols[2], help: modes.toolTips[2], isOn: model.codeReview.isOn,
+                          isEnabled: model.editor != nil && model.sourceControl.repository != nil, target: "tb code review") { model.toggleCodeReview() },
                 ], segmentWidth: 33)   // 125 wide with its rim (parity §2)
                 .padding(.leading, 8)
             }
@@ -184,7 +187,7 @@ struct SchemeCapsule: View {
             ChooserCapsuleHalf(model: model, which: .destination) {
                 popUpTitle(destinationName, c) {
                     if model.destination?.kind == .simulator {
-                        Image(systemName: "iphone").font(.system(size: 12)).foregroundStyle(c.label)
+                        Image(systemName: model.destination?.platform == "tvOS" ? "tv" : "iphone").font(.system(size: 12)).foregroundStyle(c.label)   // b7-tvos
                     } else {
                         HostDestinationGlyph(fallbackColor: c.label)   // ToolbarChrome.swift (row 199)
                     }
@@ -350,8 +353,9 @@ struct EditorModeMenuItems: View {
 
     var body: some View {
         row(segments[0], on: model.previewCanvas.isModeOn) { model.perform(.toggleCanvas) }.disabled(!model.isEnabled(.toggleCanvas))
-        row(segments[1]) {}.disabled(true)
-        row(segments[2]) {}.disabled(true)
+        row(segments[1], on: model.isAssistantShown) { model.toggleAssistantEditor() }.disabled(model.editor == nil)   // P-067
+        row(segments[2], on: model.codeReview.isOn) { model.toggleCodeReview() }
+            .disabled(model.editor == nil || model.sourceControl.repository == nil)
     }
 
     func row(_ s: (title: String, symbol: String), on: Bool = false, action: @escaping () -> Void) -> some View {
@@ -368,7 +372,7 @@ struct EditorModeFoldedMenu: View {
 
     var body: some View {
         let c = ShellColors(scheme)
-        let active: Int? = model.previewCanvas.isModeOn ? 0 : nil
+        let active: Int? = model.previewCanvas.isModeOn ? 0 : (model.isAssistantShown ? 1 : (model.codeReview.isOn ? 2 : nil))
         Menu {
             EditorModeMenuItems(model: model, segments: ToolbarOverflow.segments(.editorModes))
         } label: {

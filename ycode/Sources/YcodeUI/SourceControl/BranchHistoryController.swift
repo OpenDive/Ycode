@@ -22,6 +22,12 @@ public final class BranchHistoryController: NSViewController, NSTableViewDataSou
     public let detailHash = NSTextField(labelWithString: "")
     public let detailMessage = NSTextField(wrappingLabelWithString: "")
     private var detailHeight: NSLayoutConstraint!
+    /// The commit's file diffs under the header (P-134, CommitDiffs).
+    public let expandButton = NSButton(title: CommitDiffs.collapseAll, target: nil, action: nil)
+    public let diffStack = NSStackView()
+    public private(set) var diffCards: [DiffCardView] = []
+    let diffScroll = NSScrollView()
+    var diffsLoading: Task<Void, Never>?
     public var onSelectCommit: ((GitRepository.Commit?) -> Void)?
     var now: () -> Date = Date.init
     /// The background read of the log, while it runs.
@@ -74,10 +80,38 @@ public final class BranchHistoryController: NSViewController, NSTableViewDataSou
         detailMessage.isSelectable = true
         let sep = NSBox()
         sep.boxType = .separator
-        for v in [pathBar, sep, detailAuthor, detailDate, detailHash, detailMessage] as [NSView] {
+        expandButton.bezelStyle = .inline
+        expandButton.controlSize = .small
+        expandButton.target = self
+        expandButton.action = #selector(toggleAllDiffs)
+        expandButton.isHidden = true
+        diffStack.orientation = .vertical
+        diffStack.alignment = .leading
+        diffStack.spacing = 8
+        let doc = SCFlippedView()
+        doc.translatesAutoresizingMaskIntoConstraints = false
+        diffStack.translatesAutoresizingMaskIntoConstraints = false
+        doc.addSubview(diffStack)
+        diffScroll.documentView = doc
+        diffScroll.hasVerticalScroller = true
+        diffScroll.drawsBackground = false
+        for v in [pathBar, sep, detailAuthor, detailDate, detailHash, detailMessage, expandButton, diffScroll] as [NSView] {
             v.translatesAutoresizingMaskIntoConstraints = false
             detailPane.addSubview(v)
         }
+        NSLayoutConstraint.activate([
+            expandButton.topAnchor.constraint(equalTo: detailMessage.bottomAnchor, constant: 8),
+            expandButton.trailingAnchor.constraint(equalTo: detailPane.trailingAnchor, constant: -12),
+            diffScroll.topAnchor.constraint(equalTo: expandButton.bottomAnchor, constant: 6),
+            diffScroll.leadingAnchor.constraint(equalTo: detailPane.leadingAnchor, constant: 10),
+            diffScroll.trailingAnchor.constraint(equalTo: detailPane.trailingAnchor, constant: -10),
+            diffScroll.bottomAnchor.constraint(equalTo: detailPane.bottomAnchor, constant: -6),
+            doc.widthAnchor.constraint(equalTo: diffScroll.contentView.widthAnchor),
+            diffStack.topAnchor.constraint(equalTo: doc.topAnchor),
+            diffStack.leadingAnchor.constraint(equalTo: doc.leadingAnchor),
+            diffStack.trailingAnchor.constraint(equalTo: doc.trailingAnchor),
+            diffStack.bottomAnchor.constraint(equalTo: doc.bottomAnchor),
+        ])
         NSLayoutConstraint.activate([
             sep.topAnchor.constraint(equalTo: detailPane.topAnchor),
             sep.leadingAnchor.constraint(equalTo: detailPane.leadingAnchor),
@@ -138,6 +172,7 @@ public final class BranchHistoryController: NSViewController, NSTableViewDataSou
         while true {
             if let t = loading { await t.value; continue }
             if let t = inspectorLoading { inspectorLoading = nil; await t.value; continue }
+            if let t = diffsLoading { diffsLoading = nil; await t.value; continue }
             return
         }
     }
@@ -160,7 +195,9 @@ public final class BranchHistoryController: NSViewController, NSTableViewDataSou
             table.selectRowIndexes([row], byExtendingSelection: false)
         }
         detailPane.isHidden = commit == nil
-        detailHeight.constant = commit == nil ? 0 : 170
+        // The header, then the commit's diffs (P-134): most of the height.
+        detailHeight.constant = commit == nil ? 0 : max(170, (view.bounds.height * 0.6).rounded())
+        loadDiffs(of: commit)
         if let c = commit {
             pathBar.stringValue = "Commit › \(repository.root.lastPathComponent) › No Selection"
             detailAuthor.attributedStringValue = NSAttributedString(string: c.authorName, attributes: [.font: NSFont.boldSystemFont(ofSize: 12)])
@@ -348,5 +385,51 @@ public enum SourceControlInspector {
         row.identifier = .init("commitFile:" + f.path)
         row.widthAnchor.constraint(equalToConstant: 220).isActive = true
         return row
+    }
+}
+
+// MARK: The commit's diffs (P-134)
+
+extension BranchHistoryController {
+    /// Reads the commit's file diffs in the background, then shows a card
+    /// per file, every card open.
+    func loadDiffs(of commit: GitRepository.Commit?) {
+        diffsLoading?.cancel()
+        for v in diffStack.arrangedSubviews { v.removeFromSuperview() }
+        diffCards = []
+        expandButton.isHidden = true
+        guard let c = commit else { diffsLoading = nil; return }
+        let repo = repository, hash = c.hash
+        diffsLoading = Task { [weak self] in
+            let files = await Task.detached { repo.fileDiffs(in: hash) }.value
+            guard let self, !Task.isCancelled, self.selectedCommit?.hash == hash else { return }
+            self.showDiffs(files)
+        }
+    }
+
+    func showDiffs(_ files: [CommitDiffs.File]) {
+        let root = repository.root
+        for f in files {
+            let change = GitRepository.Change(committed: root.appendingPathComponent(f.path).path, status: f.status)
+            let card = DiffCardView(change: change, root: root, diff: f.diff)
+            card.discardButton.isHidden = true
+            card.translatesAutoresizingMaskIntoConstraints = false
+            diffStack.addArrangedSubview(card)
+            card.widthAnchor.constraint(equalTo: diffStack.widthAnchor).isActive = true
+            diffCards.append(card)
+        }
+        expandButton.isHidden = diffCards.isEmpty
+        updateExpandTitle()
+    }
+
+    /// Expand All / Collapse All: every card open or closed.
+    @objc public func toggleAllDiffs(_ sender: Any? = nil) {
+        let open = !diffCards.allSatisfy { !$0.isCollapsed }
+        for c in diffCards { c.setCollapsed(!open) }
+        updateExpandTitle()
+    }
+
+    func updateExpandTitle() {
+        expandButton.title = CommitDiffs.toggleTitle(allOpen: !diffCards.isEmpty && diffCards.allSatisfy { !$0.isCollapsed })
     }
 }

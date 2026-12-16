@@ -70,6 +70,35 @@ public final class WindowControls {
         if let origin { w.platform.setScreenOrigin(origin) }
     }
 
+    /// The title-bar band's height in points from the content's top (beta 7,
+    /// for B7-CARRY): the window buttons are centred in it and it is the
+    /// window's drag area. Setting it moves both at once; the scene's
+    /// `windowStyle(.hiddenTitleBar(titleBarHeight:))` sets the first value.
+    /// The Linux IDE sets 52 with the toolbar shown and 32 with it hidden.
+    public var titleBarHeight: CGFloat {
+        get { window?.services.windowChrome.titleBarHeight ?? WindowButtonMetrics.titleBarHeight }
+        set {
+            guard let w = window, !w.platform.isClosed else { return }
+            let h = max(20, newValue.isFinite ? newValue : WindowButtonMetrics.titleBarHeight)
+            guard w.services.windowChrome.titleBarHeight != h else { return }
+            w.services.windowChrome.titleBarHeight = h
+            w.exposed()
+        }
+    }
+
+    /// The window's title (beta 7, for B7-DEBUG): what the window system
+    /// shows (its title bar where it draws one, the task switcher and
+    /// window list) and the window's accessibility name. The scene's title
+    /// is the first value; setting it changes it at once.
+    public var title: String {
+        get { window?.platform.title ?? "" }
+        set {
+            guard let w = window, !w.platform.isClosed, w.platform.title != newValue else { return }
+            w.platform.title = newValue
+            w.exposed()
+        }
+    }
+
     /// Closes the window as its close button does (the app may ask first).
     public func close() { window?.services.windowChrome.close() }
 }

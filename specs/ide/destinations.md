@@ -79,6 +79,22 @@ deployment target, for the menu and for the default destination
 destinations and whenever Device Hub changes them; every window relists
 its destinations when they change.
 
+## Ycode's Apple TVs (b7-tvos, 2026-12-11)
+
+A tvOS runtime root of Ycode's simulator host (its `SystemVersion.plist`
+`ProductName` "Apple TVOS", or `tvOS`/`appletv` in the runtime's own name)
+gives one row per TV type, "Apple TV 4K (3rd generation) (at 1080p) (Ycode)"
+and "Apple TV 4K (3rd generation) (Ycode)", plus the TVs created in Device
+Hub: platform tvOS, specifier `generic/platform=tvOS Simulator`, the
+runtime's version. They are rows of the **Simulators** section (§11.5) and
+are filtered by the scheme's platform like the watches: a tvOS app lists
+them (the 1080p one is its default destination) and puts the iPhones under
+Incompatible ("mismatched platform"); an iOS app lists the TVs there. The
+Linux IDE marks a host's TV devices the same way and lists a host's rows
+for the product's platform only (its Incompatible ▸ stays empty). Rows use
+the neutral `tv` glyph. Tests: `TVDestinationTests`, `TVIDEUITests`,
+`TVDestinationShellTests`.
+
 ## Evidence
 
 - Correction 2026-10-19: simulator ordering by runtime then device family then name, "(Designed for iPad, <runtime>)" titles and Incompatible reasons: `reference-ui-5.md` §11.4 (level 3, Product ▸ Destination submenu listing).

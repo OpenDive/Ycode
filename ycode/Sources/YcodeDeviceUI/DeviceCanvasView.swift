@@ -34,6 +34,8 @@ public final class DeviceCanvasView: NSView, DeviceLiveSessionObserver {
 
     /// View ▸ Show / Hide Bezels.
     public var showsBezels = true { didSet { if showsBezels != oldValue { refreshGeometry() } } }
+    /// View ▸ Show / Hide Remote (an Apple TV's on-screen remote beside the picture).
+    public var showsRemote = true { didSet { if showsRemote != oldValue { refreshGeometry() } } }
     /// The hub's zoom (§4.2); the compact window ignores it.
     public var zoom: DeviceZoomMode = .fit { didSet { if zoom != oldValue { needsLayout = true; onZoomChange?() } } }
     /// The debug status line (More Actions ▸ Show Frame Rate).
@@ -326,7 +328,7 @@ public final class DeviceCanvasView: NSView, DeviceLiveSessionObserver {
         if let s = session {
             controls.configure(.init(foldable: s.isFoldable, canRotate: s.canRotate, recording: s.isRecording, posture: s.posture,
                                      enabled: s.isLive, showsRotate: s.spec.rotates, showsHome: s.spec.family != .watch,
-                                     spatial: s.isSpatial || s.spec.family == .vision, watch: s.spec.family == .watch))
+                                     spatial: s.isSpatial || s.spec.family == .vision, watch: s.spec.family == .watch, tv: s.isTV))
         } else if showsDisabledControls, let spec = stoppedSpec {
             // A foldable keeps Rotate │ the three postures, closed current
             // (§13.1); the glyphs at full contrast with the reason in their
@@ -334,7 +336,7 @@ public final class DeviceCanvasView: NSView, DeviceLiveSessionObserver {
             controls.configure(.init(foldable: spec.isFoldable, posture: spec.isFoldable ? .closed : nil, enabled: true,
                                      showsRotate: spec.rotates, showsHome: spec.family != .watch, spatial: spec.family == .vision,
                                      watch: spec.family == .watch, unavailableReason: unavailableControlsReason,
-                                     availableCommands: availableControls))
+                                     availableCommands: availableControls, tv: spec.family == .tv))
         }
         statsLabel.isHidden = !showsStatistics || session == nil
         updateStatistics()
@@ -450,11 +452,11 @@ public final class DeviceCanvasView: NSView, DeviceLiveSessionObserver {
     private func refreshGeometry() {
         let g: DeviceFrameGeometry
         if let s = session {
-            g = s.frameGeometry(bezels: showsBezels)
+            g = s.frameGeometry(bezels: showsBezels, remote: showsRemote)
             frameView.screen.pointSize = s.shownPointSize
             frameView.allowsHingeDrag = s.isFoldable
         } else if let spec = stoppedSpec {
-            g = DeviceFrameGeometry(spec: spec, bezels: showsBezels)
+            g = DeviceFrameGeometry(spec: spec, bezels: showsBezels, remote: showsRemote)
             frameView.allowsHingeDrag = false
         } else {
             return
@@ -658,6 +660,7 @@ public final class DeviceCanvasView: NSView, DeviceLiveSessionObserver {
     /// Whether a command can be carried out now (menu validation).
     public func canPerform(_ c: DeviceCommand) -> Bool {
         if c == .viewInHeadset { return headsetCommandEnabled?() ?? false }
+        if let tv = canPerformTV(c) { return tv }
         guard let s = session else {
             switch c {
             case .zoomIn, .zoomOut, .zoomToFit, .physicalSize, .toggleBezels: return stoppedSpec != nil
@@ -682,6 +685,7 @@ public final class DeviceCanvasView: NSView, DeviceLiveSessionObserver {
 
     /// Carries out a command (controls, menus, key equivalents).
     public func perform(_ c: DeviceCommand) {
+        if performTV(c) { return }
         switch c {
         case .zoomIn: zoomIn(); return
         case .zoomOut: zoomOut(); return

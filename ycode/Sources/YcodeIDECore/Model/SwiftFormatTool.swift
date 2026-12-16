@@ -30,6 +30,7 @@ public enum SwiftFormatTool {
         p.standardOutput = out.childEnd
         p.standardError = err.childEnd
         p.standardInput = input == nil ? FileHandle.nullDevice : inp.childEnd
+        let exited = ProcessExit(of: p)
         guard (try? p.runWithSignalsUnblocked(closingChildEndsOf: out, err, inp)) != nil else { return nil }
         if let input {
             // Write from another thread so a large output cannot block us; a
@@ -40,7 +41,7 @@ public enum SwiftFormatTool {
         }
         let o = out.fileHandleForReading.readDataToEndOfFile()
         let e = err.fileHandleForReading.readDataToEndOfFile()
-        p.waitUntilExit()
+        exited.wait()
         return (p.terminationStatus, String(decoding: o, as: UTF8.self), String(decoding: e, as: UTF8.self))
     }
 

@@ -17,4 +17,11 @@ xcrun --sdk iphonesimulator clang -target arm64-apple-ios27.0-simulator -fobjc-a
     -o "$out/ylaunch" "$here/stage7/ylaunch.m"
 xcrun otool -l "$out/ylaunch" | grep -q "sectname __entitlements" || { echo "build-stage7.sh: no __entitlements section" >&2; exit 1; }
 echo "$out/ylaunch: $(wc -c < "$out/ylaunch" | tr -d ' ') bytes"
+# The tvOS simulator's own build (b7-tvos): dyld refuses an iOS-simulator main
+# executable in a tvOS process, and a signed image cannot be retagged.
+mkdir -p "$out/tvos"
+xcrun --sdk appletvsimulator clang -target arm64-apple-tvos27.0-simulator -fobjc-arc -O2 -Wall -Wextra -Werror \
+    -framework Foundation -Wl,-sectcreate,__TEXT,__entitlements,"$here/stage7/ylaunch.entitlements" \
+    -o "$out/tvos/ylaunch" "$here/stage7/ylaunch.m"
+echo "$out/tvos/ylaunch: $(wc -c < "$out/tvos/ylaunch" | tr -d ' ') bytes"
 echo "build-stage7.sh: ok"

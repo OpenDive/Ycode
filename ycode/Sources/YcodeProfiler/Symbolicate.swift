@@ -258,6 +258,7 @@ public enum GaugeSymbolicator {
         p.standardInput = input.childEnd
         p.standardOutput = output.childEnd
         p.standardError = FileHandle.nullDevice
+        let exited = ProcessExit(of: p)
         guard (try? p.runWithSignalsUnblocked(closingChildEndsOf: input, output)) != nil else { return [:] }
         let data = Data(list.joined(separator: "\n").appending("\n").utf8)
         DispatchQueue.global().async {
@@ -265,7 +266,7 @@ public enum GaugeSymbolicator {
             try? input.fileHandleForWriting.close()
         }
         let out = output.fileHandleForReading.readDataToEndOfFile()
-        p.waitUntilExit()
+        exited.wait()
         let lines = String(decoding: out, as: UTF8.self).split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
         guard lines.count >= list.count else { return [:] }
         var map: [String: String] = [:]
@@ -293,9 +294,10 @@ public enum GaugeSymbolicator {
             guard let out = try? SpawnPipe(childReads: false) else { continue }
             p.standardOutput = out.childEnd
             p.standardError = FileHandle.nullDevice
+            let exited = ProcessExit(of: p)
             guard (try? p.runWithSignalsUnblocked(closingChildEndsOf: out)) != nil else { continue }
             let d = out.fileHandleForReading.readDataToEndOfFile()
-            p.waitUntilExit()
+            exited.wait()
             let path = String(decoding: d, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
             if p.terminationStatus == 0 && !path.isEmpty { return path }
         }

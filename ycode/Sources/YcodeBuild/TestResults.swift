@@ -37,7 +37,13 @@ public struct TestResultParser: Sendable {
         if let o = Self.xctest(line) ?? swiftTesting(line) {
             var o = o
             o.failures += pendingIssues.removeValue(forKey: o.name) ?? []
-            if let i = outcomes.firstIndex(where: { $0.name == o.name && $0.suite == o.suite }) { outcomes[i] = o } else { outcomes.append(o) }
+            if let i = outcomes.firstIndex(where: { $0.name == o.name && $0.suite == o.suite }) {
+                // The same test again (xcodebuild's summary after the
+                // runner's line): its failures stay.
+                if o.failures.isEmpty { o.failures = outcomes[i].failures }
+                if o.duration == nil { o.duration = outcomes[i].duration }
+                outcomes[i] = o
+            } else { outcomes.append(o) }
             return o
         }
         // XCTest failure: `/path/F.swift:12: error: -[Mod.Class testX] : message`
@@ -59,10 +65,13 @@ public struct TestResultParser: Sendable {
     }
 
     static func xctest(_ line: String) -> TestOutcome? {
-        guard let start = line.range(of: "Test Case '") else { return nil }
+        // xcodebuild's own summary of a run (B7-F14; black-box, Xcode 27):
+        // `Test case 'Class.method()' failed on 'My Mac - App (123)' (0.196 seconds)`.
+        guard let start = line.range(of: "Test Case '") ?? line.range(of: "Test case '") else { return nil }
         let rest = line[start.upperBound...]
         guard let end = rest.range(of: "' ") else { return nil }
-        let id = String(rest[..<end.lowerBound])
+        var id = String(rest[..<end.lowerBound])
+        if id.hasSuffix("()"), !id.hasPrefix("-[") { id.removeLast(2) }
         let verdict = rest[end.upperBound...]
         let status: TestOutcome.Status
         if verdict.hasPrefix("passed") { status = .passed }
@@ -214,6 +223,7 @@ public struct TestRunner: Sendable {
                 var parser = TestResultParser()
                 var lines = LineBuffer()
                 let pipe: SpawnPipe
+                let exited = ProcessExit(of: p)
                 do {
                     pipe = try SpawnPipe(childReads: false)
                     p.standardOutput = pipe.childEnd
@@ -225,14 +235,30 @@ public struct TestRunner: Sendable {
                     return c.resume(returning: (-1, []))
                 }
                 let fh = pipe.fileHandleForReading
+                // The result bundle's path: the line after its header.
+                var bundle: String?, afterHeader = false
+                func take(_ l: String) {
+                    onLine(l)
+                    parser.feed(l)
+                    if afterHeader { bundle = l.trimmingCharacters(in: .whitespaces) }
+                    afterHeader = l == TestResultBundleFailures.pathHeader
+                }
                 while true {
                     let d = fh.availableData
                     if d.isEmpty { break }
-                    for l in lines.append(d) { onLine(l); parser.feed(l) }
+                    for l in lines.append(d) { take(l) }
                 }
-                if let l = lines.flush() { onLine(l); parser.feed(l) }
-                p.waitUntilExit()
-                c.resume(returning: (p.terminationStatus, parser.outcomes))
+                if let l = lines.flush() { take(l) }
+                exited.wait()
+                var outcomes = parser.outcomes
+                // xcodebuild's own summary names a failed test without its
+                // message: the result bundle has it (B7-F14, bug 2).
+                if case .package = request.container {} else if let bundle,
+                   outcomes.contains(where: { $0.status == .failed && $0.failures.isEmpty }),
+                   let failures = TestResultBundleFailures.read(bundle: bundle) {
+                    outcomes = TestResultBundleFailures.fill(outcomes, from: failures)
+                }
+                c.resume(returning: (p.terminationStatus, outcomes))
             }.start()
         }
     }
@@ -248,9 +274,10 @@ public struct TestRunner: Sendable {
         guard let out = try? SpawnPipe(childReads: false) else { return nil }
         p.standardOutput = out.childEnd
         p.standardError = FileHandle.nullDevice
+        let exited = ProcessExit(of: p)
         guard (try? p.runWithSignalsUnblocked(closingChildEndsOf: out)) != nil else { return nil }
         let text = String(decoding: out.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
-        p.waitUntilExit()
+        exited.wait()
         let path = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard p.terminationStatus == 0, !path.isEmpty else { return nil }
         return FileManager.default.contents(atPath: path)

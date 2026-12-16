@@ -130,7 +130,7 @@ private let ycodeDir = URL(fileURLWithPath: #filePath).deletingLastPathComponent
         // opens the Issue navigator.
         let cap = wc.issueCapsule
         cap.errors = 0; cap.warnings = 2
-        #expect(cap.buttons.map { $0.accessibilityTitle() ?? "" } == ["Errors", "Issues", "Test Failures"])
+        #expect(cap.buttons.map { $0.accessibilityTitle() ?? "" } == ["Errors", "Issues", "Failed Tests"])
         #expect(cap.buttons.map(\.isHidden) == [true, false, true] && cap.buttons[1].title == "2")
         wc.navigator.select(0)
         cap.buttons[1].performClick(nil)

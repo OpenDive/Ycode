@@ -4,6 +4,7 @@ import Testing
 @testable import YcodeDeviceModel
 @testable import YcodeIDECore
 import YcodeSimControl
+import YcodeSubprocess
 @testable import YcodeUI
 
 /// The macOS hub and devices `ycrun` booted (`specs/ide/ycrun.md` §11): a
@@ -42,18 +43,20 @@ import YcodeSimControl
     }
 
     /// A process standing in for the launcher ycrun started (its pid in the pid file).
-    func startLauncher() throws -> Process {
+    /// Its exit is waited for without the run loop (`ProcessExit`).
+    func startLauncher() throws -> (Process, ProcessExit) {
         let p = Process()
         p.executableURL = URL(fileURLWithPath: "/bin/sleep")
         p.arguments = ["300"]
+        let exited = ProcessExit(of: p)
         try p.run()
-        return p
+        return (p, exited)
     }
 
     @Test func aDeviceYcrunBootedIsRunningAndShutDownSendsSIGTERMToItsPid() async throws {
         let t = TestDefaults("hub-ycrun")
         let (root, settings) = try makeHost("stop")
-        let launcher = try startLauncher()
+        let (launcher, launcherExit) = try startLauncher()
         defer {
             if launcher.isRunning { kill(launcher.processIdentifier, SIGKILL) }
             t.remove()
@@ -85,7 +88,7 @@ import YcodeSimControl
         #expect(hub.canShutDown(booted))
         // Shut Down: SIGTERM to the launcher, the pid file removed, the row shut down.
         await hub.shutDown(booted)?.value
-        launcher.waitUntilExit()
+        try #require(launcherExit.wait(timeout: 30), "the launcher got its SIGTERM")
         #expect(launcher.terminationReason == .uncaughtSignal && launcher.terminationStatus == SIGTERM)
         #expect(!FileManager.default.fileExists(atPath: pidFile))
         #expect(hub.simulators.first { $0.identifier == row.identifier }?.state == "Shutdown")

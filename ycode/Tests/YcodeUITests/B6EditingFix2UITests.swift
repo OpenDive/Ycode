@@ -7,6 +7,7 @@ import YcodeDebug
 @testable import YcodeIDECore
 import YcodeProject
 @testable import YcodeUI
+import YcodeSubprocess
 import YcodeWorkspace
 
 /// B6-EDITING, beta 6 fix round 2: the destination chooser opens on the
@@ -159,8 +160,9 @@ import YcodeWorkspace
         let cc = Process()
         cc.executableURL = URL(fileURLWithPath: "/usr/bin/xcrun")
         cc.arguments = ["clang", "-g", "-O0", "-o", exe, src.path]
+        let ccExit = ProcessExit(of: cc)
         try cc.run()
-        cc.waitUntilExit()
+        ccExit.wait()
         try #require(cc.terminationStatus == 0)
         _ = NSApplication.shared
         let session = WorkspaceSession(model: try WorkspaceModel(url: dir))

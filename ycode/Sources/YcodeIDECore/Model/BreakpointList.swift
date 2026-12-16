@@ -63,6 +63,17 @@ public struct BreakpointList: Equatable, Sendable {
         userDataFolder(container: container, isPackage: isPackage, user: user).appendingPathComponent("ycode-breakpoints.json")
     }
 
+    /// The shared breakpoint file (Share Breakpoints, P-125):
+    /// `<container>/xcshareddata/xcdebugger/Breakpoints_v2.xcbkptlist`, under
+    /// `.swiftpm/xcode/` for a package. The folder is the shared counterpart
+    /// of `xcuserdata` (as `xcshareddata/xcschemes` is for schemes); its
+    /// breakpoint file name is an open best-evidence value
+    /// (`docs/beta7/b7-debug-bkpt.md`).
+    public static func sharedFileURL(container: URL, isPackage: Bool) -> URL {
+        (isPackage ? container.appendingPathComponent(".swiftpm/xcode") : container)
+            .appendingPathComponent("xcshareddata/xcdebugger/Breakpoints_v2.xcbkptlist")
+    }
+
     static func userDataFolder(container: URL, isPackage: Bool, user: String) -> URL {
         (isPackage ? container.appendingPathComponent(".swiftpm/xcode") : container)
             .appendingPathComponent("xcuserdata/\(user).xcuserdatad")
@@ -194,11 +205,15 @@ public struct BreakpointExtras: Codable, Equatable, Sendable {
     }
     public struct LineOptions: Codable, Equatable, Sendable {
         public var condition: String?
+        /// The editor's Name field (P-126).
+        public var name: String?
         /// `{"log": text}`, `{"command": text}` or `{"sound": name}`.
         public var actions: [[String: String]]?
     }
     public var symbolic: [Symbolic]?
     public var exceptionFilters: [String]?
+    /// Exception filters switched off (Disable Breakpoints, P-125).
+    public var disabledExceptionFilters: [String]?
     public var lineOptions: [String: LineOptions]?
     /// false when breakpoints are deactivated (⌘Y).
     public var active: Bool?
@@ -214,13 +229,19 @@ public struct BreakpointExtras: Codable, Equatable, Sendable {
 public final class BreakpointPersistence {
     /// The `Breakpoints_v2.xcbkptlist` file this workspace's breakpoints use.
     public let fileURL: URL
+    /// The shared file (Share Breakpoints): its line breakpoints load with
+    /// `isShared` set.
+    public let sharedFileURL: URL
     /// Ycode's `ycode-breakpoints.json` beside it (see `BreakpointList.extrasURL`).
     public let extrasURL: URL
     /// The folder breakpoint file paths are relative to.
     public let base: URL
     private var list: BreakpointList
-    /// "file:line:column" → the proxy uuid in the file.
+    private var sharedList: BreakpointList
+    /// "file:line:column" → the proxy uuid in the file (the per-user and
+    /// the shared one).
     private var uuids: [String: String] = [:]
+    private var sharedUUIDs: [String: String] = [:]
     /// What the files hold now, to rewrite only on a change.
     private var saved: BreakpointStore
     var landmark: (String, Int) -> String? = { file, line in
@@ -233,7 +254,9 @@ public final class BreakpointPersistence {
         fileURL = BreakpointList.fileURL(container: container, isPackage: isPackage, user: user)
         extrasURL = BreakpointList.extrasURL(container: container, isPackage: isPackage, user: user)
         base = BreakpointList.baseFolder(container: container, isPackage: isPackage)
+        sharedFileURL = BreakpointList.sharedFileURL(container: container, isPackage: isPackage)
         list = (try? String(contentsOf: fileURL, encoding: .utf8)).flatMap { try? BreakpointList(text: $0) } ?? BreakpointList()
+        sharedList = (try? String(contentsOf: sharedFileURL, encoding: .utf8)).flatMap { try? BreakpointList(text: $0) } ?? BreakpointList()
         saved = BreakpointStore()
         saved = load()
     }
@@ -243,9 +266,13 @@ public final class BreakpointPersistence {
         var store = BreakpointStore()
         let extras = (try? Data(contentsOf: extrasURL)).flatMap { try? JSONDecoder().decode(BreakpointExtras.self, from: $0) } ?? BreakpointExtras()
         uuids = [:]
-        for e in list.entries(base: base) {
+        sharedUUIDs = [:]
+        let entries = list.entries(base: base).map { ($0, false) } + sharedList.entries(base: base).map { ($0, true) }
+        for (e, shared) in entries {
             var b = e.breakpoint
+            b.isShared = shared
             if let o = extras.lineOptions?[e.uuid] {
+                b.name = o.name ?? ""
                 b.condition = o.condition ?? ""
                 b.actions = (o.actions ?? []).compactMap { a in
                     if let t = a["log"] { return .log(t) }
@@ -255,10 +282,11 @@ public final class BreakpointPersistence {
                 }
             }
             store.insert(b)
-            uuids[BreakpointList.key(b)] = e.uuid
+            if shared { sharedUUIDs[BreakpointList.key(b)] = e.uuid } else { uuids[BreakpointList.key(b)] = e.uuid }
         }
         store.symbolic = (extras.symbolic ?? []).map { .init(name: $0.name, condition: $0.condition ?? "", isEnabled: $0.enabled ?? true) }
         store.exceptionFilters = extras.exceptionFilters ?? []
+        store.disabledExceptionFilters = Set(extras.disabledExceptionFilters ?? [])
         store.isActive = extras.active ?? true
         return store
     }
@@ -269,22 +297,26 @@ public final class BreakpointPersistence {
     public func save(_ store: BreakpointStore) -> Bool {
         guard store != saved else { return false }
         let fm = FileManager.default
-        list.update(store.all, base: base, uuids: &uuids, landmark: landmark)
-        let text = list.text
+        let mine = store.all.filter { !$0.isShared }, shared = store.all.filter(\.isShared)
+        list.update(mine, base: base, uuids: &uuids, landmark: landmark)
+        sharedList.update(shared, base: base, uuids: &sharedUUIDs, landmark: landmark)
         // No file for a set without line breakpoints until one exists.
-        if (try? String(contentsOf: fileURL, encoding: .utf8)) != text, !store.all.isEmpty || fm.fileExists(atPath: fileURL.path) {
-            try? fm.createDirectory(at: fileURL.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try? text.write(to: fileURL, atomically: true, encoding: .utf8)
+        for (url, text, any) in [(fileURL, list.text, !mine.isEmpty), (sharedFileURL, sharedList.text, !shared.isEmpty)]
+        where (try? String(contentsOf: url, encoding: .utf8)) != text && (any || fm.fileExists(atPath: url.path)) {
+            try? fm.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try? text.write(to: url, atomically: true, encoding: .utf8)
         }
         var extras = BreakpointExtras()
         if !store.symbolic.isEmpty {
             extras.symbolic = store.symbolic.map { .init(name: $0.name, condition: $0.condition.isEmpty ? nil : $0.condition, enabled: $0.isEnabled ? nil : false) }
         }
         if !store.exceptionFilters.isEmpty { extras.exceptionFilters = store.exceptionFilters }
+        if !store.disabledExceptionFilters.isEmpty { extras.disabledExceptionFilters = store.disabledExceptionFilters.sorted() }
         var options: [String: BreakpointExtras.LineOptions] = [:]
-        for b in store.all where !b.condition.isEmpty || !b.actions.isEmpty {
-            guard let uuid = uuids[BreakpointList.key(b)] else { continue }
-            options[uuid] = .init(condition: b.condition.isEmpty ? nil : b.condition, actions: b.actions.isEmpty ? nil : b.actions.map {
+        for b in store.all where !b.condition.isEmpty || !b.actions.isEmpty || !b.name.isEmpty {
+            guard let uuid = (b.isShared ? sharedUUIDs : uuids)[BreakpointList.key(b)] else { continue }
+            options[uuid] = .init(condition: b.condition.isEmpty ? nil : b.condition, name: b.name.isEmpty ? nil : b.name,
+                                  actions: b.actions.isEmpty ? nil : b.actions.map {
                 switch $0 {
                 case .log(let t): ["log": t]
                 case .debuggerCommand(let t): ["command": t]

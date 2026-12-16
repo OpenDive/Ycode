@@ -1,6 +1,7 @@
 import AppKit
 import Foundation
 import Testing
+import YcodeSubprocess
 @testable import YcodeIDECore
 @testable import YcodeUI
 
@@ -28,8 +29,9 @@ func makeArchive(in dir: URL, name: String, app: String?, version: String, build
             p.executableURL = URL(fileURLWithPath: "/usr/bin/xcrun")
             p.arguments = args
             p.standardError = FileHandle.nullDevice
+            let pExit = ProcessExit(of: p)
             try p.run()
-            p.waitUntilExit()
+            pExit.wait()
         }
         info["ApplicationProperties"] = ["ApplicationPath": "Applications/\(app).app", "Architectures": ["arm64"],
                                          "CFBundleIdentifier": "com.example.\(app)", "CFBundleShortVersionString": version,

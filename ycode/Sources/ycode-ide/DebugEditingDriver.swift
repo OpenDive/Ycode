@@ -143,7 +143,7 @@ enum DebugEditingDriver {
         await shot(prefix, "1-editor", w)
         await type(into: "breakpoint condition", "i == 3")
         await shot(prefix, "1-editor-condition", w)
-        await ShellDriver.click("breakpoint editor done")
+        OpenViewsAutomation.press(.escape)   // P-126: the popover has no Done button
         w.perform(.showBreakpointNavigator)
         await shot(prefix, "1-conditional-breakpoint", w)
         let stopped = await runAndWait(w, paused: true)
@@ -163,7 +163,7 @@ enum DebugEditingDriver {
         await type(into: "breakpoint action text 0", "i is @i@, total @stats.total@ (hit %H)")
         await ShellDriver.click("breakpoint auto continue")
         await shot(prefix, "2-editor-log-action", w)
-        await ShellDriver.click("breakpoint editor done")
+        OpenViewsAutomation.press(.escape)   // P-126: the popover has no Done button
         w.isDebugAreaShown = true
         w.perform(.clearConsole)
         let ended = await runAndWait(w, paused: false)
@@ -184,7 +184,7 @@ enum DebugEditingDriver {
         if d.editorSymbol != "report" { await type(into: "breakpoint symbol", "report", replacing: true) }
         await type(into: "breakpoint condition", "value == 4")
         await shot(prefix, "3-symbolic-editor", w)
-        await ShellDriver.click("breakpoint editor done")
+        OpenViewsAutomation.press(.escape)   // P-126: the popover has no Done button
         await shot(prefix, "3-symbolic-navigator", w)
         let symbolic = await runAndWait(w, paused: true)
         say("debug2: symbolic stopped=\(symbolic) frame=\(d.frames.first?.name ?? "-") value=\(value(w, "value") ?? "-")")
@@ -217,7 +217,10 @@ enum DebugEditingDriver {
         say("debug2: watch run paused=\(paused) rows=\(d.variableRows.map(\.text))")
         await rightClick(target: "variable i")
         await shot(prefix, "5-variable-menu", w)
-        await ShellDriver.clickText("Watch \"i\"", inPopup: true)
+        // The menu's Watch Variable ▸ sets a watchpoint (P-129); the "i"
+        // watch expression is added through the model.
+        OpenViewsAutomation.press(.escape)
+        if let r = d.variableRows.first(where: { $0.name == "i" && !$0.isWatch }) { d.watch(r) }
         await rightClick(target: "variable i")
         await ShellDriver.clickText("Add Expression…", inPopup: true)
         _ = await wait(5) { ShellDriver.frame("new expression") != nil }
@@ -259,8 +262,9 @@ enum DebugEditingDriver {
         say("debug2: after continue watches=\(d.variableRows.filter(\.isWatch).map(\.text))")
         await shot(prefix, "5-watch-after-continue", w)
         // View Memory of "stats".
-        await rightClick(target: "variable stats")
-        await ShellDriver.clickText("View Memory of \"stats\"", inPopup: true)
+        // View Memory is in Debug ▸ Debug Workflow (the variables menu no
+        // longer carries it, P-129).
+        if let r = d.variableRows.first(where: { $0.name == "stats" && !$0.isWatch }) { d.viewMemory(of: r) }
         _ = await wait(10) { d.memoryBrowser?.block != nil || d.memoryBrowser?.message != nil }
         say("debug2: memory first line=\(d.memoryBrowser?.lines.first.map { "\($0.address) \($0.hex)" } ?? d.memoryBrowser?.message ?? "-")")
         await shot(prefix, "5-memory", w)

@@ -110,13 +110,17 @@ import YcodeLanguage
         #expect(IssueSummary(s.displayedIssues).errors == 0)
 
         // The same server does answer for a Swift source: the fake is live.
+        // (Errors from opening show once a second check confirms them, B7-F15.)
+        let saved = LanguageService.lateRecheckDelay
+        LanguageService.lateRecheckDelay = .milliseconds(200)
+        defer { LanguageService.lateRecheckDelay = saved }
         language.open(p.swift, text: "print(1)\n")
         var waited = 0
-        while language.liveIssues.isEmpty, waited < 100 {
+        while IssueSummary(s.displayedIssues).errors == 0, waited < 250 {
             try await Task.sleep(for: .milliseconds(20))
             waited += 1
         }
-        #expect(server.documentNotifications == ["textDocument/didOpen \(p.swift.absoluteString)"])
+        #expect(Set(server.documentNotifications).isSubset(of: ["textDocument/didOpen \(p.swift.absoluteString)", "textDocument/didChange \(p.swift.absoluteString)"]))
         #expect(IssueSummary(s.displayedIssues).errors == 1)
         #expect(s.displayedIssues.allSatisfy { $0.location?.file.hasSuffix("main.swift") == true })
         await language.stop()

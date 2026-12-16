@@ -1,5 +1,6 @@
 import Foundation
 import SwiftUI
+import YcodeIDECore
 import YcodeIDEShell
 #if os(Linux)
 import OVPlatform
@@ -24,11 +25,20 @@ enum DebugGutter {
         }
     }
 
-    /// The gutter's part of a line in window points: what the breakpoint
-    /// editor's arrow points at.
+    /// What the breakpoint editor's arrow points at, in window points: the
+    /// centre of the line's breakpoint marker (P-126, §8,
+    /// `BreakpointEditorLayout.anchor`).
     static func anchor(_ c: SourceEditorController, line: Int) -> CGRect {
-        CGRect(x: c.windowOrigin.x, y: c.windowOrigin.y + c.lineTop(line - 1) - c.top, width: c.gutterWidth - 4, height: c.lineHeight)
+        BreakpointEditorLayout.anchor(markerMidX: Double(c.windowOrigin.x + markerMidX(numberRight: c.numberRight)),
+                                      lineTop: Double(c.windowOrigin.y + c.lineTop(line - 1) - c.top), lineHeight: Double(c.lineHeight))
     }
+
+    /// The marker's left edge and its centre, from the editor's left edge.
+    static let markerMinX: CGFloat = 2
+    static func markerMidX(numberRight: CGFloat) -> CGFloat { (markerMinX + arrowTipX(numberRight: numberRight)) / 2 }
+
+    /// The breakpoint tag's tip, from the editor's left edge.
+    static func arrowTipX(numberRight: CGFloat) -> CGFloat { numberRight + 7 }
 
     /// The pointer over the editor: the breakpoint under it in the gutter
     /// (its context menu replaces the editor's).
@@ -55,7 +65,7 @@ enum DebugGutter {
     static func drawBreakpoint(_ ctx: inout GraphicsContext, _ m: EditorDebugMarks, line: Int, top: CGFloat, lineHeight: CGFloat,
                                numberRight: CGFloat) -> Bool {
         guard let b = m.breakpoints[line] else { return false }
-        let r = CGRect(x: 2, y: top + 1, width: numberRight + 7 - 2, height: lineHeight - 2)
+        let r = CGRect(x: markerMinX, y: top + 1, width: arrowTipX(numberRight: numberRight) - markerMinX, height: lineHeight - 2)
         var p = Path()
         p.move(to: CGPoint(x: r.minX, y: r.minY))
         p.addLine(to: CGPoint(x: r.maxX - 6, y: r.minY))
@@ -68,11 +78,18 @@ enum DebugGutter {
         return true
     }
 
-    /// The stopped (or selected frame's) line: a green band across the text.
+    /// The stopped (or selected frame's) line (P-127, §8): an 18-point band
+    /// (dark #263D28, light #E5F8E5) from the gutter's right edge to the
+    /// annotation.
     static func drawStoppedLine(_ ctx: inout GraphicsContext, _ m: EditorDebugMarks, lines: Range<Int>, top: (Int) -> CGFloat,
                                 lineHeight: CGFloat, width: CGFloat) {
         guard let pc = m.pcLine, lines.contains(pc - 1) else { return }
-        ctx.fill(Path(CGRect(x: 0, y: top(pc - 1), width: width, height: lineHeight)), with: .color(DebugColors.pcLine.opacity(0.25)))
+        let dark = Self.isDark(ctx)
+        let h = CGFloat(DebugAreaLook.pcBandHeight)
+        var end = width
+        if let text = m.annotation { end = annotationBox(&ctx, text: text, top: top(pc - 1), lineHeight: lineHeight, width: width, dark: dark).minX }
+        ctx.fill(Path(CGRect(x: 0, y: top(pc - 1) + (lineHeight - h) / 2, width: max(0, end), height: h)),
+                 with: .color(color(DebugAreaLook.pcBand(dark: dark))))
     }
 
     /// The stopped line's mark at the gutter's left edge.
@@ -81,15 +98,49 @@ enum DebugGutter {
         ctx.fill(Path(CGRect(x: 0, y: top, width: 3, height: lineHeight)), with: .color(DebugColors.pcLine.opacity(0.9)))
     }
 
-    /// "Thread 1: breakpoint 1.1 (1)" in a green box at the line's end.
+    /// "Thread 1: breakpoint 1.1 (1)" in full at the line's end (§8): dark
+    /// #305833 with text #E8F9E8, light #BCEABC, a green "≡" handle
+    /// (15 × 15) at its left.
     static func drawAnnotation(_ ctx: inout GraphicsContext, _ m: EditorDebugMarks, lines: Range<Int>, top: (Int) -> CGFloat,
                                lineHeight: CGFloat, width: CGFloat) {
         guard let pc = m.pcLine, let text = m.annotation, lines.contains(pc - 1) else { return }
-        let label = ctx.resolve(Text(verbatim: text).font(.system(size: 11, weight: .medium)).foregroundStyle(Color.white))
-        let size = label.measure(in: CGSize(width: width * 0.6, height: lineHeight))
-        let w = min(size.width, width * 0.6) + 12
-        let box = CGRect(x: max(width - w - 14, 200), y: top(pc - 1) + 0.5, width: w, height: lineHeight - 1)
-        ctx.fill(Path(roundedRect: box, cornerRadius: 3), with: .color(DebugColors.pcLine.opacity(0.85)))
-        ctx.draw(label, in: CGRect(x: box.minX + 6, y: box.minY + (box.height - size.height) / 2, width: w - 12, height: size.height))
+        let dark = Self.isDark(ctx)
+        let box = annotationBox(&ctx, text: text, top: top(pc - 1), lineHeight: lineHeight, width: width, dark: dark)
+        let label = ctx.resolve(Self.label(text, dark: dark))
+        let size = label.measure(in: CGSize(width: 10_000, height: lineHeight))
+        ctx.fill(Path(roundedRect: box, cornerRadius: 3), with: .color(color(DebugAreaLook.stopFill(dark: dark))))
+        let hs = CGFloat(DebugAreaLook.stopHandleSize)
+        drawHandle(&ctx, in: CGRect(x: box.minX + 2, y: box.midY - hs / 2, width: hs, height: hs))
+        let x = box.minX + hs + CGFloat(DebugAreaLook.stopTextInset)
+        ctx.draw(label, in: CGRect(x: x, y: box.minY + (box.height - size.height) / 2, width: size.width, height: size.height))
     }
+
+    /// The annotation's box on its line, as both drawings place it.
+    static func annotationBox(_ ctx: inout GraphicsContext, text: String, top: CGFloat, lineHeight: CGFloat, width: CGFloat, dark: Bool) -> CGRect {
+        let size = ctx.resolve(label(text, dark: dark)).measure(in: CGSize(width: 10_000, height: lineHeight))
+        let w = CGFloat(DebugAreaLook.stopLabelWidth(textWidth: Double(size.width.rounded(.up))))
+        // P-127: in full, ending before the text area's right end (`DebugAreaLook`).
+        let x = DebugAreaLook.stopLabelX(lineMinX: 0, lineMaxX: Double(width), rightEdge: nil, width: Double(w))
+        let h = CGFloat(DebugAreaLook.pcBandHeight)
+        return CGRect(x: CGFloat(x), y: top + (lineHeight - h) / 2, width: w, height: h)
+    }
+
+    static func label(_ text: String, dark: Bool) -> Text {
+        Text(verbatim: text).font(.system(size: 11, weight: .medium)).foregroundStyle(color(DebugAreaLook.stopText(dark: dark)))
+    }
+
+    /// Three short green lines ("≡").
+    static func drawHandle(_ ctx: inout GraphicsContext, in r: CGRect) {
+        let w = r.width * 0.6
+        for i in -1...1 {
+            let bar = CGRect(x: r.midX - w / 2, y: r.midY + CGFloat(i) * 3.5 - 0.75, width: w, height: 1.5)
+            ctx.fill(Path(roundedRect: bar, cornerRadius: 0.75), with: .color(color(DebugAreaLook.stopHandleGreen)))
+        }
+    }
+
+    static func color(_ c: ThemeColor) -> Color {
+        Color(.sRGB, red: Double(c.red) / 255, green: Double(c.green) / 255, blue: Double(c.blue) / 255)
+    }
+
+    static func isDark(_ ctx: GraphicsContext) -> Bool { ctx.environment.colorScheme == .dark }
 }

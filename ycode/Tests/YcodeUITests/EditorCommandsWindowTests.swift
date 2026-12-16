@@ -306,8 +306,11 @@ private func git(_ dir: URL, _ args: String...) throws -> String {
         await e.sourceChangesIdle()
         #expect(e.sourceChanges.first == SourceChangeRegion(kind: .deleted, firstLine: 2, lineCount: 0, staged: false))
 
-        // Clicking a bar opens Code Review, inline, on that region.
+        // Clicking a bar opens its menu (P-135); Show Change opens Code
+        // Review, inline, on that region.
         e.gutter.onChangeClick?(2)
+        #expect(wc.popUpChangeBarMenu(line: 2, in: e)?.items.map(\.title) == ["Show Change", "Stage Change", "Discard Change"])
+        wc.performChangeBarAction(.show, line: 2, in: e)
         #expect(e.isShowingInlineComparison && e.comparisonStyle == .inline)
         #expect(e.currentReviewChange.map { e.reviewChanges[$0].newStart } == 2)
 

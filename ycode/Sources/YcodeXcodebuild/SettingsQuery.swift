@@ -216,10 +216,11 @@ public struct SwiftBuildSettingsProvider: SettingsProvider {
         let out = try SpawnPipe(childReads: false), err = try SpawnPipe(childReads: false)
         p.standardOutput = out.childEnd
         p.standardError = err.childEnd
+        let exited = ProcessExit(of: p)
         try p.runWithSignalsUnblocked(closingChildEndsOf: out, err)
         let data = out.fileHandleForReading.readDataToEndOfFile()
         let errData = err.fileHandleForReading.readDataToEndOfFile()
-        p.waitUntilExit()
+        exited.wait()
         guard p.terminationStatus == 0,
               let reply = try JSONSerialization.jsonObject(with: data) as? [String: Any],
               let list = reply["settings"] as? [[String: String]] else {

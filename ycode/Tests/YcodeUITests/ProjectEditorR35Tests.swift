@@ -89,7 +89,8 @@ import YcodeProject
         #expect(pe.configPopUp.isHidden)
         #expect(pe.sectionViews["Run Build Tool Plug-ins"] != nil)
         pe.select(tab: .buildSettings)
-        #expect(!pe.configPopUp.isHidden)
+        // P-102: no tab shows the configuration pop-up.
+        #expect(pe.configPopUp.isHidden)
     }
 
     @Test func infoContainersExpand() throws {
@@ -161,7 +162,7 @@ import YcodeProject
         pe.select(tab: .buildRules)
         let scope = try #require(all(pe.content).compactMap { $0 as? NSSegmentedControl }.first { $0.identifier?.rawValue == "buildRuleScope" })
         #expect((0..<scope.segmentCount).map { scope.label(forSegment: $0) } == ["All", "Custom"])
-        #expect(pe.sectionViews["Alpha"] != nil)
+        #expect(pe.ruleCards["Alpha"] != nil)
         #expect(all(pe.content).contains { ($0 as? NSButton)?.title == "Copy to Target" })
         let id = try #require(pe.addBuildRule())
         let w1 = try #require(written)
@@ -176,7 +177,7 @@ import YcodeProject
         #expect(pe.model.ruleSections(target: "App").map(\.title) == ["Alpha"] && pe.model.proj[id] == nil)
         pe.tabFilters["buildRules"] = "zzz"
         pe.select(tab: .buildRules)
-        #expect(pe.sectionViews["Alpha"] == nil)
+        #expect(pe.ruleCards["Alpha"] == nil)
     }
 
     @Test func projectInfoControls() throws {
@@ -210,7 +211,8 @@ import YcodeProject
         // Localizations.
         let locs = try #require(pe.tables["Localizations"])
         #expect(locs.columns == ["Localization", "Default", "Resources"])
-        #expect(locs.texts == [["English (Development Language)", "Default", "0 Files Localized"], ["German", "", "0 Files Localized"]])
+        // P-106: Base, then the regions; the development region checked.
+        #expect(locs.texts == [["Base", "", "0 Files Localized"], ["English", "\u{2713}", "0 Files Localized"], ["German", "", "0 Files Localized"]])
         pe.addLocalization("fr")
         #expect(pe.model.localizationRows.map(\.code) == ["en", "de", "fr"])
         pe.setDevelopmentRegion("de")

@@ -432,7 +432,9 @@ package protocol PopupPresenting: AnyObject {
     /// pop-up that does not fit below it in the window opens above it, one
     /// beside it (a submenu) moves to its other side (`PopupPlacement`).
     /// Returns a handle that dismisses it.
-    func presentPopup(content: AnyView, origin: CGPoint, anchor: CGRect?, minWidth: CGFloat, chrome: PopupChrome,
+    /// `upward`: `origin` is where the pop-up's bottom-leading corner goes
+    /// (a menu opening above `anchor`; below it when there is no room).
+    func presentPopup(content: AnyView, origin: CGPoint, anchor: CGRect?, minWidth: CGFloat, chrome: PopupChrome, upward: Bool,
                       fallbackKeys: ((KeyEvent) -> Bool)?, onDismiss: @escaping () -> Void) -> PopupHandle?
     /// Closes the pop-ups this window presented (P-212: a submenu, when the
     /// pointer rests on another row of its menu).
@@ -448,6 +450,13 @@ package protocol PopupPresenting: AnyObject {
 package enum PopupChrome { case menu, plain }
 
 extension PopupPresenting {
+    /// A pop-up below (or beside) its anchor.
+    package func presentPopup(content: AnyView, origin: CGPoint, anchor: CGRect?, minWidth: CGFloat, chrome: PopupChrome,
+                              fallbackKeys: ((KeyEvent) -> Bool)?, onDismiss: @escaping () -> Void) -> PopupHandle? {
+        presentPopup(content: content, origin: origin, anchor: anchor, minWidth: minWidth, chrome: chrome, upward: false,
+                     fallbackKeys: fallbackKeys, onDismiss: onDismiss)
+    }
+
     package func dismissChildPopups() {}
 
     package func presentPopover(content: AnyView, anchor: CGRect, edge: Edge?, geometry: PopoverGeometry,

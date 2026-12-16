@@ -34,6 +34,7 @@ private let ycodeDir = URL(fileURLWithPath: #filePath).deletingLastPathComponent
         let nav = wc.navigator
         nav.select(1)
         nav.setSourceControlRoots(tree)
+        nav.outline.expandItem(repo)   // B7-F14: the Repositories navigator opens collapsed
         nav.outline.expandItem(repo.children[1])
         nav.outline.expandItem(repo.children[3])
         let out = ycodeDir.appendingPathComponent(".build-ide/b3-shots")

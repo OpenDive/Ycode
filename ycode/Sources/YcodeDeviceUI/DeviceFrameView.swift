@@ -166,6 +166,7 @@ public final class DeviceFrameView: NSView {
         let shadeMask = CAShapeLayer()
         shadeMask.path = Self.path(screenRect, radii: g.screenRadii.scaled(by: s))
         shadeLayer.mask = g.shadedArea == nil ? nil : shadeMask
+        layoutTVRemote(scale: s)
         CATransaction.commit()
     }
 
@@ -228,6 +229,7 @@ public final class DeviceFrameView: NSView {
     public override func hitTest(_ point: NSPoint) -> NSView? {
         guard let sup = superview else { return nil }
         let local = convert(point, from: sup)
+        if let v = tvRemoteHit(local) { return v }
         let d = CGPoint(x: local.x / max(scale, 0.01), y: local.y / max(scale, 0.01))
         if geometry.screen.contains(d) { return screen.hitTest(local) ?? screen }
         if geometry.button(at: d) != nil || geometry.body.contains(d) { return self }

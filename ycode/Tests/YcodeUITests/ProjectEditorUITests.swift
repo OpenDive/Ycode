@@ -83,22 +83,24 @@ import YcodeProject
         #expect(!pe.settingsLines.contains(.setting("PRODUCT_NAME")))
         pe.collapsedSettingSections = []
 
-        // Levels: Setting | Resolved | target | project | platform default.
+        // Levels: Setting | Resolved | target | project (P-101: no platform default).
         pe.filter = .all
         pe.search = "SWIFT_OPTIMIZATION_LEVEL"
         pe.settingsView = .levels
-        #expect(pe.settingsTable.tableColumns.map(\.title) == ["Setting", "Resolved", "App", "App", "iOS Default"])
+        #expect(Array(pe.settingsTable.tableColumns.map(\.title).prefix(4)) == ["Setting", "Resolved", "App", "App"]
+                && pe.settingsTable.tableColumns.last?.title.hasSuffix("Default") == true)
         let opt = try #require(pe.settingsLines.firstIndex(of: .setting("SWIFT_OPTIMIZATION_LEVEL")))
         #expect(pe.hasMultipleValues("SWIFT_OPTIMIZATION_LEVEL"))
         #expect(pe.settingsCellText(row: opt, column: "resolved") == ProjectEditorModel.multipleValues)
         pe.expandedSettings = ["SWIFT_OPTIMIZATION_LEVEL"]
         #expect(pe.settingsLines.contains(.configuration(setting: "SWIFT_OPTIMIZATION_LEVEL", name: "Debug")))
         let dbg = try #require(pe.settingsLines.firstIndex(of: .configuration(setting: "SWIFT_OPTIMIZATION_LEVEL", name: "Release")))
-        #expect(pe.settingsCellText(row: dbg, column: "resolved") == "-O")
-        // The providing level's cell is outlined.
+        // P-101: title-cased values.
+        #expect(pe.settingsCellText(row: dbg, column: "resolved") == "Optimize for Speed [-O]")
+        // The winning level's cell is tinted green, not outlined (B7-F14-SETTINGS item 2).
         let projectCol = try #require(pe.settingsTable.tableColumns.first { $0.identifier.rawValue == "project" })
-        let outlined = pe.tableView(pe.settingsTable, viewFor: projectCol, row: dbg) as? NSTextField
-        #expect(outlined?.layer?.borderWidth == 1)
+        let winner = pe.tableView(pe.settingsTable, viewFor: projectCol, row: dbg) as? NSTextField
+        #expect(winner?.layer?.borderWidth ?? 0 == 0 && winner?.layer?.backgroundColor != nil)
     }
 
     @Test func signingScopeWritesOneConfiguration() throws {
@@ -128,14 +130,23 @@ import YcodeProject
         let lib = pe.capabilityLibrary()
         _ = lib.view
         #expect(lib.title == "Capabilities")
-        #expect(lib.items.map(\.rawValue) == lib.items.map(\.rawValue).sorted())
-        #expect(lib.error?.first == "Error Loading Capabilities" && !lib.footer.isHidden)
-        lib.filter = "connections"
-        #expect(lib.items == [.incomingNetwork, .outgoingNetwork])
-        lib.select(.outgoingNetwork)
-        #expect(lib.detailName.stringValue == "Outgoing Connections (Client)" && !lib.detailText.stringValue.isEmpty && lib.detailIcon.image != nil)
+        // P-099: the reference's list for the target's platform, in its
+        // order (workflows-observed.md §5).
+        #expect(lib.items.map(\.name) == CapabilityCatalog.library(platforms: lib.platforms).map(\.name))
+        #expect(lib.items.count > 30 && lib.selected?.name == lib.items.first?.name)
+        #expect(lib.error?.first == "Error Loading Capabilities" && !lib.footerBar.isHidden)
+        #expect(lib.footerHeading.font?.fontDescriptor.symbolicTraits.contains(.bold) == true)
+        #expect(lib.view.frame.size == NSSize(width: 681, height: 504) && lib.table.rowHeight == 48)
+        #expect(lib.searchField.placeholderString == "Capabilities" && !lib.searchField.isBordered)
+        lib.filter = "iCloud"
+        #expect(lib.items.first?.name == "iCloud" && lib.items.allSatisfy { $0.name.contains("iCloud") })
+        lib.select(named: "iCloud")
+        // The capability's badge (B7-F14-SETTINGS item 6) draws over the detail image's place.
+        #expect(lib.detailName.stringValue == "iCloud" && !lib.detailText.stringValue.isEmpty && lib.detailBadge != nil)
+        #expect(lib.detailNote.stringValue == CapabilityCatalog.serviceNote && !lib.detailNote.isHidden)
         lib.setLayout(.grid)
         #expect(lib.layout == .grid && !lib.grid.isHidden)
+        lib.filter = ""
     }
 
     @Test func buildPhaseMenuAndTrash() throws {

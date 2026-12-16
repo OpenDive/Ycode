@@ -8,6 +8,9 @@ again alone. Anything else fails:
 - a failing test that is not on the list is never rerun;
 - a run that ends without a failure list (a crash, a hang guard, a leftover
   child process reported by ProcessAudit) counts as a real failure;
+- a Swift Testing run that started and never wrote its "Test run with N
+  tests" summary ended early, whatever its status, and counts as a real
+  failure;
 - a listed test that also fails alone is a real failure.
 
 Skipped tests (no KVM, no GPU, no simulator runtime, no local corpus) are
@@ -88,6 +91,17 @@ def xctest_failures(log_text):
         suite, name = match.group(1), match.group(2)
         failed[suite + "." + name] = re.escape(suite + "/" + name)
     return failed
+
+
+def unfinished_runs(log_text):
+    """Swift Testing runs that started and never wrote their summary line.
+
+    A test process whose run ends early (its main run loop stopped, an
+    `exit` in the middle of a test) can still end with status 0; only the
+    missing "Test run with N tests" line shows it (docs/beta7/b7-fix-runner.md)."""
+    started = len(re.findall(r"Test run started\.", log_text))
+    finished = len(re.findall(r"Test run with \d+ tests?\b", log_text))
+    return max(0, started - finished)
 
 
 def summary(lines):
@@ -219,6 +233,12 @@ def main():
     if hung:
         summary([title, f"**Failed:** no output for {options.silence_limit} minutes, so the run was stopped. "
                         "The log ends with each test process's stacks."] + skip_lines)
+        return 1
+    unfinished = unfinished_runs(text)
+    if unfinished:
+        summary([title, f"**Failed:** {unfinished} Swift Testing run(s) started and never wrote their "
+                        "\"Test run with N tests\" summary: the run ended early and its remaining tests never ran. "
+                        "Look for a \"RunLoopGuard\" line in the log."] + skip_lines)
         return 1
     if status == 0:
         summary([title, "All tests passed."] + skip_lines)

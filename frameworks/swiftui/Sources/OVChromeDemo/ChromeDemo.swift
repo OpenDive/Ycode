@@ -31,6 +31,10 @@ import SwiftUICore
 //   OV_MENU_BAR=inline        the in-window menu bar instead
 //   OV_COLOR_SCHEME=dark      dark appearance
 //   OV_QUIT_AFTER=<s>         quit after s seconds (external drivers)
+//   OV_HOVER_PROBE=1          beta 7: count the editor's hover callbacks for
+//                             each synthesized move (first move into the
+//                             window, after a menu, after a click, after
+//                             another window), print them, quit
 
 func say(_ s: String) {
     FileHandle.standardOutput.write(Data("[ov-chrome] \(s)\n".utf8))
@@ -101,6 +105,9 @@ struct MainWindowView: View {
                 ToolbarBand(model: model)
                 Divider()
                 EditorColumn()
+                    .onContinuousHover { phase in
+                        if case .active = phase { HoverProbe.count += 1 }
+                    }
             }
             .background(Rectangle().fill(.bar))
             InspectorColumn(model: model)
@@ -276,6 +283,12 @@ struct WizardView: View {
 
 // MARK: - The walk
 
+/// The editor's hover callbacks so far (`OV_HOVER_PROBE`).
+@MainActor
+enum HoverProbe {
+    static var count = 0
+}
+
 @MainActor
 enum ChromeDriver {
     static var started = false
@@ -287,6 +300,7 @@ enum ChromeDriver {
         guard !started else { return }
         started = true
         say("backend \(OpenViewsAutomation.backendName); windows \(OpenViewsAutomation.windowSceneIDs.map { $0 ?? "main" })")
+        if env["OV_HOVER_PROBE"] != nil { await hoverProbe() }
         if env["OV_SAMPLE_SCRIPT"] != nil { await walk() }
         if let s = env["OV_QUIT_AFTER"], let t = Double(s) {
             await pause(t)
@@ -297,6 +311,57 @@ enum ChromeDriver {
     static func shot(_ name: String, window: Int = 0) {
         guard let prefix = env["OV_SCREENSHOT_PREFIX"] else { return }
         say(OpenViewsAutomation.screenshot(window, to: "\(prefix)-\(name).png"))
+    }
+
+    /// Beta 7 (B7-DEBUG's lost first hover): one synthesized move at a time
+    /// over the editor, each followed by a pause; prints how many hover
+    /// callbacks each move gave.
+    static func hoverProbe() async {
+        await pause(1.0)
+        let main = OpenViewsAutomation.windowSceneIDs.firstIndex { $0 == nil } ?? 0
+        var x = 560.0
+        func move(_ label: String) async {
+            let before = HoverProbe.count
+            x += 6
+            OpenViewsAutomation.move(to: CGPoint(x: x, y: 420), window: main)
+            await pause(0.25)
+            say("hover \(label): +\(HoverProbe.count - before)")
+        }
+        await move("first move into the window")
+        await move("second move")
+        OpenViewsAutomation.press(.function(10), window: main)
+        await pause(0.4)
+        OpenViewsAutomation.press(.escape, window: main)
+        await pause(0.3)
+        await move("after a menu closed")
+        await move("after a menu closed, second")
+        // Product ▸ Run as a walk chooses it: a click on the menu's title,
+        // then on the item in the pop-up (OV_MENU_BAR=inline shows the bar).
+        if let t = OpenViewsAutomation.texts(main).first(where: { $0.text == "Product" }) {
+            await OpenViewsAutomation.click(at: CGPoint(x: t.frame.midX, y: t.frame.midY), window: main)
+            await pause(0.4)
+            if let r = OpenViewsAutomation.texts(main).first(where: { $0.text == "Run" && $0.inPopup }) {
+                await OpenViewsAutomation.click(at: CGPoint(x: r.frame.midX, y: r.frame.midY), window: main)
+                await pause(0.4)
+            }
+            say("pop-ups open after Product ▸ Run: \(OpenViewsAutomation.openPopupCount)")
+            await move("after Product ▸ Run")
+            await move("after Product ▸ Run, second")
+        }
+        if let t = OpenViewsAutomation.texts(main).first(where: { $0.text == "Merger" }) {
+            await OpenViewsAutomation.click(at: CGPoint(x: t.frame.midX, y: t.frame.midY), window: main)
+            await pause(0.3)
+        }
+        await move("after a click")
+        if let w = OpenViewsAutomation.windowIndex(sceneID: "welcome") {
+            OpenViewsAutomation.move(to: CGPoint(x: 40, y: 40), window: w)
+            await pause(0.2)
+            await OpenViewsAutomation.click(at: CGPoint(x: 40, y: 40), window: w)
+            await pause(0.4)
+        }
+        await move("after the pointer was in another window")
+        await move("after the pointer was in another window, second")
+        OpenViewsAutomation.terminate()
     }
 
     static func walk() async {

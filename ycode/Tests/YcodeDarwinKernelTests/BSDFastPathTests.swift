@@ -404,10 +404,13 @@ import YcodeDarwinABI
         #expect(lockedMach([0x103, page, 1, Self.buf1]) == 0)             // GET_STATE
         #expect(env.read(k, Self.buf1, 4) == [1, 0, 0, 0])
         env.put(k, [2, 0, 0, 0], at: Self.buf1)
-        #expect(taskLocal([0x103, page, 0, Self.buf1]) == 4 && lockedMach([0x103, page, 0, Self.buf1]) == 4)  // EMPTY
+        // SET EMPTY is accepted on both paths (b7-tvos); the old state comes back.
+        #expect(taskLocal([0x103, page, 0, Self.buf1]) == 0 && env.read(k, Self.buf1, 4) == [1, 0, 0, 0])
+        env.put(k, [2, 0, 0, 0], at: Self.buf1)
+        #expect(lockedMach([0x103, page, 0, Self.buf1]) == 0 && env.read(k, Self.buf1, 4) == [2, 0, 0, 0])
         #expect(taskLocal([0x103, page, 1, 0x10]) == 1 && lockedMach([0x103, page, 1, 0x10]) == 1)  // bad pointer
         #expect(taskLocal([0x103, page, 2, 0]) == 0 && taskLocal([0x103, page, 9, Self.buf1]) == 4)
-        #expect(k.purgeableStates == [page: 1])
+        #expect(k.purgeableStates == [page: 2])
     }
 
     /// write and pwrite of a host file without L0 (frame-profile.md §5.1):

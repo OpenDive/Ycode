@@ -36,6 +36,10 @@ public enum Subprocess {
         p.standardOutput = out.childEnd
         p.standardError = captureStderr ? err.childEnd : FileHandle.nullDevice
         p.standardInput = FileHandle.nullDevice
+        // Waits without the run loop (`ProcessExit`): `waitUntilExit()` on
+        // the main thread could leave a block that stops the app's, or a
+        // test runner's, main loop later.
+        let exited = ProcessExit(of: p)
         do {
             try p.runWithSignalsUnblocked()
         } catch {
@@ -60,7 +64,7 @@ public enum Subprocess {
         }
         let data = out.parentEnd.readDataToEndOfFile()
         group.wait()
-        p.waitUntilExit()
+        exited.wait()
         if let watchdog {
             watchdog.finish()
             if watchdog.fired {

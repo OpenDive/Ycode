@@ -20,7 +20,7 @@ public enum AgentSkill {
         return """
         ---
         name: ycode
-        description: Build, test, run and inspect this Swift / Apple-platform project through Ycode's MCP tools (the "ycode" MCP server): builds with structured issues, tests, runs on this computer or the Ycode Simulator with screenshots, SwiftUI preview images, String Catalog translations. Use it whenever you change or check code in this workspace.
+        description: Build, test, run and inspect this Swift / Apple-platform project through Ycode's MCP tools (the "ycode" MCP server): builds with structured issues, tests, runs on this computer or the Ycode Simulator with screenshots, the simulator screen as text with taps, typing and waits, SwiftUI preview images, String Catalog translations. Use it whenever you change or check code in this workspace.
         ---
 
         # Ycode
@@ -38,6 +38,13 @@ public enum AgentSkill {
         5. `run` (on this computer: its output; on a Ycode Simulator destination: the app launches on the
            remote device), then `simulator_screenshot` to see the screen and `simulator_logs` for its console.
         6. For SwiftUI views, `preview_render` returns the preview as an image.
+        7. To use the app as a tester would: `device_launch_app` (or `ui_snapshot`) gives the screen as text,
+           one accessibility element per line with a reference like `@e12`; `ui_tap`, `ui_type`, `ui_scroll`,
+           `ui_press` act on a reference, a label or a query and return the next screen; `ui_wait` waits for
+           something to appear, disappear or read a text; `ui_expect` checks it. References stay while the
+           element does; take a new snapshot when an action says one went away. Text an app draws as pixels
+           is not in the snapshot: use `device_screenshot` for that. The same tools run without the IDE
+           from `ycrun mcp`, and from the shell as `ycrun ui …`.
 
         Paths are relative to the workspace folder. Writes are refused when the server is read-only
         (`ycode mcp --allow-writes` allows them); in the Ycode IDE each change is shown to the user as a

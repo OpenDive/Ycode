@@ -14,9 +14,12 @@ public enum SourceControlNavigatorModel {
         (repository, branch ?? "HEAD")
     }
 
-    /// Changes: the repository header and "Uncommitted Changes" with its count.
+    /// Changes: the repository header and "Uncommitted Changes" with its
+    /// count; none with nothing to commit ("No Changes").
     public static func changesTree(repository: String, branch: String?, changes: [GitRepository.Change], root: URL,
                                    integration: GitRepository.IntegrationState = .none) -> [OutlineItem] {
+        // P-049: nothing to commit shows "No Changes" (the navigator's empty state).
+        if ChangesNavigatorLook.showsNoChanges(changes: changes, integration: integration) { return [] }
         let rows = changes.map { c -> OutlineItem in
             let name = URL(fileURLWithPath: c.path).deletingPathExtension().lastPathComponent
             // The project navigator's file glyph and colour (both IDEs;
@@ -99,12 +102,10 @@ public enum SourceControlNavigatorModel {
     static let repositorySymbol = RepositoriesViewStyle.repositorySymbol
     static var groupTint: NSColor? { OutlineItem.color(.grey) }
 
-    /// Which Repositories rows are expanded at first: the repository and
-    /// Branches (with its folders); Recents, Tags, Stashes and Remotes stay
-    /// collapsed.
+    /// Which Repositories rows are expanded at first: none (B7-F14,
+    /// `RepositoriesExpansion.initial`): the repository shows, closed.
     public static func expandsInitially(_ item: OutlineItem) -> Bool {
-        guard let key = item.scmKey else { return !item.children.isEmpty }
-        return key == "repository" || (key.hasPrefix("group:") && !RepositoriesViewStyle.initiallyCollapsed.contains(key))
+        RepositoriesExpansion.initial.contains(item.scmKey ?? "title:" + item.title)
     }
 
     /// Names split on `/` into folders ("feature/observe" → feature ▸ observe).

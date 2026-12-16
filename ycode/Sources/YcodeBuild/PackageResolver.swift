@@ -251,10 +251,11 @@ public struct PackageResolver: Sendable {
         let out = try SpawnPipe(childReads: false), err = try SpawnPipe(childReads: false)
         p.standardOutput = out.childEnd
         p.standardError = err.childEnd
+        let exited = ProcessExit(of: p)
         try p.runWithSignalsUnblocked(closingChildEndsOf: out, err)
         let data = out.fileHandleForReading.readDataToEndOfFile()
         let edata = err.fileHandleForReading.readDataToEndOfFile()
-        p.waitUntilExit()
+        exited.wait()
         guard p.terminationStatus == 0 else {
             throw ResolveError("\(args.prefix(3).joined(separator: " ")) failed: \(String(decoding: edata, as: UTF8.self))")
         }
