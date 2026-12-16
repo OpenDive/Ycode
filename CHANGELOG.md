@@ -6,7 +6,7 @@ Notable changes to Ycode are recorded here. The format follows
 
 ## [Unreleased]
 
-## [1.0.0-beta.7] - 2026-12-11
+## [1.0.0-beta.7] - 2026-12-16
 
 Beta 7 takes an app the whole way. On an arm64 Linux machine, the Linux IDE creates a new iOS app, builds it with your
 own SDK copy, signs it, and runs it on a Ycode simulator on the same machine, with its output in the console. Product ▸

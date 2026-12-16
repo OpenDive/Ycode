@@ -79,9 +79,16 @@ import YcodeWorkspace
         func problems() -> [Diagnostic] {
             session.displayedIssues.filter { $0.severity == .error && ($0.location?.file).map { URL(fileURLWithPath: $0).standardizedFileURL.path } == path }
         }
+        // A first check with the app's arguments (a slow build server) may say "No such
+        // module"; that error waits for a second check (B7-F15) and is not among the
+        // problems meanwhile, so wait for the diagnostics themselves to be right.
+        func settled() -> Bool {
+            guard let live = language.liveDiagnostics[path] else { return false }
+            return !live.contains { $0.message.contains("No such module") } && problems().isEmpty
+        }
         let end = Date().addingTimeInterval(240)
         while Date() < end {
-            if language.liveDiagnostics[path] != nil, problems().isEmpty { break }
+            if settled() { break }
             try await Task.sleep(for: .milliseconds(250))
         }
         #expect(language.liveDiagnostics[path] != nil)
