@@ -35,6 +35,8 @@ final class FakeNetwork: AppleIDTransport, AppleIDWebSocketFactory, @unchecked S
     var grandSlam: FakeGrandSlam?
     var developer: FakeDeveloperServices?
     var anisetteServer: FakeAnisetteServer?
+    /// The host the anisette fake answers for (a test may stand it in for the suggested server).
+    var anisetteHost = "anisette.test"
     /// What `finishMachineProvisioning` answers instead (status and body), nil: as usual.
     var provisioningRefusal: (Int, Data)?
 
@@ -48,14 +50,14 @@ final class FakeNetwork: AppleIDTransport, AppleIDWebSocketFactory, @unchecked S
             (status, body) = provisioningRefusal!
         case "gsa.apple.com": (status, body) = try FakeMidService.handle(r) ?? grandSlam!.handle(r)
         case "developerservices2.apple.com": (status, body) = try developer!.handle(r)
-        case "anisette.test": (status, body) = try anisetteServer!.handle(r)
+        case anisetteHost: (status, body) = try anisetteServer!.handle(r)
         default: fatalError("unexpected request to \(r.url)")
         }
         return (body, HTTPURLResponse(url: r.url, statusCode: status, httpVersion: "HTTP/1.1", headerFields: [:])!)
     }
 
     func open(_ url: URL) async throws -> any AppleIDWebSocket {
-        guard url.host == "anisette.test", let server = anisetteServer else { fatalError("unexpected WebSocket to \(url)") }
+        guard url.host == anisetteHost, let server = anisetteServer else { fatalError("unexpected WebSocket to \(url)") }
         return FakeSocket(server: server)
     }
 
@@ -258,6 +260,8 @@ final class FakeDeveloperServices: @unchecked Sendable {
     var log: [(method: String, path: String, query: String, body: [String: Any])] = []
     let ca = try! SelfSignedCertificate.make(commonName: "Fake Developer CA")
     var pageSize = 100
+    /// listTeams' whole answer instead of `teams` (B7-F15-APPLEID3: other shapes).
+    var listTeamsAnswer: Data?
 
     func handle(_ r: SeenRequest) throws -> (Int, Data) {
         try lock.withLock { try route(r) }
@@ -271,7 +275,7 @@ final class FakeDeveloperServices: @unchecked Sendable {
         let path = r.url.path
         if path.hasPrefix("/services/QH65B2/") {
             switch r.url.lastPathComponent {
-            case "listTeams.action": return (200, FakeNetwork.plist(["resultCode": 0, "teams": teams]))
+            case "listTeams.action": return (200, listTeamsAnswer ?? FakeNetwork.plist(["resultCode": 0, "teams": teams]))
             case "viewDeveloper.action":
                 return (200, FakeNetwork.plist(["resultCode": 0, "developer": ["email": "dev@example.com", "firstName": "Dana", "lastName": "Developer"]]))
             default: return (200, FakeNetwork.plist(["resultCode": 1100, "userString": "Unknown action"]))

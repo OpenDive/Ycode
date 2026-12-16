@@ -120,6 +120,15 @@ import Glibc
             #expect(!AppleHostsTLS.applies(to: URL(string: s)), "\(s)")
         }
     }
+
+    /// B7-F15-APPLEID3: an answer libcurl left gzip-compressed is noticed, not parsed as data.
+    @Test func aGzipBodyLeftEncodedIsNoticed() {
+        let gz = Data([0x1F, 0x8B, 8, 0, 0, 0, 0, 0])
+        #expect(AppleHostsTLS.stillCompressed(gz, headers: ["Content-Encoding": "gzip"]))
+        #expect(AppleHostsTLS.stillCompressed(gz, headers: ["content-encoding": "GZIP"]))
+        #expect(!AppleHostsTLS.stillCompressed(Data("<?xml".utf8), headers: ["Content-Encoding": "gzip"]), "decoded: the header stays, the body is plain")
+        #expect(!AppleHostsTLS.stillCompressed(gz, headers: [:]))
+    }
 }
 
 #if os(Linux)
@@ -127,6 +136,7 @@ import Glibc
 /// generated root (`openssl s_server`; skipped where openssl is missing).
 @Suite(.serialized) struct AppleHostsTLSTests {
     static let openssl = ["/usr/bin/openssl", "/bin/openssl"].first { FileManager.default.isExecutableFile(atPath: $0) }
+    static let gzip = ["/usr/bin/gzip", "/bin/gzip"].first { FileManager.default.isExecutableFile(atPath: $0) }
 
     @discardableResult
     static func run(_ args: [String], in dir: URL) throws -> Int32 {
@@ -141,8 +151,9 @@ import Glibc
         return p.terminationStatus
     }
 
-    /// A root, a leaf for 127.0.0.1 signed by it, and a server for `dir`'s files.
-    static func server(_ dir: URL) throws -> (Process, Int) {
+    /// A root, a leaf for 127.0.0.1 signed by it, and a server for `dir`'s files
+    /// (`-WWW`: the files as bodies; `-HTTP`: each file is a whole HTTP answer, headers included).
+    static func server(_ dir: URL, mode: String = "-WWW") throws -> (Process, Int) {
         #expect(try run(["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", "root.key", "-out", "root.pem", "-days", "1",
                          "-subj", "/CN=Ycode Test Root"], in: dir) == 0)
         #expect(try run(["req", "-newkey", "rsa:2048", "-nodes", "-keyout", "leaf.key", "-out", "leaf.csr", "-subj", "/CN=127.0.0.1"], in: dir) == 0)
@@ -155,7 +166,7 @@ import Glibc
         free.stop()
         let p = Process()
         p.executableURL = URL(fileURLWithPath: openssl!)
-        p.arguments = ["s_server", "-accept", "127.0.0.1:\(port)", "-cert", "leaf.pem", "-key", "leaf.key", "-WWW", "-quiet"]
+        p.arguments = ["s_server", "-accept", "127.0.0.1:\(port)", "-cert", "leaf.pem", "-key", "leaf.key", mode, "-quiet"]
         p.currentDirectoryURL = dir
         p.standardOutput = FileHandle.nullDevice
         p.standardError = FileHandle.nullDevice
@@ -224,6 +235,47 @@ import Glibc
         await #expect(throws: AppleTrustError.self) {
             _ = try await AppleHostsTLS.send(URLRequest(url: URL(string: "http://127.0.0.1:\(port)/hello.txt")!), caFile: caFile)
         }
+    }
+
+    /// B7-F15-APPLEID3: developer services answer with `Content-Encoding: gzip` (live, 2026-12-15).
+    /// libcurl offers the encodings it knows and the body comes out decoded.
+    @Test(.enabled(if: AppleHostsTLSTests.openssl != nil && AppleHostsTLSTests.gzip != nil)) func decodesAGzipAnswer() async throws {
+        let dir = AppleIDProvisioningTests.scratch()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let plain = FakeNetwork.plist(["resultCode": 0, "teams": [["teamId": "TEAM123456", "name": "Example Team", "status": "active"]]])
+        try plain.write(to: dir.appendingPathComponent("answer.plist"))
+        let gz = Process()
+        gz.executableURL = URL(fileURLWithPath: Self.gzip!)
+        gz.arguments = ["-n", "-k", "answer.plist"]
+        gz.currentDirectoryURL = dir
+        try gz.run()
+        gz.waitUntilExit()
+        let compressed = try Data(contentsOf: dir.appendingPathComponent("answer.plist.gz"))
+        #expect(compressed.starts(with: [0x1F, 0x8B]) && compressed != plain)
+        let head = "HTTP/1.0 200 OK\r\nContent-Type: text/x-xml-plist\r\nContent-Encoding: gzip\r\nContent-Length: \(compressed.count)\r\n\r\n"
+        try (Data(head.utf8) + compressed).write(to: dir.appendingPathComponent("listTeams.http"))
+        let (server, port) = try Self.server(dir, mode: "-HTTP")
+        defer {
+            kill(server.processIdentifier, SIGKILL)
+            server.waitUntilExit()
+        }
+        let trust = AppleRootTrust(directory: dir.appendingPathComponent("Trust"), overridePath: dir.appendingPathComponent("root.pem").path,
+                                   fetch: { _ in throw URLError(.notConnectedToInternet) })
+        let caFile = try await trust.caBundle()
+        var request = URLRequest(url: URL(string: "https://127.0.0.1:\(port)/listTeams.http")!)
+        request.timeoutInterval = 5
+        let trace = AppleWireTrace()
+        var answer: (Data, HTTPURLResponse)?
+        for _ in 0..<50 where answer == nil {
+            do { answer = try await AppleWireTrace.$current.withValue(trace) { try await AppleHostsTLS.send(request, caFile: caFile) } } catch {
+                try await Task.sleep(for: .milliseconds(100))   // the server is still starting
+            }
+        }
+        let (body, response) = try #require(answer)
+        #expect(response.statusCode == 200 && response.value(forHTTPHeaderField: "Content-Encoding") == "gzip")
+        #expect(body == plain, "the body comes out decoded")
+        #expect((try GrandSlamPlist.dictionary(body)["teams"] as? [Any])?.count == 1)
+        #expect(trace.names.map { $0.lowercased() }.contains("accept-encoding"), "\(trace.names)")
     }
 }
 #endif

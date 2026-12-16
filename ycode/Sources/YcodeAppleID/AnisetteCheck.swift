@@ -13,7 +13,11 @@
 // The check uses that same store when its server is the one Settings ▸
 // Accounts has, so a later sign-in reuses the provisioning; otherwise (or
 // with --fresh) it uses throwaway state in memory. It says which.
+//
+// `ycode appleid teams [--account <apple id>]` (B7-F15-APPLEID3) reads a
+// signed-in account's teams again with its stored token (`AppleIDCLI.teams`).
 import Foundation
+import YcodeProvisioning
 #if canImport(FoundationNetworking)
 import FoundationNetworking
 #endif
@@ -419,6 +423,13 @@ public enum AppleIDCLI {
                 key names, the HTTP status and Apple's Status (ec, em); never a value
       Exit status: 0 ok; 1 unreachable, not a v3 server, or refused; 2 provisioning failed;
       3 headers failed; 64 usage.
+    usage: ycode appleid teams [--account <apple id>]
+      Reads a signed-in Apple Account's teams again, without signing in: the stored token and the
+      saved anisette server. Saves them to the account and the Team pop-up's cache and prints
+      "<n> teams", then each team's name and ID (and its status when it is not active).
+      --account the account to read (needed when several are signed in)
+      The sign-in log (standard error) shows the answer's shape. Exit status: 0 ok (also when Apple
+      lists no teams); 1 no such account or the request failed; 64 usage.
     """
 
     public static func run(_ args: [String]) -> Int32 {
@@ -437,10 +448,14 @@ public enum AppleIDCLI {
 
     /// The command with its parts passed in (tests pass fakes).
     public static func runAsync(_ args: [String], accounts: () -> AppleIDAccounts, network: any AppleIDTransport & AppleIDWebSocketFactory,
+                                teamCache: () -> ProvisioningTeamCache = { .user() },
                                 out: (String) -> Void, err: (String) -> Void) async -> Int32 {
         if args.contains("--help") || args.contains("-h") {
             out(usage)
             return AnisetteCheck.ok
+        }
+        if args.first == "teams" {
+            return await teams(Array(args.dropFirst()), accounts: accounts(), teamCache: teamCache(), out: out, err: err)
         }
         guard args.first == "anisette-check" else {
             err(usage)
@@ -469,6 +484,62 @@ public enum AppleIDCLI {
                                         verbose: rest.contains("--verbose"), http2: rest.contains("--http2"))
         if json { out(AnisetteCheck.json(r)) } else { AnisetteCheck.text(r).forEach(out) }
         return r.exitCode
+    }
+
+    /// `ycode appleid teams [--account <apple id>]`: reads the stored account's teams
+    /// again with its token and the saved anisette server, and saves them.
+    static func teams(_ args: [String], accounts: AppleIDAccounts, teamCache: ProvisioningTeamCache,
+                      out: (String) -> Void, err: (String) -> Void) async -> Int32 {
+        var rest = args
+        var named: String?
+        if let i = rest.firstIndex(of: "--account") {
+            guard i + 1 < rest.count else {
+                err(usage)
+                return AnisetteCheck.usage
+            }
+            named = rest[i + 1]
+            rest.removeSubrange(i...(i + 1))
+        }
+        guard rest.isEmpty else {
+            err(usage)
+            return AnisetteCheck.usage
+        }
+        let stored = accounts.accounts()
+        let appleID: String
+        if let named {
+            guard let a = accounts.account(named) else {
+                err("ycode appleid teams: no Apple Account \(named) is signed in. Sign in in Settings › Accounts.")
+                return 1
+            }
+            appleID = a.appleID
+        } else if stored.count == 1 {
+            appleID = stored[0].appleID
+        } else if stored.isEmpty {
+            err("ycode appleid teams: no Apple Account is signed in. Sign in in Settings › Accounts.")
+            return 1
+        } else {
+            err("ycode appleid teams: several Apple Accounts are signed in; name one with --account: "
+                + stored.map(\.appleID).joined(separator: ", "))
+            return AnisetteCheck.usage
+        }
+        do {
+            let account = try await accounts.refresh(appleID)
+            let teams = AppleIDAccountProvider.teams(of: account)
+            try? teamCache.set(teams, account: account.appleID)
+            if teams.isEmpty {
+                out("0 teams: Apple's developer services listed no teams for this account.")
+                return 0
+            }
+            out("\(teams.count) team\(teams.count == 1 ? "" : "s")")
+            for (t, d) in zip(teams, account.teams) {
+                let status = d.status.isEmpty || d.status.lowercased() == "active" ? "" : "\t(\(d.status))"
+                out("\(t.menuTitle)\t\(t.id)\(status)")
+            }
+            return 0
+        } catch {
+            err("ycode appleid teams: " + AppleIDErrorText.message(for: error))
+            return 1
+        }
     }
 
     /// Where the check keeps the provisioning: sign-in's store when Settings

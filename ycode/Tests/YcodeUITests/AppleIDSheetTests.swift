@@ -52,13 +52,19 @@ struct AppleIDTestNoNetwork: AppleIDTransport, AppleIDWebSocketFactory {
         #expect(c.appleIDField != nil && c.passwordField != nil && c.shownTexts.contains(AppleIDSignInPage.passwordNote))
         // The anisette server (the macOS-based one filled in, B7-F15; nothing sent until ticked) with
         // its third-party disclosure and acknowledgement.
-        #expect(c.serverField?.stringValue == AnisetteServers.recommended && c.acknowledgeBox?.state == .off && c.primaryButton?.isEnabled == true)
+        #expect(c.serverField?.stringValue == AnisetteServers.defaultAddress && c.acknowledgeBox?.state == .off && c.primaryButton?.isEnabled == true)
         #expect(c.shownTexts.contains(AppleIDSignInPage.serverDisclosure) && c.shownTexts.contains(AppleIDSignInPage.serverAcknowledgement))
         c.serverField?.stringValue = "https://anisette.example.org"
         c.passwordField?.stringValue = "not a real password"
         c.appleIDField?.stringValue = "dana@example.com"
         c.readFields()
         #expect(c.model.credentialsProblem?.contains("third party") == true)
+        c.acknowledgeBox?.performClick(nil)
+        #expect(c.model.serverAcknowledged && c.model.canSignIn)
+        // Editing the address unticks the box (spec §4).
+        c.serverField?.stringValue = "https://anisette.example.net"
+        c.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification, object: c.serverField))
+        #expect(!c.model.serverAcknowledged && c.acknowledgeBox?.state == .off && !c.model.canSignIn)
         c.acknowledgeBox?.performClick(nil)
         #expect(c.model.serverAcknowledged && c.model.canSignIn)
         c.model.stage = .code(.trustedDevice)
@@ -124,7 +130,7 @@ struct AppleIDTestNoNetwork: AppleIDTransport, AppleIDWebSocketFactory {
         let c = AppleIDSheetController(model: AppleIDSignInModel(accounts: accounts), pane: nil)
         c.model.stage = .credentials
         c.render()
-        #expect(c.serverField?.stringValue == "https://mac-ani.jkcoxson.com" && c.acknowledgeBox?.state == .off)
+        #expect(c.serverField?.stringValue == "http://127.0.0.1:6971" && c.acknowledgeBox?.state == .off)
         #expect(c.serverWarningLabel?.superview?.isHidden == true && !c.shownTexts.contains(AppleIDSignInPage.serverWarning))
 
         c.serverField?.stringValue = "https://ani.sidestore.io"

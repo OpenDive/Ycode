@@ -253,7 +253,8 @@ public actor AppleIDSignIn {
             delivery = .textMessage
             return
         }
-        // A 403 on either request is what Android-based anisette servers get (xtool #345, #378).
+        // A 403 on either request has been reported with Android-based anisette servers (xtool #345,
+        // #378) and seen with a macOS-derived server whose client profile is old (spec §4.1).
         let forbidden = response.statusCode == 403 || list.status == 403
         if forbidden { textRefused = true }
         if fallBack {

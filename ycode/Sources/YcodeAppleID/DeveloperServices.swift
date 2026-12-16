@@ -45,6 +45,85 @@ public struct DeveloperTeam: Codable, Equatable, Hashable, Sendable {
 
     /// The Accounts pane's role column.
     public var roleText: String { isPersonal ? "Personal Team" : "Apple Developer Program" }
+
+    /// One `listTeams` entry, or nil without a team ID. xtool's
+    /// `DeveloperServicesTeam` (Sources/XKit/DeveloperServices/Teams/, at
+    /// 27c3022a) decodes `teamId`, `name`, `status` (strings) and
+    /// `memberships` (each a `name` and a `platform`), all required. Ycode
+    /// keeps an entry whenever it has a team ID: a number is taken as its
+    /// text, a missing name becomes the ID, a missing status or memberships
+    /// stay empty (Ycode's own leniency, so no team the account has is
+    /// dropped; the status is kept as Apple sends it).
+    static func read(_ t: [String: Any]) -> DeveloperTeam? {
+        let id: String
+        if let s = t["teamId"] as? String, !s.isEmpty {
+            id = s
+        } else if let v = t["teamId"], AnswerShape.type(v) == "Int", let n = v as? NSNumber {
+            id = n.stringValue
+        } else { return nil }
+        let name = (t["name"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? id
+        let memberships = ((t["memberships"] as? [[String: Any]]) ?? []).compactMap { $0["name"] as? String }
+        return DeveloperTeam(id: id, name: name, status: t["status"] as? String ?? "", memberships: memberships)
+    }
+}
+
+/// The shape of an answer for the sign-in log: key names and value types,
+/// never values (B7-F15-APPLEID3).
+enum AnswerShape {
+    /// Status words that identify nobody; any other status shows only its type.
+    static let statusWords: Set = ["active", "inactive", "expired", "suspended", "pending", "disabled", "cancelled", "canceled",
+                                   "terminated", "lapsed", "revoked", "closed", "invited", "unknown"]
+
+    static func type(_ v: Any) -> String {
+        if v is String { return "String" }
+        if v is Date { return "Date" }
+        if v is Data { return "Data" }
+        if let a = v as? [Any] { return "Array(\(a.count))" }
+        if let d = v as? [String: Any] { return "Dict(\(d.count))" }
+        if v is Bool, !(v is NSNumber) { return "Bool" }
+        if let n = v as? NSNumber {
+            switch String(cString: n.objCType) {
+            case "c", "B": return "Bool"
+            case "f", "d": return "Real"
+            default: return "Int"
+            }
+        }
+        return "Other"
+    }
+
+    /// `name:Type` for each key, sorted.
+    static func keys(_ d: [String: Any]) -> String {
+        d.keys.sorted().map { "\($0):\(type(d[$0]!))" }.joined(separator: ", ")
+    }
+
+    /// A team's status: the word when it is a known one, else its type.
+    static func status(_ v: Any?) -> String {
+        guard let v else { return "none" }
+        if let s = v as? String, statusWords.contains(s.lowercased()) { return s.lowercased() }
+        return type(v)
+    }
+
+    /// What an answer that is not a property list looks like: its format by its first bytes,
+    /// its size and the parser's message (tag names, characters and line numbers only).
+    static func unreadable(_ data: Data) -> String {
+        var bytes = Array(data.prefix(64))
+        if bytes.starts(with: [0xEF, 0xBB, 0xBF]) { bytes.removeFirst(3) }
+        while let b = bytes.first, b == 0x20 || b == 0x09 || b == 0x0A || b == 0x0D { bytes.removeFirst() }
+        let head = String(decoding: bytes, as: UTF8.self).lowercased()
+        let kind: String
+        if data.starts(with: [0x1F, 0x8B]) { kind = "gzip" } else if head.hasPrefix("bplist") { kind = "binary plist" }
+        else if head.hasPrefix("<?xml") || head.hasPrefix("<!doctype plist") || head.hasPrefix("<plist") { kind = "XML" }
+        else if head.hasPrefix("<!doctype html") || head.hasPrefix("<html") { kind = "HTML" }
+        else if head.hasPrefix("{") || head.hasPrefix("[") { kind = "JSON" } else if data.isEmpty { kind = "empty" } else { kind = "other" }
+        var text = "\(kind), \(data.count) bytes"
+        do { _ = try PropertyListSerialization.propertyList(from: data, options: [], format: nil) } catch {
+            let ns = error as NSError
+            let message = (ns.userInfo[NSDebugDescriptionErrorKey] as? String) ?? ns.localizedDescription
+            let allowed = Set("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 <>/().,:-")
+            text += message.count <= 160 && message.allSatisfy(allowed.contains) ? ", parser: \(message)" : ", parser message withheld"
+        }
+        return text
+    }
 }
 
 /// The account holder as developer services know them.
@@ -149,8 +228,9 @@ public struct DeveloperServicesClient: Sendable {
 
     // MARK: The property-list protocol
 
-    /// One legacy action; returns the answer's dictionary.
-    func legacy(_ action: String, parameters: [String: Any] = [:]) async throws -> [String: Any] {
+    /// One legacy action; returns the answer's dictionary. `inspect` sees the answer
+    /// before its result code is checked (listTeams logs its shape).
+    func legacy(_ action: String, parameters: [String: Any] = [:], inspect: (([String: Any]) -> Void)? = nil) async throws -> [String: Any] {
         var r = URLRequest(url: URL(string: "\(Self.legacyBase)\(action).action?clientId=\(Self.clientID)")!)
         r.httpMethod = "POST"
         try await authorize(&r)
@@ -165,21 +245,41 @@ public struct DeveloperServicesClient: Sendable {
         let (data, response) = try await transport.send(r)
         if response.statusCode == 401 { throw DeveloperServicesError.sessionExpired }
         guard response.isSuccess else { throw DeveloperServicesError.http(status: response.statusCode, detail: "") }
-        guard let root = try? GrandSlamPlist.dictionary(data) else { throw DeveloperServicesError.badAnswer(action) }
+        guard let root = try? GrandSlamPlist.dictionary(data) else {
+            AppleIDLog.line("\(action) answer is not a property list: \(AnswerShape.unreadable(data))")
+            throw DeveloperServicesError.badAnswer(action)
+        }
+        inspect?(root)
         let code = (root["resultCode"] as? Int) ?? Int(root["resultCode"] as? String ?? "") ?? -1
         guard code == 0 else { throw DeveloperServicesError.refused(code: code, reason: (root["userString"] ?? root["resultString"]) as? String ?? "") }
         return root
     }
 
-    /// The account's teams.
+    /// The account's teams, every entry Apple sends with its status. The sign-in log gets
+    /// the answer's shape (key names, value types, known status words), never a value.
     public func teams() async throws -> [DeveloperTeam] {
-        let root = try await legacy("listTeams")
-        guard let list = root["teams"] as? [[String: Any]] else { throw DeveloperServicesError.badAnswer("no teams") }
-        return list.compactMap { t in
-            guard let id = t["teamId"] as? String, let name = t["name"] as? String else { return nil }
-            let memberships = ((t["memberships"] as? [[String: Any]]) ?? []).compactMap { $0["name"] as? String }
-            return DeveloperTeam(id: id, name: name, status: t["status"] as? String ?? "", memberships: memberships)
+        let root = try await legacy("listTeams") { AppleIDLog.line("listTeams answer: \(AnswerShape.keys($0))") }
+        guard let list = root["teams"] as? [Any] else {
+            AppleIDLog.line("listTeams answer has no teams array")
+            throw DeveloperServicesError.badAnswer("no teams")
         }
+        var kept: [DeveloperTeam] = []
+        for (i, entry) in list.enumerated() {
+            guard let t = entry as? [String: Any] else {
+                AppleIDLog.line("listTeams entry \(i + 1) dropped: a \(AnswerShape.type(entry)), not a dictionary")
+                continue
+            }
+            guard let team = DeveloperTeam.read(t) else {
+                AppleIDLog.line("listTeams entry \(i + 1) dropped (no team ID): \(AnswerShape.keys(t))")
+                continue
+            }
+            AppleIDLog.line("listTeams entry \(i + 1) kept: status \(AnswerShape.status(t["status"])), \(team.memberships.count) memberships, "
+                + (team.isPersonal ? "no Apple Developer Program membership" : "Apple Developer Program membership") + "; \(AnswerShape.keys(t))")
+            kept.append(team)
+        }
+        AppleIDLog.line("listTeams: \(list.count) entries, \(kept.count) kept")
+        if !list.isEmpty && kept.isEmpty { throw DeveloperServicesError.badAnswer("no readable team") }
+        return kept
     }
 
     /// The account holder's name and email.

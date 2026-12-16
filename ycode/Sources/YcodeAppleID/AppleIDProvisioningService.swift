@@ -267,14 +267,17 @@ public struct AppleIDAccountProvider: ProvisioningAccountProvider {
 }
 
 extension AppleIDAccounts {
-    /// Registers the Apple ID provider with `ProvisioningAccounts` once (both IDEs call it at start-up).
-    public static func registerProvisioning(_ accounts: @autoclosure () -> AppleIDAccounts = .user()) {
+    /// Registers the Apple ID provider with `ProvisioningAccounts` once. Both IDEs, `ycode provision`
+    /// and `ycodebuild` call it at start-up, so the command line uses the signed-in accounts too.
+    /// `teamCache` is where account changes update the Team pop-up's cache (tests pass their own).
+    public static func registerProvisioning(_ accounts: @autoclosure () -> AppleIDAccounts = .user(),
+                                            teamCache: @autoclosure @escaping @Sendable () -> ProvisioningTeamCache = .user()) {
         AppleIDProvisioningRegistration.once.lock.withLock {
             guard !AppleIDProvisioningRegistration.once.done else { return }
             AppleIDProvisioningRegistration.once.done = true
             ProvisioningAccounts.register(AppleIDAccountProvider(accounts: accounts()))
             didChange = { appleID, account in
-                let cache = ProvisioningTeamCache.user()
+                let cache = teamCache()
                 if let account {
                     try? cache.set(AppleIDAccountProvider.teams(of: account), account: appleID)
                 } else {

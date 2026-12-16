@@ -92,7 +92,7 @@ struct AppleIDSignInView: View {
                         Text(verbatim: problem).font(.system(size: 11)).foregroundStyle(c.error).fixedSize(horizontal: false, vertical: true)
                             .shellTarget("appleid problem")
                     }
-                    // B7-F15: after a failure an Android-based server causes, one click fills the
+                    // B7-F15: after a failure that points to the anisette server, one click fills the
                     // field with the macOS-based server (its box unticked again).
                     if model.suggestsRecommendedServer {
                         Button(AppleIDSignInPage.useRecommendedServer) { model.useRecommendedServer() }

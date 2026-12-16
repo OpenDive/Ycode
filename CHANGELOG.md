@@ -43,8 +43,9 @@ inspector, device pools, sharing by link and test runs.
     Distribution certificates, and removes them. Import Profiles… and Download Manual Profiles are there, too.
   - **Apple Account sign-in:** + ▸ Apple Account, then your password and a two-factor code. Your teams are listed and
     automatic signing works through Apple's developer services. The password is never stored. On Linux, sign-in uses an
-    anisette server that you choose ([docs/APPLE-ACCOUNT-LINUX.md](docs/APPLE-ACCOUNT-LINUX.md)); the sheet suggests a
-    macOS-based one and warns about servers known to fail two-factor sign-in. This code is adapted from
+    anisette server that you choose ([docs/APPLE-ACCOUNT-LINUX.md](docs/APPLE-ACCOUNT-LINUX.md)): the guide shows how to
+    run your own macOS-backed server, the setup that completed sign-in on ARM64 Linux in our tests. The sheet starts with
+    a public macOS-based server and warns about servers known to fail two-factor sign-in. This code is adapted from
     [xtool](https://github.com/xtool-org/xtool) (MIT), credited in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 - **Automatic signing with an API key:** in the IDE's build, in `ycodebuild -allowProvisioningUpdates` and in the new
   `ycode provision` (with `--dry-run`). Ycode registers the bundle ID, turns on capabilities, creates a certificate,
@@ -177,13 +178,25 @@ inspector, device pools, sharing by link and test runs.
   wraps commit messages.
 - On Linux, Apple Account sign-in trusts Apple's root certificate only for Apple's hosts, provisions through Ycode's own
   WebSocket client, keeps its buttons visible in a scrolling sheet and shows short error messages.
+- **Debugger:** Pause did nothing on a process that hadn't stopped yet (an attached or just-launched one); it now pauses
+  it.
+- **Device Hub:** a new hub window could show an older window's Pools view, so status changes never appeared in it.
+- **Apple Account, command line:** `ycode provision` and `ycodebuild -allowProvisioningUpdates` now use the Apple
+  Accounts signed in to Settings ▸ Accounts, as xcodebuild does. `ycode appleid teams` reads an account's teams again.
+- **Apple Account on Linux:** an account could be saved with no teams, because Apple sent the teams list compressed and
+  Ycode didn't unpack it. Requests to Apple now accept and unpack compressed answers. If teams still can't be read, the
+  sign-in log says why.
 
 ### Known limitations
 
 - **The loop's last steps:** on Linux, archives are simulator builds unless your SDK copy has the device platform; they
   export, but App Store Connect won't accept them. Installing on physical devices and notarization aren't there yet.
-- **Apple Account sign-in** needs an anisette server that you choose and type in; there is no default. Neither it nor
-  automatic signing with an API key has been run against Apple's servers yet.
+- **Apple Account sign-in** needs an anisette server. In our tests, sign-in completed (two-factor code, teams) with a
+  self-run macOS-backed server and a current client profile, which is why the Server field starts with a local address;
+  the public mac-ani server didn't finish two-factor sign-in for our account. Automatic signing through an Apple Account
+  has been run once against Apple's servers on ARM64 Linux (a bundle ID, an Apple Development certificate and a
+  development profile). The API-key route has also been run: a bundle ID, a development profile and a signed device
+  build, plus a TestFlight upload.
 - **tvOS:** the screen saver crashes at launch (the screen stays black until you press TV), and Settings ▸ Video and
   Audio crashes.
 - **iPhone Duo on iOS 27.2:** the cover screen draws only its widgets and Safari, with a black wallpaper and no clock.

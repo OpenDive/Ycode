@@ -121,6 +121,21 @@ import Testing
         #expect(labels(try #require(s.hub.poolsView)).contains("Paused ci 2 in 0.8 ms"))
     }
 
+    /// The fleet belongs to its hub and goes with it. It was kept in a table
+    /// keyed by the hub's address, so a hub made later at a freed hub's
+    /// address took over the old fleet, whose changes went to the freed hub:
+    /// the new hub's Pools section never showed an action's outcome (seen on
+    /// CI as `pauseRunsOnTheHostAndSaysHowLong` failing, B7-CI-FLAKES).
+    @Test func fleetGoesWithItsHub() {
+        weak var gone: HubFleet?
+        autoreleasepool {
+            let hub = DevicesController(devices: [], simulators: [])
+            gone = hub.fleet
+            #expect(gone != nil)
+        }
+        #expect(gone == nil, "the fleet outlived its hub")
+    }
+
     @Test func saveStateAsksForAName() async throws {
         let s = try await make("save", selected: "ci-3")
         defer { done(s) }

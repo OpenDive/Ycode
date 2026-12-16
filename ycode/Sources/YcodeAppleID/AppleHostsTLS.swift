@@ -203,6 +203,12 @@ public enum AppleHostsTLS {
         return host == "apple.com" || host.hasSuffix(".apple.com")
     }
 
+    /// A body that still starts with gzip's magic under `Content-Encoding: gzip`: libcurl did not decode it.
+    static func stillCompressed(_ body: Data, headers: [String: String]) -> Bool {
+        let encoding = headers.first { $0.key.lowercased() == "content-encoding" }?.value.lowercased() ?? ""
+        return encoding.contains("gzip") && body.starts(with: [0x1F, 0x8B])
+    }
+
     #if os(Linux)
     // libcurl option and info numbers (curl/curl.h; stable ABI).
     static let optWriteData: Int32 = 10001, optURL: Int32 = 10002, optErrorBuffer: Int32 = 10010, optHTTPHeader: Int32 = 10023
@@ -210,7 +216,7 @@ public enum AppleHostsTLS {
     static let optCAInfo: Int32 = 10065, optHTTPGet: Int32 = 80, optNoSignal: Int32 = 99, optTimeoutMS: Int32 = 155
     static let optConnectTimeoutMS: Int32 = 156, optCopyPostFields: Int32 = 10165, optProtocols: Int32 = 181
     static let optWriteFunction: Int32 = 20011, optHeaderFunction: Int32 = 20079, infoResponseCode: Int32 = 0x200002
-    static let protoHTTPS = 2, optHTTPVersion: Int32 = 84, httpVersion2TLS = 4
+    static let protoHTTPS = 2, optHTTPVersion: Int32 = 84, httpVersion2TLS = 4, optAcceptEncoding: Int32 = 10102
 
     final class Sink {
         var body = Data()
@@ -283,6 +289,9 @@ public enum AppleHostsTLS {
             string(optURL, url.absoluteString)
             ycc_setopt_long(h, optProtocols, protoHTTPS)
             string(optCAInfo, caFile)
+            // Apple's developer services answer gzip-compressed (live, 2026-12-15). As URLSession does on
+            // macOS, libcurl offers the encodings it was built with and decodes the answer ("" = all of them).
+            string(optAcceptEncoding, "")
             ycc_setopt_long(h, optNoSignal, 1)
             ycc_setopt_long(h, optTimeoutMS, timeout)
             ycc_setopt_long(h, optConnectTimeoutMS, min(timeout, 30000))
@@ -321,6 +330,9 @@ public enum AppleHostsTLS {
         ycc_getinfo_long(h, infoResponseCode, &status)
         guard let response = HTTPURLResponse(url: url, statusCode: status, httpVersion: sink.version, headerFields: sink.headers) else {
             throw AppleTrustError.request("\(url.host ?? ""): an unreadable answer")
+        }
+        if stillCompressed(sink.body, headers: sink.headers) {
+            throw AppleTrustError.request("\(url.host ?? "") sent a gzip-compressed answer that this libcurl did not decode (built without zlib?).")
         }
         return (sink.body, response)
     }

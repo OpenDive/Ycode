@@ -37,8 +37,9 @@ public enum AppleIDSignInPage {
     public static let serverAcknowledgement = "I understand that this server is run by a third party and sees the device data of my requests."
     /// Under the field when the typed server is on the list of Android-based servers (a warning only).
     public static let serverWarning = "Two-factor authentication may fail with this server: it computes the device data with Android's "
-        + "libraries, which Apple refuses for two-factor steps. A macOS-based server such as \(AnisetteServers.recommendedHost) is suggested."
-    /// After a failure an Android-based server causes, under the problem.
+        + "libraries, which have been associated with refused two-factor steps. A macOS-based server such as \(AnisetteServers.recommendedHost) is suggested."
+    /// After a failure that points to the anisette server (§4.1), under the problem,
+    /// when the field holds another server than the suggested one.
     public static let recommendedServerSuggestion = "Try \(AnisetteServers.recommendedHost), a macOS-based anisette server."
     public static let useRecommendedServer = "Use \(AnisetteServers.recommendedHost)"
     /// The code step after Apple refused the automatic text message with 403.
@@ -48,7 +49,8 @@ public enum AppleIDSignInPage {
     public static let codeTitle = "Two-Factor Authentication"
     public static func codePrompt(_ delivery: AppleIDCodeDelivery) -> String {
         switch delivery {
-        case .trustedDevice, .alreadySent: "Enter the verification code sent to your other devices."
+        // A successful answer from Apple does not prove a device showed a code: ask for one, claim nothing.
+        case .trustedDevice, .alreadySent: "Enter the verification code from a device signed in to this Apple Account."
         case .textMessage: "Enter the verification code sent to your trusted phone number."
         case .notSent(let why): "Apple didn't send a code to your other devices (\(why)). "
             + "Get a verification code on a device signed in to this Apple Account (in Settings, under Sign-In & Security), "
@@ -95,7 +97,10 @@ public final class AppleIDSignInModel {
     public var appleID = ""
     public var password = ""
     public var code = ""
-    public var serverAddress = ""
+    /// Editing it clears the acknowledgement until it is ticked for the new address.
+    public var serverAddress = "" {
+        didSet { if serverAddress != oldValue { serverAcknowledged = false } }
+    }
     public var serverAcknowledged = false
     public var problem: String?
     /// The problem names the macOS-based server, with a button that fills the field.
@@ -116,14 +121,10 @@ public final class AppleIDSignInModel {
     public init(accounts: AppleIDAccounts) {
         self.accounts = accounts
         localServerProbe = Self.defaultLocalServerProbe
-        if let s = accounts.anisetteServer {
-            serverAddress = s.address
-            serverAcknowledged = s.acknowledged
-        } else {
-            // A macOS-based server to start with; nothing is sent until the box is ticked.
-            serverAddress = AnisetteServers.recommended
-            serverAcknowledged = false
-        }
+        // The saved server, or the self-run server's local address to start with. A new sheet always
+        // starts unticked, even for a saved server that was acknowledged: nothing is sent until the box is ticked.
+        serverAddress = accounts.anisetteServer?.address ?? AnisetteServers.defaultAddress
+        serverAcknowledged = false
     }
 
     /// Whether this platform shows the anisette server fields.
@@ -138,7 +139,7 @@ public final class AppleIDSignInModel {
     /// isn't that one already.
     var canSuggestServer: Bool { showsServer && !AnisetteServers.isRecommended(serverAddress) }
 
-    /// Whether a failure is one an Android-based server causes and the field holds
+    /// Whether a failure points to the anisette server (§4.1) and the field holds
     /// another server than the suggested one.
     func suggestsServer(for error: Error) -> Bool {
         canSuggestServer && AppleIDErrorText.pointsToAnisetteServer(error)
@@ -282,10 +283,12 @@ public final class AppleIDSignInModel {
         case .needsCode(let d):
             code = ""
             // Right after Sign In: the automatic text message was refused with 403 (the devices
-            // were asked instead).
-            if stage == .working(AppleIDSignInPage.signingIn), canSuggestServer, let s = session, await s.textRefused {
-                set(.code(d), problem: problemText(AppleIDSignInPage.textRefusedNote + "\n" + AppleIDErrorText.twoFactorRefusedHint, suggest: true),
-                    suggestServer: true)
+            // were asked instead). The possible cause shows with any server; the suggestion only
+            // when another server than the suggested one is selected.
+            if stage == .working(AppleIDSignInPage.signingIn), showsServer, let s = session, await s.textRefused {
+                let suggest = canSuggestServer
+                set(.code(d), problem: problemText(AppleIDSignInPage.textRefusedNote + "\n" + AppleIDErrorText.twoFactorRefusedHint, suggest: suggest),
+                    suggestServer: suggest)
             } else {
                 set(.code(d))
             }
@@ -295,7 +298,9 @@ public final class AppleIDSignInModel {
             do {
                 account = try await accounts.complete(credentials)
             } catch {
-                // Signed in, but the teams could not be read: keep the account.
+                // Signed in, but the teams could not be read: keep the account and say why in the log
+                // (`ycode appleid teams` reads them again).
+                AppleIDLog.line("teams not read: " + AppleIDErrorText.message(for: error).replacingOccurrences(of: "\n", with: " "))
                 account = accounts.account(credentials.appleID)
             }
             set(.finished(credentials.appleID))

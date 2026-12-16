@@ -120,9 +120,9 @@ enum B7AppleIDWalk {
             check(texts.contains(AppleIDSignInPage.passwordNote), "the sign-in says the password is not kept")
             check(texts.contains(AppleIDSignInPage.serverDisclosure), "the sign-in discloses the anisette server")
             check(SettingsDriver.frame("appleid password") != nil, "a secure password field")
-            check(state.model.serverAddress == AnisetteServers.recommended && !state.model.serverAcknowledged,
-                  "the macOS-based anisette server is filled in, its tick off")
-            check(!texts.contains(AppleIDSignInPage.serverWarning), "no warning for the macOS-based server")
+            check(state.model.serverAddress == AnisetteServers.defaultAddress && !state.model.serverAcknowledged,
+                  "the self-run server's local address is filled in, its tick off")
+            check(!texts.contains(AppleIDSignInPage.serverWarning), "no warning for the local server")
             await SettingsDriver.shot(p, "signin")
             // B7-F15: a server on the list of Android-based ones is warned about, not blocked.
             state.model.serverAddress = ""

@@ -1,4 +1,5 @@
 import Foundation
+import YcodeAppleID
 import YcodeRelease
 import YcodeXcodebuild
 
@@ -12,4 +13,6 @@ let arguments = Array(CommandLine.arguments.dropFirst())
 if arguments.count == 2, arguments[0] == "__list-swift-tests" {
     exit(await SwiftTestingBridge.listMain(executable: arguments[1]))
 }
+// -allowProvisioningUpdates uses the accounts signed in to Ycode, Apple Accounts included (as xcodebuild does).
+AppleIDAccounts.registerProvisioning()
 exit(Xcodebuild.run(arguments, context: .current()))

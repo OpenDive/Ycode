@@ -348,12 +348,12 @@ let probeTime: Duration = .seconds(5)
         let listener = try FakeLocalListener(.anisette)
         defer { listener.stop() }
         let url = URL(string: listener.address)!
-        // The field starts with the macOS-based server (B7-F15): a local server answering doesn't replace it.
+        // The field starts with the self-run server's address (spec §4): a server answering at 6969 doesn't replace it.
         let prefilled = model(dir)
         prefilled.localServerProbe = { _ in await AnisetteLocalServer.answers(url, timeout: probeTime) }
         #expect(prefilled.chooseKind())
         await prefilled.suggestion?.value
-        #expect(prefilled.serverAddress == AnisetteServers.recommended && !prefilled.serverAcknowledged)
+        #expect(prefilled.serverAddress == AnisetteServers.defaultAddress && !prefilled.serverAcknowledged)
 
         // With the field emptied, a local server answering fills it in.
         let m = model(dir)
@@ -391,7 +391,7 @@ let probeTime: Duration = .seconds(5)
         m.localServerProbe = { _ in await AnisetteLocalServer.answers(url, timeout: probeTime) }
         m.chooseKind()
         await m.suggestion?.value
-        #expect(m.serverAddress == "https://anisette.example.com" && m.serverAcknowledged)
+        #expect(m.serverAddress == "https://anisette.example.com" && !m.serverAcknowledged)
 
         // Typing started: no change.
         let empty = AppleIDProvisioningTests.scratch()

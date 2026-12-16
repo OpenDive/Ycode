@@ -1,4 +1,5 @@
 import AppKit
+import ObjectiveC
 import YcodeIDECore
 import YcodeSimControl
 
@@ -267,15 +268,20 @@ final class HubPoolsView: NSView {
 }
 
 extension DevicesController {
-    nonisolated(unsafe) private static var fleets: [ObjectIdentifier: HubFleet] = [:]
-    nonisolated(unsafe) private static var poolViews: [ObjectIdentifier: HubPoolsView] = [:]
+    // The fleet and the Pools view belong to this hub and go with it. They
+    // were kept in tables keyed by `ObjectIdentifier(self)`, which outlived
+    // the hub: a new hub allocated at a freed hub's address took over the
+    // old fleet, whose `onChange` pointed at the freed hub, so the new
+    // hub's Pools section never refreshed after an action (B7-CI-FLAKES).
+    nonisolated(unsafe) private static var fleetKey: UInt8 = 0
+    nonisolated(unsafe) private static var poolsViewKey: UInt8 = 0
 
     /// The hub's fleet state (one per window).
     public var fleet: HubFleet {
-        let f = Self.fleets[ObjectIdentifier(self)] ?? {
+        let f = (objc_getAssociatedObject(self, &Self.fleetKey) as? HubFleet) ?? {
             let f = HubFleet()
             f.onChange = { [weak self] in self?.fleetChanged() }
-            Self.fleets[ObjectIdentifier(self)] = f
+            objc_setAssociatedObject(self, &Self.fleetKey, f, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
             return f
         }()
         // The host ycrun uses, once the workspace has given the hub its simulator host.
@@ -284,7 +290,7 @@ extension DevicesController {
     }
 
     /// The Pools section's view (after `installPoolsSection`).
-    var poolsView: HubPoolsView? { Self.poolViews[ObjectIdentifier(self)] }
+    var poolsView: HubPoolsView? { objc_getAssociatedObject(self, &Self.poolsViewKey) as? HubPoolsView }
 
     /// The fleet items of a row's context menu.
     func fleetMenuItems(for r: DeviceRow) -> [NSMenuItem] {
@@ -326,7 +332,7 @@ extension DevicesController {
             v.bottomAnchor.constraint(equalTo: root.bottomAnchor),
         ])
         v.onTake = { [weak self] pool in self?.fleet.take(pool) }
-        Self.poolViews[ObjectIdentifier(self)] = v
+        objc_setAssociatedObject(self, &Self.poolsViewKey, v, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
         scroll.automaticallyAdjustsContentInsets = false
         v.update(fleet)
         fleetChanged()

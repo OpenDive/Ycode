@@ -757,6 +757,12 @@ public final class WorkspaceSession {
 
     /// The debugged process's ID, from lldb-dap's `process` event.
     public internal(set) var debuggedPID: Int?
+    /// A thread of the debugged process for Pause: from lldb-dap's thread
+    /// baseline at `configurationDone` (+ThreadStacks.swift), then the last
+    /// stop's thread. lldb-dap answers `threads` only while the process is
+    /// stopped, and a `pause` request names a thread, so Pause on a running
+    /// process names this one.
+    var pauseThreadID: Int?
 
     func handle(_ e: DAPEvent) async {
         guard let client = debugClient else { return }
@@ -784,6 +790,7 @@ public final class WorkspaceSession {
             var thread = e.body["threadId"]?.int
             if thread == nil { thread = try? await client.threads().first?.id }
             stoppedThread = thread
+            if let thread { pauseThreadID = thread }
             lastStopDescription = e.body["description"]?.string ?? e.body["text"]?.string
             // lldb-dap reports watchpoint hits as reason "breakpoint" with
             // a "watchpoint N" description.
@@ -925,6 +932,7 @@ public final class WorkspaceSession {
     func sessionEnded() {
         debugClient = nil
         adapterInitialized = false
+        pauseThreadID = nil
         temporaryBreakpoint = nil
         clearStopState()
         endDebugSession()
@@ -1188,7 +1196,7 @@ public final class WorkspaceSession {
     public func continueOrPause() async {
         guard let c = debugClient else { return }
         if let t = stoppedThread { try? await c.continue(threadID: t); clearStopState(); setActivity(.running(runningActivityTitle)) }
-        else if let t = try? await c.threads().first?.id { try? await c.pause(threadID: t) }
+        else if let t = (try? await c.threads().first?.id) ?? pauseThreadID { try? await c.pause(threadID: t) }
     }
 
     public func step(_ kind: String) async {

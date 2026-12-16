@@ -83,4 +83,38 @@ import YcodeSigning
         #expect(provider.service(for: info, environment: [:]) == nil, "a test process never gets a live Apple ID service")
         #expect(AppleIDAccountProvider.teams(of: try #require(accounts.account("dev@example.com"))).map(\.menuTitle) == ["Dana Developer (Personal Team)"])
     }
+
+    /// What `ycode provision` and `ycodebuild` do at start-up: after registration,
+    /// `ProvisioningAccounts` lists a stored Apple Account and caches its teams.
+    @Test func registrationAddsStoredAppleAccounts() throws {
+        let dir = AppleIDProvisioningTests.scratch()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let accounts = AppleIDAccounts(directory: dir, secrets: MemorySecretStore(), transport: FakeNetwork())
+        try accounts.add(DeveloperServicesTests.credentials, name: "Dana Developer", teams: [DeveloperTeam(id: "FREE000001", name: "Dana Developer")])
+        let cache = ProvisioningTeamCache(url: dir.appendingPathComponent("teams.json"))
+        // Process-wide state, put back afterwards.
+        let providers = ProvisioningAccounts.providers
+        let didChange = AppleIDAccounts.didChange
+        let wasDone = AppleIDProvisioningRegistration.once.lock.withLock { () -> Bool in
+            defer { AppleIDProvisioningRegistration.once.done = false }
+            return AppleIDProvisioningRegistration.once.done
+        }
+        defer {
+            ProvisioningAccounts.setProviders(providers)
+            AppleIDAccounts.didChange = didChange
+            AppleIDProvisioningRegistration.once.lock.withLock { AppleIDProvisioningRegistration.once.done = wasDone }
+        }
+        ProvisioningAccounts.setProviders([])   // no API keys read from this computer
+        #expect(ProvisioningAccounts.accounts().isEmpty)
+
+        AppleIDAccounts.registerProvisioning(accounts, teamCache: cache)
+        AppleIDAccounts.registerProvisioning(accounts, teamCache: cache)
+        let listed = ProvisioningAccounts.accounts().filter { $0.kind == AppleIDProvisioningService.accountKind }
+        #expect(listed.map(\.id) == ["dev@example.com"] && listed.first?.title == "Dana Developer", "registered once, the stored account listed")
+        // A test process never gets a live service, so nothing reaches Apple.
+        #expect(ProvisioningAccounts.service(for: try #require(listed.first), environment: [:]) == nil)
+        // Account changes now update the given team cache.
+        try accounts.add(DeveloperServicesTests.credentials, name: "Dana Developer", teams: [DeveloperTeam(id: "FREE000001", name: "Dana Developer")])
+        #expect(ProvisioningAccounts.cachedTeams(cache: cache).map(\.id) == ["FREE000001"])
+    }
 }

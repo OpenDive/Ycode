@@ -3,8 +3,9 @@
 Ycode can sign in to an Apple Account (Settings ▸ Accounts ▸ **+** ▸ Apple
 Account) and then sign apps automatically with that account's teams. On
 Linux, sign-in needs one more thing that Xcode on a Mac does not: an
-**anisette server**. The sign-in sheet starts with a public server that runs
-macOS anisette; you can also run one yourself. This page tells you how to
+**anisette server**. The sign-in sheet starts with the address of a server
+that you run yourself on this computer with a macOS backend, the setup that
+completed sign-in in our tests. This page tells you how to
 choose one, how to run your own, how to check it, and how to sign in.
 
 The behaviour and formats are in
@@ -32,7 +33,7 @@ the data and Ycode adds it to its requests. Ycode speaks only the server's
 3. Before each request to Apple: `POST /v3/get_headers` for a fresh set of
    headers.
 
-The sign-in sheet's Server field starts with `https://mac-ani.jkcoxson.com`
+The sign-in sheet's Server field starts with `http://127.0.0.1:6971`
 (see "Choose a server"). Nothing is sent to it, or to any server, until you
 tick the acknowledgement and press Sign In.
 
@@ -45,22 +46,36 @@ the third party is the server's software.
 
 ## Choose a server
 
-Apple refuses the two-factor steps of sign-in for device data that a server
-computes with **Android's** libraries. With such a server, the password is
-accepted but the code doesn't arrive, the text message is refused, or Apple
-asks for the code again after accepting it (xtool issues #345 and #378).
-Use a server that runs **macOS** anisette.
+**What worked in our test (2026-12-15).** Sign-in completed on an ARM64 Linux
+computer, through two-factor authentication, app tokens and the team list,
+with a server that you run yourself: anisette-server-rs with its **macOS
+backend**, a **current macOS client profile**, and **fresh** provisioning
+state (see "Run a macOS-backed server in Docker"). The same account with the
+public `mac-ani.jkcoxson.com` server got a refused text message and, after
+the code was accepted, a second two-factor challenge. A
+[public iloader report](https://github.com/nab138/iloader/issues/1304)
+describes the same difference: mac-ani advertises an old macOS 10.12.6
+client profile, and a fresh state with a current profile completed
+two-factor authentication. Servers that compute device data with
+**Android's** libraries have been reported to fail the two-factor steps too
+(xtool issues #345 and #378).
 
-- **The default: `https://mac-ani.jkcoxson.com`.** A server that runs macOS
-  anisette. It is xtool's default server since xtool 1.23.0, and first on
-  iloader's current list. A third party runs it: it sees the device data of
-  your requests to Apple, never your password or your codes. The
+- **Your own macOS-backed server (recommended, and the default text).** The
+  Server field starts with `http://127.0.0.1:6971`, the address of the
+  Docker command below. The server software is then the only third party.
+  This is the setup that completed sign-in in our test. If nothing runs
+  there, Sign In says it can't connect.
+- **`https://mac-ani.jkcoxson.com`.** A public server that runs macOS
+  anisette, xtool's default since xtool 1.23.0 and first on iloader's
+  current list; the sheet offers it with one click after some failures. It
+  did not complete two-factor authentication in our 2026-12-15 test (see
+  above). A third party runs it: it sees the device
+  data of your requests to Apple, never your password or your codes. The
   acknowledgement starts unticked, so Ycode sends nothing to it until you
   tick the box.
-- **Your own server** (next section): type its address, for example
-  `http://127.0.0.1:6969`. The server software is then the only third party.
-  The dadoum/anisette-v3-server image computes its data with Android's
-  libraries and got -29003 from Apple in our tests (see Troubleshooting).
+- **anisette-v3-server** (Dadoum's image; "Run anisette-v3-server in
+  Docker"). It computes its data with Android's libraries and got -29003 from
+  Apple in our tests (see Troubleshooting).
 - **Servers known to be Android-based.** When the address is one of these,
   the sheet shows a warning under the field: "Two-factor authentication may
   fail with this server…". It is a warning only; you can still sign in.
@@ -70,11 +85,11 @@ Use a server that runs **macOS** anisette.
   `anisette.wedotstud.io`. SideStore's current server,
   `new.ani.sidestore.io`, is not on it.
 
-After a failure that points to an Android-based server, the sheet's message
-ends with "Try mac-ani.jkcoxson.com, a macOS-based anisette server." and a
-button **Use mac-ani.jkcoxson.com**. The button puts that address in the
-field and unticks the box (it is another third party), and you sign in again.
-These failures are:
+After one of the failures below, the sheet may offer **Use
+mac-ani.jkcoxson.com** when another server is selected. The button puts that
+address in the field and unticks the acknowledgement. These symptoms can
+also occur with a macOS-derived server, so the suggestion is an option rather
+than a diagnosis. The relevant failures are:
 
 - -29003 when the server is provisioned ("possible environment mismatch");
 - a 403 on a text-message request, while no text is sent;
@@ -83,6 +98,43 @@ These failures are:
 
 The sheet doesn't show the button when the field already holds
 `mac-ani.jkcoxson.com`.
+
+## Run a macOS-backed server in Docker
+
+[anisette-server-rs](https://github.com/fdkevin0/anisette-server-rs) is a v3
+server (GPL-2.0 source) with a macOS backend. This is the command of our
+successful test, with the image pinned to the digest we used. Publish the
+port **on this computer only** (`127.0.0.1`), and give the server a new,
+empty volume:
+
+```sh
+docker run -d --name anisette-macos \
+  -p 127.0.0.1:6971:6969 \
+  --volume anisette-macos_data:/data \
+  -e ANISETTE_STATE_DIR=/data \
+  -e ANISETTE_LISTEN=0.0.0.0:6969 \
+  -e 'ANISETTE_MACOS_CLIENT_INFO=<MacBookPro18,3> <Mac OS X;27.2.1;26B131> <com.apple.AuthKit/1 (com.apple.akd/1.0)>' \
+  -e 'ANISETTE_MACOS_USER_AGENT=akd/1.0 CFNetwork/3896.200.61 Darwin/27.2.0' \
+  ghcr.io/fdkevin0/anisette-server-rs@sha256:6ae1da55d55fe666d5b6baf4067b3ee2aa65bb252d3cd205b81a327308eab27c \
+  --backend macos
+```
+
+- The client profile and user agent are the current-macOS values that the
+  iloader report above used. They are compatibility values. They don't
+  describe your computer.
+- **Change the profile only together with a new volume.** iloader's report
+  saw a refusal (-22410) when old provisioning state was reused with a new
+  profile. Ycode forgets its own saved provisioning when you change the
+  server address.
+- The server is ready when `curl -s http://127.0.0.1:6971/v3/client_info`
+  answers with the profile above. Then run the checks in "Check the server"
+  with `--server http://127.0.0.1:6971`.
+
+**Disclosure.** The project's image contains Apple's macOS `adid` program and
+runs it in an x86-64 emulator, so it works on ARM64 and x86-64 Linux (read
+the project's `docs/compatibility.md` and `THIRD_PARTY_NOTICES.md`). Ycode
+never downloads, bundles or loads that program. Read the server's own
+documentation before you run it, and decide whether you accept this.
 
 ## Run anisette-v3-server in Docker
 
@@ -242,7 +294,7 @@ itself. Your libcurl needs no WebSocket support.
 
 1. Open the Linux IDE: Ycode ▸ Settings… ▸ Accounts ▸ **+** ▸ *Apple
    Account* ▸ **Continue**.
-2. The Server field shows `https://mac-ani.jkcoxson.com`, or the server you
+2. The Server field shows `http://127.0.0.1:6971`, or the server you
    used last time. The acknowledgement is not ticked: nothing is sent to the
    server until you tick it and press Sign In.
 3. Type your Apple Account and password. Keep the server, or type another
@@ -272,7 +324,7 @@ outside Xcode. Use a separate Apple Account for development.
 | 1 | The server can't be used: it is unreachable, isn't a v3 server, answered `client_info` with an error, or the address breaks the rule (plain `http://` to another computer, no scheme) | `docker ps` shows the container? `curl -s http://127.0.0.1:6969/v3/client_info` answers? On the first start, wait until the server has its libraries (`docker logs anisette-v3`). Use `https://` for a server on another computer |
 | 2, with "Apple's root certificate" or "SHA-256 fingerprint" | Ycode couldn't get Apple Root CA, or the download didn't match its fingerprint | Check that `https://www.apple.com` is reachable, or set `YCODE_APPLE_ROOT_CA` (see "Apple's root certificate") |
 | 2 | Provisioning failed. The last line shows the server's message (for example `the server answered StartProvisioningError: …`) or Apple's message with its code | A server message: see the server's logs; delete and re-create its volume if its libraries are damaged. Apple's message: try again later; if Apple refuses again, try with `--fresh` |
-| 2, at `finish_provisioning` with "answered 401 (-29003: … possible environment mismatch.)" | Apple refuses the anisette server's own provisioning environment, not Ycode's requests. On 2026-12-15, dadoum/anisette-v3-server 2.2.2 (client info `<MacBookPro13,2> <macOS;13.1;22C65> <com.apple.AuthKit/1 (com.apple.akd/1.0)>`, user agent `akd/1.0 CFNetwork/808.1.4`, a CFNetwork from a much older macOS than 13.1) got -29003 at this step every time. With the same Ycode on the same computer, SideStore's public v3 server (client info `<MacBookPro13,3> <Mac OS X;10.12.6;16G29> <com.apple.AuthKit/1 (com.apple.akd/1.0)>`, `akd/1.0 CFNetwork/811.5.4 Darwin/16.7.0`) passed all seven stages | Use a server that runs macOS anisette: the sheet offers **Use mac-ani.jkcoxson.com**. To compare servers, run `ycode appleid anisette-check --server <url> --verbose`. The check doesn't change your saved settings (see "Where the provisioning goes"). A public server is a third party: it sees the device data of the requests Ycode sends to Apple, never your password or a code |
+| 2, at `finish_provisioning` with "answered 401 (-29003: … possible environment mismatch.)" | Apple refuses the anisette server's own provisioning environment, not Ycode's requests. On 2026-12-15, dadoum/anisette-v3-server 2.2.2 (client info `<MacBookPro13,2> <macOS;13.1;22C65> <com.apple.AuthKit/1 (com.apple.akd/1.0)>`, user agent `akd/1.0 CFNetwork/808.1.4`, a CFNetwork from a much older macOS than 13.1) got -29003 at this step every time. With the same Ycode on the same computer, SideStore's public v3 server (client info `<MacBookPro13,3> <Mac OS X;10.12.6;16G29> <com.apple.AuthKit/1 (com.apple.akd/1.0)>`, `akd/1.0 CFNetwork/811.5.4 Darwin/16.7.0`) passed all seven stages | Use a server that runs macOS anisette, ideally your own with a current client profile ("Run a macOS-backed server in Docker"); the sheet also offers **Use mac-ani.jkcoxson.com**. To compare servers, run `ycode appleid anisette-check --server <url> --verbose`. The check doesn't change your saved settings (see "Where the provisioning goes"). A public server is a third party: it sees the device data of the requests Ycode sends to Apple, never your password or a code |
 | 2, at `finish_provisioning` with "answered 401" | Apple refused to finish the device's provisioning | Run the check again with `--verbose` and keep its output: it shows what Ycode sent (names only) and Apple's `Status`. Try once more with `--fresh` |
 | 2, at `provisioning_session` with "WebSocket" | The connection to the server's `/v3/provisioning_session` failed or the server refused the upgrade | Check that the server is a v3 server and that no proxy sits between Ycode and an `https://` server |
 | 3 | Provisioning worked, but the server didn't return headers | Restart the container. If Settings ▸ Accounts uses this server, its saved provisioning may be stale: choose another address in the sheet and then this one again (that forgets it), or check with `--fresh` |
@@ -281,6 +333,23 @@ outside Xcode. Use a separate Apple Account for development.
 The FAILED line shows the stage that failed, and whether the anisette server
 or Apple answered it.
 
+### Teams missing after sign-in
+
+If the account appears in Settings ▸ Accounts with no teams, the sign-in
+worked but Ycode couldn't read the teams. The sign-in log has a line that
+starts with "teams not read" and gives the reason. Read them again:
+
+```sh
+ycode appleid teams
+```
+
+With more than one Apple Account, add `--account <Apple ID>`. The command
+prints each team's name and ID (and its status, when it isn't active), saves
+them, and exits with a non-zero status and a short reason when Apple's answer
+can't be read. An account
+with no paid membership has only its personal team. A team you have left,
+or whose membership has ended, may be missing or shown with its status.
+
 ## If the code doesn't arrive
 
 - **The code step says "Apple didn't send a code to your other devices (…)".**
@@ -288,17 +357,22 @@ or Apple answered it.
   You can still type a code: on an iPhone, iPad or Mac signed in to the same
   Apple Account, get a verification code in Settings (under Sign-In &
   Security), or press *Send Code by Text Message*.
-- **The code step says the code was sent, but no device shows it.** Apple
-  accepted the request but showed nothing. Public reports from xtool's users
+- **The code step asks for a code, but no device shows a notification.**
+  A successful request response does not establish that a device displayed
+  the notification. Public reports from xtool's users
   name two causes: Advanced Data Protection on the account (xtool issue #407:
   turning it off helped), and anisette data from a server built on Android's
   libraries (xtool issue #378, error -80046; xtool now uses a server that runs
-  macOS anisette). Try another anisette server, or the text message.
+  macOS anisette). A code can be generated manually in Apple Account settings
+  on a trusted device. You can also try another anisette server or a text
+  message.
 - **"Apple didn't send a text message (Apple answered 403: …)".** The sign-in
   stays open: type a code from a device instead. Ycode asks for the account's
   trusted numbers first and uses the first one; Apple's own reason is in the
-  brackets. A 403 here usually means an Android-based anisette server: press
-  **Use mac-ani.jkcoxson.com** and sign in again.
+  brackets. This 403 also occurred with the public mac-ani server on
+  2026-12-15. It does not identify the server's backend. A freshly
+  provisioned macOS-backed server with a current client profile completed
+  sign-in in our test ("Run a macOS-backed server in Docker").
 - **"Apple's server answered 503 (busy or refused). Try again later."** Apple's
   edge refused the request before looking at the account. xtool's users see
   the same (xtool issues #404, #510); it was once caused by a User-Agent that
@@ -306,13 +380,14 @@ or Apple answered it.
   own. Wait, then sign in again (a new code is needed).
 
 - **"Apple accepted the code, then asked for two-factor authentication
-  again."** The code was right, but Apple wouldn't finish the sign-in with
-  this anisette server's device data. Apple refuses two-factor steps for
-  servers built on Android's libraries (xtool issue #378). iloader lists
-  `ani.sidestore.io` and other `ani.*` servers as old Android servers. Press
-  **Use mac-ani.jkcoxson.com** (xtool's default, which runs macOS anisette)
-  and sign in again. With such a server, the text message and the device
-  prompt usually work too.
+  again."** Ycode observed successful code validation, followed by another
+  2FA challenge on the next password exchange. This happened with the
+  public mac-ani server on 2026-12-15, so switching from an Android-based
+  server to mac-ani is not a guaranteed fix. The anisette device profile or
+  saved provisioning state may be involved. A freshly provisioned
+  macOS-backed server with a current client profile completed sign-in in our
+  test: see "Run a macOS-backed server in Docker". Use a new volume when you
+  change the profile.
 
 ## The sign-in log
 

@@ -499,7 +499,7 @@ Results:
   Dark: `appleid: ok` at both sizes, 52 checks each.
 - Lint: 0 violations in the 11 touched Swift files.
 
-### What the next live try should show
+### Expected result before the 17:07 live try
 
 With the default server (tick the acknowledgement after reading it):
 - No warning under the field.
@@ -512,4 +512,141 @@ With the default server (tick the acknowledgement after reading it):
   provisioning is forgotten): `startMachineProvisioning`,
   `/v3/provisioning_session`, `finishMachineProvisioning` before `init`.
 - If it still fails with this server, no suggestion appears (the field
-  already holds it); the log's `au`, `em` and identity line say why.
+  already holds it); the log records `au`, `em` and identity consistency.
+
+### Observed 2026-12-15 live result and follow-up
+
+The owner authorized one live Ycode attempt with the public mac-ani server.
+Its provisioning passed. The first password exchange returned 409 for 2FA.
+The trusted-phone lookup and automatic text request returned 403. Ycode's
+trusted-device request returned HTTP 200, but the owner reported no iOS or
+macOS notification and obtained a code manually from iPhone Apple Account
+settings. Ycode's code validation returned HTTP 200; the next password
+exchange again returned 409 for 2FA. All logged device-identity fields
+remained stable. No app token, team, ASC or signing step was reached. The
+log therefore narrows the failure, but it does not establish Apple's reason
+for the second challenge.
+
+The public server advertised an old macOS 10.12.6 client profile. A
+[separate iloader report](https://github.com/nab138/iloader/issues/1304)
+describes successful 2FA after pairing a current macOS client profile with
+fresh provisioning state. That is a lead, not a result for this account.
+An isolated Thor macOS ADI server with a current client profile and matching
+user agent has passed Ycode's seven credential-free provisioning stages;
+its account 2FA result is unknown.
+
+The spec, sign-in text and Linux guide now state these limits. The code
+prompt does not claim a trusted-device notification appeared based only on
+HTTP 200. A new sign-in sheet starts with the server acknowledgement
+unticked, and editing the server address clears it. An automatic text 403 is
+shown even when the public mac-ani server is already selected; the UI offers
+the one-click server switch only for a different selected server.
+
+### Live result of 2026-12-15 18:33: sign-in completed
+
+With a self-run anisette-server-rs (`--backend macos`, client info
+`<MacBookPro18,3> <Mac OS X;27.2.1;26B131> <com.apple.AuthKit/1 (com.apple.akd/1.0)>`,
+user agent `akd/1.0 CFNetwork/3896.200.61 Darwin/27.2.0`, a new volume) on
+the Thor's loopback, the owner signed in from the Linux IDE. The sanitized
+sign-in log shows: fresh provisioning (start and finish 200, ec 0); the
+first password exchange 409 for the trusted device; trusted-device request
+and code validation 200; the second password exchange **200** with no
+`secondaryAuth`; the device identity unchanged across the exchanges;
+`apptokens` 200, ec 0; `listTeams.action` 200. The account appears in
+Settings ▸ Accounts. Not yet run live: certificates, devices, App IDs and
+profiles through the account (automatic signing).
+
+The Linux guide now recommends this setup ("Run a macOS-backed server in
+Docker"). The Swift side of commit `bc1c49b7` (the neutral two-factor hint,
+the code prompt, the acknowledgement reset, the suggestion only for another
+server) was written in a session that had also read the dirty `adid`
+analysis, so it was not merged; a clean agent implements the same spec
+changes (B7-F15-APPLEID3).
+
+
+## B7-F15-APPLEID3 (clean implementation of the 311e994f spec changes)
+
+Written from `specs/ide/apple-account.md` only (clean room; commit
+`bc1c49b7` was not read).
+
+- §2 code prompt: trusted-device and already-sent deliveries now read
+  "Enter the verification code from a device signed in to this Apple
+  Account." (no claim that a code was sent). The text-message and
+  not-sent prompts are unchanged.
+- §2 hint: `AppleIDErrorText.twoFactorRefusedHint` is the spec's line
+  "The anisette device profile or saved state may be incompatible. A
+  freshly provisioned server with a current macOS client profile may
+  help." (after a second 409 and after a text message refused with 403).
+- §2 automatic text refused with 403 right after Sign In: the note and the
+  hint show with any server, also when mac-ani.jkcoxson.com is selected;
+  the "Use mac-ani.jkcoxson.com" suggestion only for a different server.
+- §4 acknowledgement: a new sign-in model starts unticked even for an
+  acknowledged saved server; changing `serverAddress` clears it (the macOS
+  sheet's checkbox follows when the field is edited).
+- §4.1 the Android-host warning uses the new wording; doc comments no
+  longer state that Apple refuses Android data as a fact.
+- Tests: `FakeNetwork.anisetteHost` lets a test stand the fake anisette
+  server in for the suggested host (still no network). New tests:
+  `aNewSheetStartsUntickedForASavedServer`,
+  `editingTheServerClearsTheAcknowledgement`,
+  `aRefusedAutomaticTextWithTheSuggestedServerSelected`; exact-text checks
+  for the code prompts, the second-409 hint and the warning; the macOS
+  sheet test checks the checkbox unticks on edit.
+
+Results (Mac, `--filter 'YcodeAppleIDTests|AppleIDSheetTests|AccountsPageTests'`):
+YcodeAppleIDTests 103 tests in 22 suites passed; AppleIDSheetTests 5 tests
+passed; AccountsPageTests 6 tests passed. SwiftLint clean on the touched
+files.
+
+Not changed: the spec's §2 stage table still quotes "Enter the
+verification code sent to your other devices."; the rule text below it
+takes precedence.
+
+- Default Server text (spec a90fa92c, §4): a new sheet with no saved server
+  starts with `http://127.0.0.1:6971` (`AnisetteServers.defaultAddress`,
+  the self-run macOS-backed server), unticked; mac-ani stays the one-click
+  suggestion (`AnisetteServers.recommended`). The 6969 auto-fill is
+  unchanged and still applies only to an empty field. New tests
+  `aFreshSheetStartsWithTheLocalServerUnticked` and
+  `aSecond409WithTheLocalDefaultSuggestsMacAni`. Results: YcodeAppleIDTests
+  104 tests in 22 suites passed; AppleIDSheetTests 5 passed;
+  AccountsPageTests 6 passed.
+- Command line uses Apple Accounts (parity with xcodebuild): `ycode
+  provision` and `ycodebuild` now call `AppleIDAccounts.registerProvisioning()`
+  at start-up, as both IDEs do, so `ProvisioningAccounts` (and
+  `-allowProvisioningUpdates`) see signed-in Apple Accounts, not only API
+  keys. `ycodebuild-cli` gains the `YcodeAppleID` dependency;
+  `registerProvisioning` takes an optional team cache for tests. New test
+  `registrationAddsStoredAppleAccounts`. Results: YcodeAppleIDTests 105
+  tests in 22 suites passed; AppleIDSheetTests 5 passed; AccountsPageTests
+  6 passed.
+- Empty teams after the live Linux sign-in: the log line "answer
+  text/x-xml-plist, 1207 bytes" is printed only when the answer does not
+  parse as a property list, so `teams()` most likely threw `badAnswer`,
+  and the sheet swallowed it, keeping the account with no teams. Now the
+  failure is logged ("teams not read: …"). An unreadable answer logs its
+  format (XML, binary plist, gzip, JSON, HTML), size and the parser's
+  message. A readable one logs the root's key names and types, each entry
+  (kept or dropped) with its key types, a known status word and whether it
+  has an Apple Developer Program membership, and the counts. Values are
+  never logged. Entries are kept whenever they have a team ID (a number is
+  accepted, a missing name becomes the ID), with their status. Entries but
+  none readable is `badAnswer`. New command `ycode appleid teams [--account
+  <apple id>]` reads the teams again with the stored token and saved
+  server and saves them. Tests: `AppleIDTeamsTests` (3). Results:
+  YcodeAppleIDTests 108 tests in 23 suites passed; AppleIDSheetTests 5
+  passed; AccountsPageTests 6 passed.
+- gzip answers on Linux: the live `ycode appleid teams` on the Thor logged
+  "listTeams answer is not a property list: gzip, 1206 bytes". Apple's
+  developer services send `Content-Encoding: gzip`, and the libcurl path
+  (`AppleHostsTLS`, every https request to `*.apple.com` on Linux:
+  GrandSlam, QH65B2, /v1) never asked libcurl to decode. It now sets
+  `CURLOPT_ACCEPT_ENCODING` to "" (libcurl offers its encodings and decodes,
+  as URLSession does on macOS). An answer still gzip-compressed under that
+  header is an error, not data. No code set `Accept-Encoding` by hand.
+  Tests: `decodesAGzipAnswer` (Linux: a local `openssl s_server -HTTP`
+  answering a gzip body with `Content-Encoding: gzip`) and
+  `aGzipBodyLeftEncodedIsNoticed`. Mac: YcodeAppleIDTests 109 tests in 23
+  suites passed; AppleIDSheetTests 5; AccountsPageTests 6. Linux (swift:6.4
+  container, arm64, offline): YcodeAppleIDTests 113 tests in 24 suites
+  passed; `decodesAGzipAnswer` fails without the option.

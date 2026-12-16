@@ -1,16 +1,23 @@
 // Which anisette servers the sign-in suggests and which it warns about
 // (B7-F15-APPLEID, owner decisions of 2026-12-15).
 //
-// Apple refuses the two-factor steps of GrandSlam for device data computed
-// with Android's libraries (xtool issue #378 and pull request #380, which
-// moved xtool's default to a server that runs macOS anisette). The sheet
-// therefore starts with a macOS-based server in the field (xtool's
-// default), still unticked, and warns when the typed server is one a public
-// list names as Android-based. A warning only: the user may still use it.
+// Reports associate refused GrandSlam two-factor steps with device data
+// computed with Android's libraries (xtool issue #378 and pull request #380,
+// which moved xtool's default to a server that runs macOS anisette); an old
+// macOS client profile can give the same symptoms (spec §4.1). The field
+// starts with the self-run macOS-backed server's local address (owner
+// decision, 2026-12-15 evening), still unticked; the public macOS-based
+// server is the one-click suggestion. The sheet warns when the typed server
+// is one a public list names as Android-based. A warning only: the user may
+// still use it.
 import Foundation
 
 public enum AnisetteServers {
-    /// The macOS-based server the field starts with (xtool's default since 1.23.0).
+    /// What the Server field starts with when no server was saved: the self-run
+    /// macOS-backed server of docs/APPLE-ACCOUNT-LINUX.md (spec §4).
+    public static let defaultAddress = "http://127.0.0.1:6971"
+
+    /// The public macOS-based server the one-click suggestion names (xtool's default since 1.23.0).
     public static let recommended = "https://mac-ani.jkcoxson.com"
     public static let recommendedHost = "mac-ani.jkcoxson.com"
 

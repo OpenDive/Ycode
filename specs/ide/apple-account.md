@@ -44,8 +44,8 @@ under the content says why the last step failed.
 
 | Stage | Content | Buttons |
 |---|---|---|
-| Credentials | "Sign in with your Apple Account"; *Apple Account:* field (placeholder "Email or Phone Number"); *Password:* secure field ("Required"); a note that the password is sent only to Apple as a cryptographic proof and never stored; a note that Apple can change or restrict these private services and that a separate Apple Account should be used for development; the "Anisette Server" heading, disclosure text, *Server:* field (it starts with `https://mac-ani.jkcoxson.com`, §4), a warning line under it for a known Android-based server (§4.1), and the acknowledgement checkbox (§4). | Cancel, Sign In (default) |
-| Code | "Two-Factor Authentication"; "Enter the verification code sent to your other devices." (or "…to your trusted phone number." after a text message); a centred code field ("6-digit code"); a "Send Code by Text Message" link while the code went to devices. | Cancel, Continue (default) |
+| Credentials | "Sign in with your Apple Account"; *Apple Account:* field (placeholder "Email or Phone Number"); *Password:* secure field ("Required"); a note that the password is sent only to Apple as a cryptographic proof and never stored; a note that Apple can change or restrict these private services and that a separate Apple Account should be used for development; the "Anisette Server" heading, disclosure text, *Server:* field (it starts with `http://127.0.0.1:6971`, §4), a warning line under it for a known Android-based server (§4.1), and the acknowledgement checkbox (§4). | Cancel, Sign In (default) |
+| Code | "Two-Factor Authentication"; "Enter the verification code from a device signed in to this Apple Account." (or "…to your trusted phone number." after a text message); a centred code field ("6-digit code"); a "Send Code by Text Message" link while the code went to devices. | Cancel, Continue (default) |
 | Working | a small spinner and "Signing in…", "Verifying…" or "Reading your teams…". | Cancel |
 
 Rules:
@@ -64,8 +64,15 @@ Rules:
   verification code is incorrect." A wrong password returns to
   Credentials with Apple's message.
 - After the code is accepted the sheet reads the account's name and
-  teams, adds the account, and closes.
-- When Apple refuses to notify the devices (§3.4), the Code stage says
+  teams, adds the account, and closes. When the teams can't be read, the
+  account is still added, with no teams, and the sign-in log says why
+  ("teams not read: …"). `ycode appleid teams [--account <Apple ID>]`
+  reads them again and saves them; it exits non-zero with a short reason
+  when Apple's answer can't be read.
+- A successful trusted-device HTTP response does not prove that a
+  notification appeared on another device. The Code stage asks for a
+  verification code **from** a trusted device, without claiming one was sent.
+  When Apple refuses to notify the devices (§3.4), the Code stage says
   so instead of "…sent to your other devices": "Apple didn't send a code
   to your other devices (<Apple's reason>). Get a verification code on a
   device signed in to this Apple Account (in Settings, under Sign-In &
@@ -79,10 +86,12 @@ Rules:
   returns to Credentials with a short message (a new sign-in needs a new
   code). When the password exchange after an accepted code still answers
   409, the message is "Apple accepted the code, then asked for two-factor
-  authentication again." with the line "Apple may be refusing the anisette
-  server's device data for two-factor steps (servers built on Android's
-  libraries are refused). Try a server that runs macOS anisette." A text
-  message refused with 403 adds the same line.
+  authentication again." with the line "The anisette device profile or
+  saved state may be incompatible. A freshly provisioned server with a
+  current macOS client profile may help." A text message refused with 403
+  shows the same possible-cause line even when the selected server already
+  runs macOS anisette. The one-click suggestion of §4.1 appears only when
+  the selected server is different from the suggested one.
 - Messages are short and name the host: "Can't find the server
   <host>. Check the address.", "Can't connect to <host>. Check that the
   server is running and the address is right.", "<host> didn't answer
@@ -93,7 +102,7 @@ Rules:
   device data. Try a different anisette server."; −80046 adds "Apple may
   be refusing the anisette server's device data for sign-in. Try a
   different anisette server."
-- After a failure that an Android-based anisette server causes (§4.1),
+- After an anisette-related failure (§4.1) with another server selected,
   the problem ends with the line "Try mac-ani.jkcoxson.com, a
   macOS-based anisette server." and a link button "Use
   mac-ani.jkcoxson.com" sits under it. The button ends the sign-in,
@@ -187,7 +196,16 @@ headers (§4) and the client headers `X-Mme-Client-Info`,
    `X-Apple-GS-Token` = the app token. Teams and the developer's name come
    from the property-list service
    `https://developerservices2.apple.com/services/QH65B2/<action>.action?clientId=XABBG36SBA`
-   (`listTeams`, `viewDeveloper`). Everything else uses App Store Connect
+   (`listTeams`, `viewDeveloper`). The `listTeams` answer is a property
+   list whose `teams` array holds one dictionary per team: `teamId`,
+   `name`, `type` (for example "Individual" or "Company/Organization"),
+   `status` and the membership details. Ycode keeps every entry that has
+   a `teamId` (a number is turned into text), uses the ID as the name when
+   `name` is missing, and keeps `status`; an entry without a `teamId` is
+   skipped. Apple may send this answer compressed (`Content-Encoding:
+   gzip`): every request to Apple's hosts asks for and accepts a
+   compressed answer and decodes it before parsing, on macOS and on Linux.
+   Everything else uses App Store Connect
    API resources under `https://developerservices2.apple.com/services/v1/`
    (`bundleIds`, `bundleIdCapabilities`, `certificates`, `devices`,
    `profiles`), always sent as POST: a GET or DELETE carries
@@ -206,9 +224,14 @@ software computes.
   `GET /v3/client_info`; a WebSocket `/v3/provisioning_session` that
   relays GrandSlam's `midStartProvisioning`/`midFinishProvisioning`;
   `POST /v3/get_headers`). The Server field starts with
-  `https://mac-ani.jkcoxson.com`, a server that runs macOS anisette
-  (xtool's default) and is run by a third party; a server saved by an
-  earlier sign-in is shown instead. The acknowledgement starts unticked
+  `http://127.0.0.1:6971`, the address of the self-run macOS-backed
+  server in `docs/APPLE-ACCOUNT-LINUX.md` (owner decision, 2026-12-15:
+  that setup completed sign-in where the public server did not); a
+  server saved by an earlier sign-in is shown instead. When nothing
+  answers there, Sign In fails with the usual "Can't connect to
+  127.0.0.1…" message. `https://mac-ani.jkcoxson.com`, a public server
+  that runs macOS anisette (xtool's default), stays the one-click
+  suggestion of §2. The acknowledgement starts unticked
   and Sign In is refused until it is ticked, so nothing is sent to any
   server before that. The sheet discloses that the server is a third
   party that sees the device data of every request (not the password or
@@ -217,13 +240,21 @@ software computes.
   typed in the same field. (The earlier automatic fill of
   `http://127.0.0.1:6969` when a server answers there applies only to an
   empty field, so it no longer happens by default.) The device's provisioning (`adi_pb`) is kept with
-  the account secrets and forgotten when the server changes.
+  the account secrets and forgotten when the server changes. A new sign-in
+  sheet starts with the third-party acknowledgement unticked, even if a
+  previously saved server was acknowledged. Editing the Server address
+  clears that acknowledgement until the user ticks it for the new address.
 - No route through the system's own frameworks is used.
 
 ### 4.1 Android-based and macOS-based servers
 
-Apple refuses the GrandSlam two-factor steps for anisette data computed
-with Android's libraries. The failures that point to such a server:
+Reports associate GrandSlam two-factor refusals with anisette data computed
+with Android's libraries. The same symptoms can also occur with a
+macOS-derived server whose client profile is old. These failures suggest
+checking the selected server and profile; they do not identify the backend. A server run by the user with a macOS backend, a
+current macOS client profile and fresh provisioning state completed the
+whole sign-in (two-factor authentication, app tokens, teams) on ARM64 Linux
+where the public mac-ani server gave the second 409. The failures:
 
 | Failure | Where |
 |---|---|
@@ -232,10 +263,11 @@ with Android's libraries. The failures that point to such a server:
 | the password exchange after an accepted code answers 409 again | after Continue on the Code stage |
 | −80046 ("This action cannot be completed at this time") | after the code (Ycode's addition: the error xtool #378 reports, same cause) |
 
-Each of these shows the suggestion of §2. Hosts that public lists name
+Each of these shows the suggestion of §2 when a different server is
+selected. Hosts that public lists name
 as Android-based get the warning "Two-factor authentication may fail
 with this server: it computes the device data with Android's libraries,
-which Apple refuses for two-factor steps. A macOS-based server such as
+which have been associated with refused two-factor steps. A macOS-based server such as
 mac-ani.jkcoxson.com is suggested." under the Server field while the
 typed address's host is on the list (case-insensitive, with or without
 a scheme, port or path; a subdomain such as `new.ani.sidestore.io` is a
@@ -279,7 +311,13 @@ the certificate and devices; write it to the profiles folder as
 | §4.1 the list of Android-based hosts | 1 (iloader, MIT, https://github.com/nab138/iloader: `src/pages/Settings.tsx` at commit 0464ab04 (2026-12-03), the list headed "Old android servers"; read 2026-12-15) |
 | §4 `mac-ani.jkcoxson.com` runs macOS anisette and is xtool's default | 1 (xtool, MIT: `Sources/XKit/GrandSlam/Anisette/OmnisetteADIProvider.swift` on main, read 2026-12-15; pull request #380, release 1.23.0 (2026-10-22); iloader's current list at 0464ab04 puts it first among "new mac/windows servers") |
 | §4.1 the failures that point to an Android-based server (−29003, 403 on text messages, a second 409 after the code, −80046) | 1 (xtool issues #345, #378 and pull request #380); the owner's live tries of 2026-12-14 and 2026-12-15 (`docs/beta7/b7-f15-appleid.md`) |
+| §2, §4.1 macOS-derived servers can give the same 403 and second 409; an old client profile may be a cause; the neutral error text and consent reset | 3 (owner's 2026-12-15 live Ycode trace with public mac-ani and UI observation); external black-box comparison in [iloader #1304](https://github.com/nab138/iloader/issues/1304) |
+| §4.1 a self-run macOS-backed server with a current client profile and fresh state completes sign-in on ARM64 Linux | 3 (owner's 2026-12-15 18:33 live Ycode trace on the Thor: second password exchange 200, `apptokens` 200, `listTeams.action` 200; server anisette-server-rs, GPL-2.0, `--backend macos`) |
+| §2 the account is kept with no teams when they can't be read, the "teams not read" log line, `ycode appleid teams` | Ycode's own (orchestrator's decision 2026-12-15, after a live sign-in on the Thor stored an account with no teams) |
+| §3 the `listTeams` entry keys and the lenient reading | 1 (xtool, MIT: `DeveloperServicesTeam` at 27c3022a) |
+| §3 the `listTeams` answer can arrive gzip-compressed, and Linux didn't decode it | 3 (Ycode's own log on the Thor, 2026-12-15: `listTeams.action` 200, `text/x-xml-plist`, 1206 bytes that began with the gzip signature, so the property-list parser refused them) |
 | §2, §4, §4.1 the default Server text, the suggestion with its fill button, and the warning (never a block) | the owner's decisions of 2026-12-15 (`docs/beta7/b7-f15-appleid.md`, "Owner decisions of 2026-12-15") |
+| §2, §4 the default Server text `http://127.0.0.1:6971` (replacing mac-ani as the starting text) | the owner's decision of 2026-12-15 evening, after the live results |
 | §3.4 the two-factor request headers, exactly (15 names, values and formats) and the second exchange after the code | 1 (xtool `GrandSlamTwoFactorRequest`, `GrandSlamClient`, `AnisetteData`, `DeviceInfo`, `GrandSlamAuthenticateOperation` at a6373094) |
 | §2 asking the devices for an unknown mode, the 30-second limit, the short messages, the sign-in log, the sheet's scrolling | Ycode's own (B7-F15-APPLEID, `docs/beta7/b7-f15-appleid.md`) |
 | §4 a user-chosen server on both platforms | orchestrator's decision 2026-12-11 (`docs/beta7/b7-appleid.md`) |

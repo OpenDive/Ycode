@@ -14,11 +14,17 @@ extension WorkspaceSession {
     /// a client is meant to ask for this baseline right after
     /// `configurationDone`. Without it the first stop's list was the
     /// launch-time one ("Thread 1" alone, while the app had six threads at
-    /// a breakpoint in its `body`). The baseline is read and dropped here,
-    /// so every stop reads the threads the debugger has then.
+    /// a breakpoint in its `body`). The baseline is read here, so every
+    /// stop reads the threads the debugger has then; only a thread ID of it
+    /// is kept. lldb-dap then resumes the process without a stop event (an
+    /// attach too) and answers `threads` with an error until the process
+    /// stops, so Pause names that thread (`pauseThreadID`). Dropping the
+    /// whole baseline left Pause without a thread: it did nothing until the
+    /// process stopped on its own (B7-CI-FLAKES, seen as
+    /// `DebuggerDepthTests.attachToOwnProcess` timing out on CI).
     func takeLaunchThreadBaseline() async {
         guard let client = debugClient else { return }
-        _ = try? await client.threads()
+        pauseThreadID = (try? await client.threads())?.first?.id
     }
 
     /// Reads the other threads' stacks for this stop (at most

@@ -91,13 +91,14 @@ enum AppleAnswer {
 public enum AppleIDErrorText {
     /// Added when Apple refuses an anisette server's provisioning with -29003.
     public static let environmentMismatchHint = "Apple refused the anisette server's device data. Try a different anisette server."
-    /// Added when Apple answers -80046 ("This action cannot be completed at this time").
-    /// Apple refuses two-factor steps for device data from anisette servers built on
-    /// Android's libraries (xtool #378, #380; iloader lists them as old Android servers).
-    public static let twoFactorRefusedHint = "Apple may be refusing the anisette server's device data for two-factor steps (servers built on Android's libraries are refused). Try a server that runs macOS anisette."
-    /// The errors an Android-based anisette server causes (the sheet then suggests a
-    /// macOS-based server, B7-F15): -29003 at provisioning, a second 409 after an
-    /// accepted code, and -80046 (xtool #378's error, the same cause). A text message
+    /// Added after a second 409 following an accepted code and after a text message
+    /// refused with 403. Reports associate these with anisette servers built on Android's
+    /// libraries (xtool #378, #380), but a macOS-derived server with an old client profile
+    /// can give them too; they do not identify the backend (spec §2, §4.1).
+    public static let twoFactorRefusedHint = "The anisette device profile or saved state may be incompatible. A freshly provisioned server with a current macOS client profile may help."
+    /// The errors that point to the anisette server (the sheet then suggests a
+    /// macOS-based server when another is selected, B7-F15): -29003 at provisioning, a
+    /// second 409 after an accepted code, and -80046 (xtool #378's error). A text message
     /// refused with 403 is read from the sign-in (`AppleIDSignIn.textRefused`).
     public static func pointsToAnisetteServer(_ error: Error) -> Bool {
         switch error {

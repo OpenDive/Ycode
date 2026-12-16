@@ -40,6 +40,7 @@ func usage() -> Never {
            ycode codesign sign|verify|display ...   sign a bundle without codesign (ycode codesign for details)
            ycode provision --bundle-id ID --team T [--dry-run] ...   automatic signing assets (ycode provision --help)
            ycode appleid anisette-check --server <url> [--json] [--fresh]   check an anisette server for Apple Account sign-in
+           ycode appleid teams [--account <apple id>]   read a signed-in Apple Account's teams again
            ycode roundtrip [--print] <path.xcodeproj|.xcscheme|contents.xcworkspacedata>...
            ycode profile record|summary|tree|flame|annotate|symbolicate ...   (ycode profile for details)
            ycode preview --list <file.swift>
@@ -554,8 +555,9 @@ case "codesign":
     // Signing without Apple's codesign (specs/ide/signing.md §8).
     exit(CodesignCLI.run(args))
 case "provision":
+    AppleIDAccounts.registerProvisioning()   // Accounts from Settings ▸ Accounts include Apple Accounts, as in the IDEs.
     exit(ProvisionCLI.run(args)) // Automatic provisioning (docs/beta7/b7-autoprov.md); --dry-run sends nothing.
-case "appleid": exit(AppleIDCLI.run(args)) // Anisette server check (docs/APPLE-ACCOUNT-LINUX.md, AnisetteCheck.swift).
+case "appleid": exit(AppleIDCLI.run(args)) // Anisette server check and teams (docs/APPLE-ACCOUNT-LINUX.md, AnisetteCheck.swift).
 case "roundtrip":
     let printOutput = args.contains("--print")
     let paths = args.filter { $0 != "--print" }

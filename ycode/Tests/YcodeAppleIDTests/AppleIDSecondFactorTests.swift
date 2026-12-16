@@ -178,6 +178,11 @@ import FoundationNetworking
 
         #expect(step4 == .needsCode(.notSent("This action cannot be completed at this time. (-80046)")))
         #expect(AppleIDSignInPage.codePrompt(.notSent("Apple answered 403")).hasPrefix("Apple didn't send a code to your other devices (Apple answered 403). "))
+        // Spec §2: a code *from* a trusted device, without claiming one was sent.
+        for delivery in [AppleIDCodeDelivery.trustedDevice, .alreadySent] {
+            #expect(AppleIDSignInPage.codePrompt(delivery) == "Enter the verification code from a device signed in to this Apple Account.")
+        }
+        #expect(AppleIDSignInPage.codePrompt(.textMessage) == "Enter the verification code sent to your trusted phone number.")
     }
 
     /// The trusted numbers are listed first (`GET /auth`); the text and the code check use the listed ID.
@@ -445,12 +450,16 @@ import FoundationNetworking
         return m
     }
 
-    @Test func theFieldStartsWithTheMacOSServerUnticked() {
+    /// Spec §4: a fresh sheet starts with the self-run server's local address, unticked;
+    /// mac-ani stays the suggestion.
+    @Test func aFreshSheetStartsWithTheLocalServerUnticked() {
         let dir = AppleIDProvisioningTests.scratch()
         defer { try? FileManager.default.removeItem(at: dir) }
         let m = AppleIDSignInModel(accounts: AppleIDAccounts(directory: dir, secrets: MemorySecretStore(), transport: FakeNetwork()))
-        #expect(AnisetteServers.recommended == "https://mac-ani.jkcoxson.com")
-        #expect(m.serverAddress == "https://mac-ani.jkcoxson.com" && !m.serverAcknowledged && m.serverWarning == nil)
+        #expect(AnisetteServers.defaultAddress == "http://127.0.0.1:6971")
+        #expect(AnisetteServers.recommended == "https://mac-ani.jkcoxson.com" && AnisetteServers.recommendedHost == "mac-ani.jkcoxson.com")
+        #expect(m.serverAddress == "http://127.0.0.1:6971" && !m.serverAcknowledged && m.serverWarning == nil)
+        #expect(m.canSuggestServer, "the local default is not the suggested server")
         m.appleID = "dev@example.com"
         m.password = "pw"
         #expect(!m.canSignIn && m.credentialsProblem?.contains("third party") == true, "nothing is sent until the box is ticked")
@@ -459,7 +468,35 @@ import FoundationNetworking
         let accounts = AppleIDAccounts(directory: dir, secrets: MemorySecretStore(), transport: FakeNetwork())
         try? accounts.setAnisetteServer(AnisetteServerSetting(address: "https://anisette.example.com", acknowledged: true))
         let earlier = AppleIDSignInModel(accounts: accounts)
-        #expect(earlier.serverAddress == "https://anisette.example.com" && earlier.serverAcknowledged)
+        #expect(earlier.serverAddress == "https://anisette.example.com")
+    }
+
+    /// Spec §4: a new sheet starts unticked even when the saved server was acknowledged.
+    @Test func aNewSheetStartsUntickedForASavedServer() throws {
+        let dir = AppleIDProvisioningTests.scratch()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let accounts = AppleIDAccounts(directory: dir, secrets: MemorySecretStore(), transport: FakeNetwork())
+        try accounts.setAnisetteServer(AnisetteServerSetting(address: "https://anisette.example.com", acknowledged: true))
+        #expect(accounts.anisetteServer?.acknowledged == true)
+        let m = AppleIDSignInModel(accounts: accounts)
+        #expect(m.serverAddress == "https://anisette.example.com" && !m.serverAcknowledged)
+        m.appleID = "dev@example.com"
+        m.password = "pw"
+        #expect(!m.canSignIn && m.credentialsProblem?.contains("third party") == true)
+    }
+
+    /// Spec §4: editing the Server address clears the acknowledgement until it is ticked again.
+    @Test func editingTheServerClearsTheAcknowledgement() {
+        let dir = AppleIDProvisioningTests.scratch()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let m = model(dir)
+        #expect(m.serverAcknowledged && m.canSignIn)
+        m.serverAddress = "https://anisette.test"
+        #expect(m.serverAcknowledged, "the same address again is not an edit")
+        m.serverAddress = "https://anisette.test/"
+        #expect(!m.serverAcknowledged && !m.canSignIn)
+        m.serverAcknowledged = true
+        #expect(m.canSignIn)
     }
 
     @Test func aKnownAndroidServerIsWarnedAboutNotBlocked() {
@@ -468,6 +505,7 @@ import FoundationNetworking
         let m = model(dir, server: "https://ani.sidestore.io")
         #expect(m.serverWarning == AppleIDSignInPage.serverWarning)
         #expect(m.serverWarning?.contains("mac-ani.jkcoxson.com") == true)
+        #expect(m.serverWarning?.contains("which have been associated with refused two-factor steps.") == true)
         #expect(m.canSignIn, "a warning, never a block")
         for typed in ["ani.sidestore.io", "HTTPS://Ani.SideStore.io/", "https://ani.stikstore.app/v3", "anisette.wedotstud.io:443"] {
             m.serverAddress = typed
@@ -499,7 +537,9 @@ import FoundationNetworking
         await m.signIn()
         m.code = "123456"
         await m.submitCode()
-        #expect(m.problem?.hasPrefix("Apple accepted the code, then asked for two-factor authentication again.") == true)
+        #expect(m.problem?.hasPrefix("Apple accepted the code, then asked for two-factor authentication again.\n"
+            + "The anisette device profile or saved state may be incompatible. "
+            + "A freshly provisioned server with a current macOS client profile may help.") == true)
         expectSuggestion(m, .credentials, "a second 409")
     }
 
@@ -524,6 +564,49 @@ import FoundationNetworking
         await m.signIn()
         #expect(m.problem?.hasPrefix(AppleIDSignInPage.textRefusedNote) == true)
         expectSuggestion(m, .code(.trustedDevice), "Apple asked for a text message and refused it with 403")
+    }
+
+    /// Spec §2, §4: a failure pointing to the server suggests mac-ani while the field holds
+    /// the local default (the fake answers for 127.0.0.1; nothing leaves the process).
+    @Test func aSecond409WithTheLocalDefaultSuggestsMacAni() async {
+        let dir = AppleIDProvisioningTests.scratch()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let gs = FakeGrandSlam(appleID: "dev@example.com", password: "correct horse", secondFactor: .trustedDevice)
+        gs.asksAgainAfterCode = true
+        let net = FakeNetwork()
+        net.grandSlam = gs
+        net.anisetteServer = FakeAnisetteServer()
+        net.developer = FakeDeveloperServices()
+        net.anisetteHost = "127.0.0.1"
+        let m = AppleIDSignInModel(accounts: AppleIDAccounts(directory: dir, secrets: MemorySecretStore(), transport: net))
+        m.chooseKind()
+        #expect(m.serverAddress == AnisetteServers.defaultAddress)
+        m.appleID = "dev@example.com"
+        m.password = "correct horse"
+        m.serverAcknowledged = true
+        await m.signIn()
+        #expect(net.requests.contains { $0.url.absoluteString.hasPrefix("http://127.0.0.1:6971/") })
+        m.code = "123456"
+        await m.submitCode()
+        #expect(m.problem?.hasPrefix(GrandSlamError.stillNeedsSecondFactor("").description + "\n" + AppleIDErrorText.twoFactorRefusedHint) == true)
+        expectSuggestion(m, .credentials, "a second 409 with the local default selected")
+    }
+
+    /// Spec §2: with the suggested server already selected, the refused text still shows
+    /// the note and its possible cause, but no suggestion and no button.
+    @Test func aRefusedAutomaticTextWithTheSuggestedServerSelected() async {
+        let dir = AppleIDProvisioningTests.scratch()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let gs = FakeGrandSlam(appleID: "dev@example.com", password: "correct horse", secondFactor: .textMessage)
+        gs.textRefusal = (403, AppleIDSecondFactorTests.xmluiRefusal)
+        // The fake answers for the suggested server's host; nothing goes to the network.
+        let net = FakeNetwork()
+        net.anisetteHost = AnisetteServers.recommendedHost
+        let m = model(dir, gs, server: AnisetteServers.recommended, net: net)
+        await m.signIn()
+        #expect(m.stage == .code(.trustedDevice))
+        #expect(m.problem == AppleIDSignInPage.textRefusedNote + "\n" + AppleIDErrorText.twoFactorRefusedHint)
+        #expect(!m.suggestsRecommendedServer)
     }
 
     /// Apple refuses the anisette server's provisioning with -29003 (the owner's local

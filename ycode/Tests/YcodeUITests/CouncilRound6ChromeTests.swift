@@ -377,7 +377,11 @@ extension CouncilRound6ChromeTests {
         spin(0.4)
         let call = (t1 - t0) * 1000
         print("R6CHROME narrowing: call \(Int(call)) ms, editor \(editorWidth) wide after it, fits \(settled - runs) then \(wc.toolbarControls.fitRuns - settled)")
-        #expect(call < 120, "\(call)")
+        // About 120 ms locally (H.3). On a hosted runner the debug build's
+        // layout and display of the narrower window took 134 ms once (57 ms
+        // in the next run): there the budget is the reference's own 222 ms.
+        let budget = CITiming.budget(120, ci: 222)
+        #expect(call < budget, "\(call) ms, budget \(budget) ms")
         #expect(wc.toolbarControls.fitRuns == settled && wc.toolbarFit.schemeGlyphsOnly)
         // Laid out in the call: the editor is already the narrower width.
         #expect(abs(wc.editor.view.frame.width - editorWidth) < 1)

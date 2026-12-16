@@ -445,7 +445,7 @@ final class NamesBox: @unchecked Sendable {
         m.appleID = "dev@example.com"
         m.password = "pw"
         // The macOS-based server is filled in (B7-F15); emptied, its address is asked for.
-        #expect(m.serverAddress == AnisetteServers.recommended && m.credentialsProblem?.contains("third party") == true)
+        #expect(m.serverAddress == AnisetteServers.defaultAddress && m.credentialsProblem?.contains("third party") == true)
         m.serverAddress = ""
         #expect(m.credentialsProblem == "Enter the anisette server's address.")
         m.serverAddress = "https://anisette.test"

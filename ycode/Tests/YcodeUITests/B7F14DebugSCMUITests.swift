@@ -149,7 +149,13 @@ import Testing
         #expect((old as? SideBySideTextView)?.tintedRows == [0] && (card.body as? SideBySideTextView)?.tintedRows == [0, 2])
         card.layoutSubtreeIfNeeded()
         #expect(old.frame.maxX <= (card.bands?.frame.minX ?? 0) + 0.5 && (card.bands?.frame.maxX ?? 0) <= card.body.frame.minX + 0.5)
-        #expect(abs(old.frame.width - card.body.frame.width) < 1)
+        // As wide as the window's pixel grid allows: Auto Layout puts each
+        // edge on a whole device pixel, so when the width left for the two
+        // sides is an odd number of pixels one side gets the extra one. On
+        // a 1x display (the hosted CI runners) that pixel is a whole point,
+        // which `< 1` rejected (B7-CI-FLAKES).
+        let pixel = 1 / (card.window?.backingScaleFactor ?? 2)
+        #expect(abs(old.frame.width - card.body.frame.width) <= pixel + 0.001, "old \(old.frame.width), new \(card.body.frame.width), pixel \(pixel)")
         shot(wc, "commit-side-by-side")
     }
 

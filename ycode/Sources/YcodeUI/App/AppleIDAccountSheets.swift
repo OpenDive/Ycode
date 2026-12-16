@@ -311,7 +311,7 @@ public final class AppleIDSheetController: NSWindowController, NSTextFieldDelega
         problem.isHidden = model.problem == nil
         problemLabel = problem
         views.append(problem)
-        // B7-F15: after a failure an Android-based server causes, one click fills the field.
+        // B7-F15: after a failure that points to the anisette server, one click fills the field.
         if model.suggestsRecommendedServer {
             let use = NSButton(title: AppleIDSignInPage.useRecommendedServer, target: self, action: #selector(useRecommendedServer))
             use.isBordered = false
@@ -344,6 +344,8 @@ public final class AppleIDSheetController: NSWindowController, NSTextFieldDelega
         if let passwordField { model.password = passwordField.stringValue }
         if let codeField { model.code = codeField.stringValue }
         if let serverField { model.serverAddress = serverField.stringValue }
+        // Editing the address clears the acknowledgement (spec §4): the box follows the model.
+        if let acknowledgeBox { acknowledgeBox.state = model.serverAcknowledged ? .on : .off }
     }
 
     @objc func acknowledgeChanged(_ sender: NSButton) { model.serverAcknowledged = sender.state == .on }
