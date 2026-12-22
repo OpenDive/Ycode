@@ -173,8 +173,14 @@ extension GitRepository {
         _ = try git(["remote", "add", "--", name, url])
     }
 
-    /// Removes a remote and its remote-tracking branches.
-    public func removeRemote(_ name: String) throws { _ = try git(["remote", "remove", "--", name]) }
+    /// Removes a remote and its remote-tracking branches. No `--` here:
+    /// before git 2.38 (Ubuntu 22.04 has 2.34) `remote remove` takes
+    /// exactly one argument and reads `--` as the name, so a leading `-`
+    /// is refused instead.
+    public func removeRemote(_ name: String) throws {
+        guard !name.isEmpty, !name.hasPrefix("-") else { throw GitError(description: "\u{201C}\(name)\u{201D} is not a valid remote name.") }
+        _ = try git(["remote", "remove", name])
+    }
 
     /// Fetches one remote, pruning deleted branches (all remotes: `fetch()`).
     public func fetch(remote: String) throws { _ = try git(["fetch", "--prune", "--", remote]) }

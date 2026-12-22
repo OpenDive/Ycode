@@ -6,6 +6,10 @@ Notable changes to Ycode are recorded here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- Removing a remote works with git older than 2.38, such as Ubuntu 22.04's 2.34, which refused it.
+
 ## [1.0.0-beta.7] - 2026-12-16
 
 Beta 7 takes an app the whole way. On an arm64 Linux machine, the Linux IDE creates a new iOS app, builds it with your

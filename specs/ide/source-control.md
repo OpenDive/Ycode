@@ -163,7 +163,10 @@ except the AppKit views, so the Linux shell can use the same models.
 All through `git -C <top level>` with the environment above, plus
 `GIT_SEQUENCE_EDITOR=true`. Names are checked first (`check-ref-format
 --branch <name>`, `check-ref-format refs/tags/<name>`; a leading `-` is
-refused) and always follow `--` or the option that takes them.
+refused) and always follow `--` or the option that takes them. The one
+exception is `remote remove`: before git 2.38 it takes exactly one
+argument and reads a `--` as the remote's name, so the name follows it
+directly (a leading `-` is still refused).
 
 | Operation | Command |
 |---|---|
@@ -180,7 +183,7 @@ refused) and always follow `--` or the option that takes them.
 | Abort | `merge --abort`, `rebase --abort`, `cherry-pick --abort`, `revert --abort` |
 | Stash apply, pop, drop | `stash apply <stash@{n}>`, `stash pop <stash@{n}>`, `stash drop -q <stash@{n}>`; files: `diff --name-status -M <ref>^1 <ref>` |
 | Tags | `tag -- <name> <rev>` (lightweight), `tag -a -m <message> -- <name> <rev>`, `tag -d -- <name>`; list `for-each-ref refs/tags` with `%(objecttype)`, `%(*objectname)`, `%(contents:subject)` |
-| Remotes | `remote add -- <name> <url>`, `remote remove -- <name>`, `fetch --prune -- <remote>` |
+| Remotes | `remote add -- <name> <url>`, `remote remove <name>`, `fetch --prune -- <remote>` |
 | Pull | fetch, then a fast-forward-only merge, a merge or a rebase of `<remote>/<branch>` |
 | Push | `push [--set-upstream] [--force-with-lease] -- <remote> refs/heads/<b>:refs/heads/<b>`; a tag `refs/tags/<t>`; delete `:refs/heads/<b>` |
 | Ahead / behind | `rev-list --left-right --count refs/heads/<b>...<upstream>` |
@@ -282,6 +285,15 @@ Compare Files, Authors and Show Last Change).
   public documentation (`git-merge`, `git-rebase`, `git-cherry-pick`,
   `git-stash`, `git-blame`, `git-ls-files`, `gitrepository-layout`;
   level 1), verified on repositories the tests create (level 3).
+- That `remote remove` reads `--` as an argument before git 2.38.0:
+  git's public history (commit 8f9d80f6c063, "remote: run "remote rm"
+  argv through parse_options()", first released in 2.38.0; level 1,
+  git's own open source, not the reference). Checked on git 2.34.1,
+  which refuses `remote remove -- <name>` (and `remote rename -- <old>
+  <new>`) with its usage message and exit status 129, while `remote
+  add`, `remote set-url`, `remote get-url`, `fetch` and `push` accept
+  `--`: run against a scratch repository on Ubuntu 22.04, 2026-12-21
+  (level 3, git itself, not the reference).
 - That Xcode offers branch creation, merge, rebase, stash, tags and an
   Authors view: Apple's public Xcode Help (level 1). Menu titles, the
   switch prompt and the Authors column's look are Ycode's design.
