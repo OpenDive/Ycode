@@ -9,6 +9,9 @@ Notable changes to Ycode are recorded here. The format follows
 ### Fixed
 
 - Removing a remote works with git older than 2.38, such as Ubuntu 22.04's 2.34, which refused it.
+- On Linux, tooltips no longer appear after a click or stay over sheets and alerts. A click or a key cancels a tooltip
+  that hasn't appeared yet, a sheet, alert, menu or popover that opens hides it, and while a sheet or alert is up only
+  its own controls show tooltips.
 
 ## [1.0.0-beta.7] - 2026-12-16
 

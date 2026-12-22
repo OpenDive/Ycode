@@ -382,6 +382,9 @@ package final class WindowServices {
         self.clipboard = clipboard
         let presentations = presentations
         shortcuts.modalRoot = { [weak presentations] in presentations?.modalCard }
+        // Known before the first presentation's layer is built (it hides
+        // the tooltip as it opens; control-states.md §8.2).
+        presentations.services = self
     }
 
     /// Schedules (or with nil cancels) `owner`'s timer: `fire` runs once at

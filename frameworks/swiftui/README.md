@@ -1077,7 +1077,13 @@ design, stated here.
   (kept inside the window, above the pointer when there is no room below),
   drawn in the window over everything and taking no input. Leaving hides
   it, and a tip shows at once on the next view with help within 0.5 s;
-  pressing a button or a key hides it.
+  pressing a button or a key hides it. Since #54 (Ycode's design,
+  `specs/ui/control-states.md` §8.2) a press of any button or any key also
+  cancels a tip still waiting for its delay, until the pointer leaves the
+  view; a sheet, cover, alert or dialog that opens or starts to close, and a
+  menu or popover that opens, hide the tip however they were opened; and
+  while a presentation is up only the views inside the innermost one show
+  tips, so no tip of a covered view draws over a sheet or alert.
 - **Split views without the toggle.** `toolbar(removing: .sidebarToggle)`
   (`ToolbarDefaultItemKind`) leaves out the split view's sidebar button. A
   column of a desktop split view whose bar would be empty (no title, items
@@ -2108,13 +2114,15 @@ implementations, `LayoutValueKey`, `AnyLayout`, stack details).
 
 ## Deferred
 
-R13: the XDG Desktop Portal file chooser (over `OVDBus`, when a portal
-runs); `fileMover`, `fileExporter` for `Transferable` items and several
-documents; `Table`'s `rows:` form, `TableRow`/`DisclosureTableRow`,
-column customisation (`TableColumnCustomization`), horizontal scrolling of
-wide tables, `contextMenu(forSelectionType:)` on tables; `TextRenderer` and
-`Text.Layout`; tooltips outside the window's bounds (a pop-up window);
-glyph run images for gradient-filled or rotated text.
+R13: `fileMover`, `fileExporter` for `Transferable` items and several
+documents; `Table` column customisation (`TableColumnCustomization`) and
+horizontal scrolling of wide tables (columns whose minimums do not fit are
+clipped); `TextRenderer` and `Text.Layout`; tooltips outside the window's
+bounds (a pop-up window); glyph run images for gradient-filled or rotated
+text. (The XDG Desktop Portal file chooser: B5-OPENVIEWS,
+FileChooserPortal.swift; `Table`'s `rows:` form,
+`TableRow`/`DisclosureTableRow`, outline rows and
+`contextMenu(forSelectionType:)`: beta 7, #54.)
 
 R11: the D-Bus menu protocol (a global menu bar where the desktop has one);
 mnemonics (Alt+letter) in the menu bar; customisable toolbars
@@ -2137,13 +2145,14 @@ the desktop.
 
 R9: pinned section headers and footers; `onDelete`/`onMove`, swipe actions,
 edit mode and drag reordering in lists; `refreshable`; searchable;
-`Table` (PARITY §5.4 R12); `NavigationPath` codable representation;
+`NavigationPath` codable representation;
 page-style tab views (accepted, shown as tabs); scroll bounce
 (edges clamp); interactive sheet dismissal and detent dragging; the
-inspector's resizing; `ScrollPosition` (iOS 18 struct; `scrollPosition(id:)`
-works); keyboard scrolling of plain scroll views (lists move their
-selection); horizontal-list and lazy-grid pinning; accessibility of the
-containers (R10).
+inspector's resizing; `ScrollPosition`'s ID and edge forms (its point form
+and `scrollPosition(id:)` work); keyboard scrolling of plain scroll views
+(lists move their selection); horizontal-list and lazy-grid pinning;
+accessibility of the containers (R10). (`Table`, PARITY §5.4 R12: R13 and
+beta 7.)
 
 R8: scrolling forms and pickers (R9); `ControlGroup`, `ShareLink`,
 `PasteButton`, `RenameButton`, `MultiDatePicker`, slider ticks and neutral
@@ -2156,16 +2165,19 @@ rounded corners (the window system's).
 
 R7: multi-touch gestures (`MagnifyGesture`, `RotateGesture`,
 `SpatialEventGesture`) and several presses in one window at once; named
-coordinate spaces in gestures; `onKeyPress`/`KeyPress`; the software
-keyboard and keyboard avoidance; cursor shapes, drag and drop;
+coordinate spaces in gestures; the software keyboard and keyboard
+avoidance; drag and drop;
 `DocumentGroup`; `openWindow(value:)` routing by value; window minimum
 sizes for `.contentSize` resizability (secondary-click context menus,
 `Settings`, menus and `commands`: R11; `@SceneStorage`/`@AppStorage`: R10;
-the accessibility export: OV-ATSPI); compositor layers for
+the accessibility export: OV-ATSPI; `onKeyPress`/`KeyPress`: R13; cursor
+shapes, `pointerStyle`: B6-OPENVIEWS); compositor layers for
 individual views (R7 renders whole windows through R5's compositors).
 
 R5: elliptical gradients are drawn as circular ones (the display list has
-no gradient transform); `ShapeStyle.image`, materials, `.shadow` and
+no gradient transform); `ShapeStyle.image`, the blur and vibrancy of
+materials (since B5-OPENVIEWS each material is a flat colour, Material.swift;
+`glassEffect` is missing too; PARITY §5.4 R15), `.shadow` and
 `.blendMode` on styles; Porter-Duff blend modes (`sourceAtop`,
 `destinationOut`, …, and `GraphicsContext`'s `clear`/`copy`/`xor`), which
 ThorVG lacks and which composite normally; the colour-matrix filters of

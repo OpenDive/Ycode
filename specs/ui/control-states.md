@@ -206,6 +206,44 @@ drawn ≈ 12 s).
 4. A click or a drag removes any tooltip at once, held or fading (inventory
    P-197: Ycode left one drawn ≈ 12 s).
 
+### 8.2 Clicks, keys, sheets and pop-ups (Ycode's design)
+
+Not measured in the reference. These rules are Ycode's own; they answer the
+report on issue #54 (2026-11-05): on the Linux IDE, the + button's tooltip in
+Settings ▸ Accounts drew over the "Accounts Are Not Supported" sheet, on top of
+its OK button, and after a click on the Source Control navigator's selector
+its tooltip stayed over the conflict editor's title. A tooltip that is still
+*waiting* is one whose control has the pointer but whose delay (§8) or swap
+(§8.1 item 2) has not ended yet.
+
+1. **Presses.** A press of any pointer button (primary, secondary or middle)
+   anywhere in the window, on its content or its own title bar and buttons,
+   removes the tooltip at once, held or fading, and cancels any waiting
+   tooltip. This holds when the press only closes an open menu or popover and
+   is not delivered to a control. The control under the pointer shows no
+   tooltip again until the pointer has left it and come back; then the full
+   delay applies.
+2. **Keys.** A key press does the same as a press, whichever view or pop-up
+   takes the key.
+3. **Presentations and pop-ups that open.** When a sheet, full-screen cover,
+   alert or dialog opens in the window, or a menu or popover opens from it, the
+   tooltip goes at once and every waiting tooltip is cancelled. This holds
+   whatever opened it: a click, a key, a timer or a change of the app's state.
+4. **While a presentation is up.** While a sheet, cover, alert or dialog is
+   up, only the controls inside the innermost one show tooltips. A control it
+   covers shows none, also where the pointer reaches the control around a
+   desktop sheet's card. When the last presentation has gone, every control
+   shows its tooltip again on the pointer's next arrival.
+5. **Stacking.** A sheet or alert always draws above the tooltip of any
+   control it covers: by rules 3 and 4 there is no such tooltip while it is up.
+   The tooltip of a control inside the sheet or alert draws above the sheet or
+   alert, so that it can be read.
+6. **Presentations that close.** When a sheet, cover, alert or dialog starts to
+   close, the tooltip goes at once: by rule 4 it belonged to a control inside
+   the presentation that is going away.
+7. Leaving the control is §8.1: the hold, then the fade or the swap. A control
+   that is removed while its tooltip shows counts as left.
+
 ## 9. Implementing it in both IDEs
 
 One model serves both: each control has a **state** (rest, hover, pressed,
@@ -226,7 +264,8 @@ style tables above map state to fill, bezel and size.
   buttons; a tab bar whose glass lens follows the pointer while held and commits
   on release; a tooltip timer (1.56 s first; a 350-ms hold after the pointer leaves, then
   either a 460-ms linear fade or, over another control, an immediate swap to
-  its tooltip, §8.1) and removal on any click. The Linux IDE today draws pressed as 50 % opacity,
+  its tooltip, §8.1) and removal on any click, key, presentation or pop-up
+  (§8.2). The Linux IDE today draws pressed as 50 % opacity,
   dims disabled controls twice and has no hover on plain buttons (inventory
   P-198, L-018, L-183, L-224); all three change to the tables above.
 - **Ycode-only controls** (no counterpart in the reference) follow the HIG and the
@@ -260,6 +299,7 @@ style tables above map state to fill, bezel and size.
 | §6 focus | 3 | b5-obs 2026-11-20, item 1 (focused element per Tab press from the accessibility tree; the filter field still) |
 | §7 disabled | 3 | b5-obs 2026-11-20, item 1 (stills; the first states attempt, where a press on the disabled Stop moved the window); `liquid-glass.md` §8.1 |
 | §8 tooltips | 3 | council round 12 (2026-11-21), T03: the Run tooltip's region tracked in every frame (arrival, hold, each fade step); b5-obs 2026-11-20, item 6; parity 2026-11-15, items A-M-021 (the hover-off clip, re-measured: it ends mid-fade) and the toolbar hover clips that move from one control to the next (Editor Options → Canvas → inspector toggle: the swap times) |
+| §8.2 tooltips on presses, keys, presentations and pop-ups; stacking under sheets and alerts | — (Ycode's design) | No level applies: the rules are Ycode's own, written from the expected behaviour in the issue #54 report (2026-11-05) on the Linux IDE; nothing was observed in the reference for them |
 | §9 | 1 / — | Public AppKit documentation of toolbar item groups and glass buttons (macOS 26 SDK); Ycode's own toolkit (OpenViews) |
 
 Nothing here rests on levels 4 or 5.

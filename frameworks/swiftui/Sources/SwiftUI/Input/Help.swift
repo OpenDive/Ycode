@@ -20,6 +20,16 @@ import SwiftUICore
 // frame once the hold is over, without a new delay, as desktop tooltips
 // do. The box is drawn in the window, over everything else, and takes no
 // input.
+//
+// Clicks, keys, sheets and pop-ups (Ycode's design,
+// `specs/ui/control-states.md` §8.2): a press of any pointer button or any
+// key removes the tip at once and cancels a tip still waiting for its delay
+// or its swap; the view under the pointer shows none again until the
+// pointer has left it and come back. A sheet, cover, alert or dialog that
+// opens or starts to close, and a menu or popover that opens, do the same,
+// with or without a click. While a sheet, cover, alert or dialog is up,
+// only the views inside the innermost one show tips, so a presentation is
+// never under the tip of a view it covers.
 
 /// The tooltip's timing; an app sets its own once at launch (Ycode: 1.56 s,
 /// a 350 ms hold and a 460 ms linear fade, P-197).
@@ -94,6 +104,9 @@ package final class TooltipCenter {
     /// A tip that replaces the leaving one once its hold is over.
     @ObservationIgnored private(set) var pending: Tip?
     @ObservationIgnored weak var services: WindowServices?
+    /// Counts `dismiss()` calls: a view's delay that began before the last
+    /// one shows nothing when it ends (§8.2).
+    @ObservationIgnored package private(set) var generation = 0
 
     package init() {}
 
@@ -150,9 +163,13 @@ package final class TooltipCenter {
         reschedule()
     }
 
-    /// Hides whatever is shown (a press or a key).
+    /// Hides whatever is shown and cancels the tips still waiting for their
+    /// delay or swap (a press, a key, a presentation or a pop-up; §8.2).
     package func dismiss() {
-        current = nil
+        generation &+= 1
+        // (Every key press comes here: the layer is invalidated only when
+        // a tip was shown.)
+        if current != nil { current = nil }
         if fading { fading = false }
         leftAt = nil
         pending = nil
@@ -190,8 +207,12 @@ final class HelpState: HoverHandling {
     var styled: Text?
     var delay: TimeInterval?
     weak var services: WindowServices?
+    /// The view's node (§8.2: is it inside the innermost presentation?).
+    weak var node: ViewNode?
     private var inside = false
     private var point = CGPoint.zero
+    /// The center's `generation` when the pointer arrived.
+    private var armed = 0
 
     init(text: String) { self.text = text }
 
@@ -210,7 +231,10 @@ final class HelpState: HoverHandling {
             guard !inside else { return }
             inside = true
             guard !text.isEmpty else { return }
-            if !center.arrive(.init(text: text, point: point, owner: id, styled: styled), at: now) {
+            armed = center.generation
+            // A covered view takes no swap; its delay runs, and whether it is
+            // still covered is asked again when the delay ends (§8.2).
+            if isCovered(services) || !center.arrive(.init(text: text, point: point, owner: id, styled: styled), at: now) {
                 services.setTimer(self, at: now + (delay ?? TooltipTimings.delay)) { [weak self] _ in self?.fire() }
             }
         } else if inside {
@@ -222,8 +246,26 @@ final class HelpState: HoverHandling {
 
     private func fire() {
         guard inside, !text.isEmpty, let services else { return }
+        // A press, a key, a presentation or a pop-up came after the pointer
+        // arrived; or a presentation covers the view (§8.2).
+        guard services.tooltips.generation == armed, !isCovered(services) else { return }
         services.tooltips.services = services
         services.tooltips.show(.init(text: text, point: point, owner: ObjectIdentifier(self), styled: styled))
+    }
+
+    /// §8.2: while a sheet, cover, alert or dialog is up, only the views
+    /// inside the innermost one (or in a pop-up shown inside the window)
+    /// show tips.
+    private func isCovered(_ services: WindowServices) -> Bool {
+        let presentations = services.presentations
+        guard !presentations.isEmpty else { return false }
+        guard let card = presentations.modalCard else { return true }
+        var n = node
+        while let x = n {
+            if x === card || x.view is OverlayPopupLayer { return false }
+            n = x.parent
+        }
+        return true
     }
 
     func removed() {
@@ -245,6 +287,7 @@ struct HelpModifier: PrimitiveModifier {
         s.styled = styled
         s.delay = delay
         s.services = node.environment._windowServices
+        s.node = node
         node.primitiveState = s
     }
 
@@ -277,7 +320,9 @@ extension View {
 }
 
 /// The window's tooltip layer (over the content, presentations and
-/// overlay pop-ups).
+/// overlay pop-ups). While a presentation is up only its own views show
+/// tips (§8.2), so this order never puts a tip over a sheet or alert that
+/// covers the tip's view, and a control in the sheet keeps a readable tip.
 struct TooltipLayer: View {
     let center: TooltipCenter
     @Environment(\.colorScheme) private var scheme
