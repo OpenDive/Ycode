@@ -2,7 +2,7 @@ import Foundation
 
 /// Ycode's own SQLite schema (`design.md` §4). `user_version` tracks it.
 enum Schema {
-    static let version = 1
+    static let version = 2
 
     static let statements: [String] = [
         "CREATE TABLE IF NOT EXISTS anchor_seq(id INTEGER PRIMARY KEY CHECK (id = 1), value INTEGER NOT NULL)",
@@ -68,9 +68,20 @@ enum Schema {
         "CREATE TABLE IF NOT EXISTS source_priority(type TEXT NOT NULL, bundle_id TEXT NOT NULL, rank INTEGER NOT NULL, PRIMARY KEY(type, bundle_id))",
         "CREATE TABLE IF NOT EXISTS bg_delivery(bundle_id TEXT NOT NULL, type TEXT NOT NULL, frequency INTEGER NOT NULL, PRIMARY KEY(bundle_id, type))",
         "CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT NOT NULL)",
+        // version 2 (round R7): the points of series samples (routes, heartbeats, quantity
+        // series) and the summary of discrete quantity series samples
+        """
+        CREATE TABLE IF NOT EXISTS series_points(anchor INTEGER NOT NULL REFERENCES objects(anchor) ON DELETE CASCADE,
+            seq INTEGER NOT NULL, time REAL NOT NULL, payload TEXT NOT NULL, PRIMARY KEY(anchor, seq))
+        """,
+        """
+        CREATE TABLE IF NOT EXISTS quantity_series(anchor INTEGER PRIMARY KEY REFERENCES objects(anchor) ON DELETE CASCADE,
+            summary TEXT NOT NULL)
+        """,
     ]
 
     /// Association kinds.
     static let correlationMember: Int64 = 1
     static let workoutSample: Int64 = 2
+    static let workoutRoute: Int64 = 3
 }

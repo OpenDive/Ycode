@@ -40,7 +40,7 @@ struct StatisticsResult: Codable, Hashable, Sendable {
 }
 
 /// The statistics engine (`queries.md` §6, `design.md` §6.3). Pure functions over
-/// records; used by statistics queries, collections and (later) workout builders.
+/// records; used by statistics queries, collections and workout builders.
 enum StatisticsEngine {
     /// Weight pad of temporally weighted averages (`queries.md` §6.3; fit to all measured cases).
     static let temporalWeightPad: Double = 45
@@ -150,13 +150,14 @@ enum StatisticsEngine {
                     v.average = values.reduce(0, +) / Double(values.count)
                 }
             }
-            if options.contains(.discreteMin) { v.minimum = values.min() }
-            if options.contains(.discreteMax) { v.maximum = values.max() }
+            // a discrete quantity series sample brings its own extremes (`interface.md` §3)
+            if options.contains(.discreteMin) { v.minimum = parts.map { $0.record.series?.minimum ?? $0.record.ref }.min() }
+            if options.contains(.discreteMax) { v.maximum = parts.map { $0.record.series?.maximum ?? $0.record.ref }.max() }
         }
         if options.contains(.mostRecent), let last = mostRecent(parts.map(\.record)) {
-            v.mostRecent = last.ref
-            v.mostRecentStart = last.start
-            v.mostRecentEnd = last.end
+            v.mostRecent = last.series?.mostRecent ?? last.ref
+            v.mostRecentStart = last.series?.mostRecentStart ?? last.start
+            v.mostRecentEnd = last.series?.mostRecentEnd ?? last.end
         }
         if options.contains(.duration) { v.duration = unionLength(parts.map { ($0.start, $0.end) }) }
         return v
