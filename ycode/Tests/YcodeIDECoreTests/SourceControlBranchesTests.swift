@@ -391,6 +391,7 @@ struct SCMSandbox {
         try repo.fetch(remote: "origin")
         #expect(try repo.remoteBranches().map(\.name) == ["origin/main"])
 
+        #expect(throws: GitRepository.GitError.self) { try repo.removeRemote("-v") }
         try repo.removeRemote("origin")
         #expect(try repo.remotes().isEmpty)
     }
