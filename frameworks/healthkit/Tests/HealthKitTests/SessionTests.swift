@@ -125,7 +125,9 @@ struct SessionTests {
     @Test("§5.4 L3 transitions 1→2→4→2→3 on a private queue, no visible 6 between stop and end")
     func goldenTransitions() async throws {
         let rig = try await LiveRig()
-        rig.session.stopReportDelay = 0.05
+        // Room for end()'s flush to the store on a slow runner: a stop report
+        // that fired before end() would show a 6 and fail the check below.
+        rig.session.stopReportDelay = 0.5
         #expect(rig.session.state == .notStarted && rig.session.type == .primary)
         rig.at(6, 0)
         rig.session.startActivity(with: nil)
@@ -141,7 +143,7 @@ struct SessionTests {
         rig.session.end()
         #expect(rig.session.state == .ended && rig.session.endDate == T.at(0, 6, 30))
         #expect(await eventually { rig.recorder.changes.count == 4 })
-        try await Task.sleep(nanoseconds: 200_000_000)        // past the stop report delay
+        try await Task.sleep(nanoseconds: 700_000_000)        // past the stop report delay
         #expect(rig.recorder.changes == [[1, 2], [2, 4], [4, 2], [2, 3]])
         #expect(rig.recorder.log.current.changes.map(\.date) == [T.at(0, 6), T.at(0, 6, 10), T.at(0, 6, 12), T.at(0, 6, 30)])
         #expect(rig.recorder.log.current.events == [.pause, .resume])
