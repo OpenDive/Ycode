@@ -519,6 +519,10 @@ package final class WindowHost {
     }
 
     func handlePointer(_ p: PointerEvent) {
+        // A press of any button, on the content or the window's chrome,
+        // removes the tooltip and cancels a waiting one (Ycode's design,
+        // `specs/ui/control-states.md` §8.1 item 4, §8.2).
+        if p.phase == .down { services.tooltips.dismiss() }
         trackChromePointer(p)
         // R11: a secondary click opens a context menu.
         if p.kind == .mouse && p.button == 3 && p.phase == .down {
@@ -540,7 +544,6 @@ package final class WindowHost {
         trackContextPress(p)
         services.pointerModifiers = p.modifiers
         services.lastEventTime = p.timestamp
-        if p.phase == .down { services.tooltips.dismiss() }
         // Layout must be current before hit testing a press.
         if p.phase == .down && graph.needsUpdate { update() }
         switch p.phase {
@@ -565,6 +568,8 @@ package final class WindowHost {
 
     func handleKey(_ k: KeyEvent) {
         services.lastEventTime = k.timestamp
+        // Any key press, whoever takes it, removes the tooltip (§8.2).
+        if k.isDown { services.tooltips.dismiss() }
         if trackChromeKey(k) { return }
         if k.isDown { suppressNextText = false }
         // R13: `onKeyPress` handlers around the focused view come first.
@@ -577,7 +582,6 @@ package final class WindowHost {
             return
         }
         guard k.isDown else { return }
-        services.tooltips.dismiss()
         if let client = services.focus.focusedClient, client.handleKey(k) { return }
         if let h = onPopupKey, h(k) { return }
         if let handler = services.focus.focusedKeyHandler, handler(k) { return }
@@ -1147,7 +1151,12 @@ package final class AppHost: RunLoopClient {
     package func handle(_ event: PlatformEvent) {
         switch event {
         case .pointer(let p):
-            if p.phase == .down, closePopups(outside: p.window, at: p.location) { return }
+            if p.phase == .down, closePopups(outside: p.window, at: p.location) {
+                // Not delivered, but still a press in that window: its
+                // tooltip goes (control-states.md §8.2).
+                window(for: p.window)?.services.tooltips.dismiss()
+                return
+            }
             window(for: p.window)?.handlePointer(p)
         case .scroll(let s):
             followRefreshRate(of: window(for: s.window))
@@ -1156,6 +1165,9 @@ package final class AppHost: RunLoopClient {
             if k.isDown { log?("key \(k.key) \(k.modifiers.rawValue) window \(k.window)") }
             // Keys go to the innermost pop-up open over the window.
             guard var target = window(for: k.window) else { return }
+            // §8.2: the key hides the window's tooltip, also when a pop-up
+            // over it takes the key.
+            if k.isDown { target.services.tooltips.dismiss() }
             while let p = windows.last(where: { $0.isPopup && $0.popupOwner === target }) { target = p }
             target.handleKey(k)
         case .textInput(let t): window(for: t.window)?.handleText(t)

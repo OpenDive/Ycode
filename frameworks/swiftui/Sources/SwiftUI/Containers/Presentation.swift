@@ -212,6 +212,9 @@ package final class PresentationCenter {
     func entry(_ id: ObjectIdentifier) -> PresentationEntry? { entries.first { $0.id == id } }
 
     func present(_ e: PresentationEntry, animated: Bool) {
+        // Ycode (`specs/ui/control-states.md` §8.2): the window's tooltip
+        // goes, and waiting ones are cancelled, however this opened.
+        services?.tooltips.dismiss()
         entries.append(e)
         e.progress = animated ? 0 : 1
         onChange?()
@@ -229,6 +232,8 @@ package final class PresentationCenter {
     func dismiss(_ id: ObjectIdentifier, animated: Bool = true) {
         guard let e = entry(id), !e.isDismissing else { return }
         e.isDismissing = true
+        // §8.2: only the presentation's own views had tips; they go with it.
+        services?.tooltips.dismiss()
         if animated, graph != nil, layerNode != nil {
             run(e, to: 0, duration: Self.dismissDuration)
         } else {

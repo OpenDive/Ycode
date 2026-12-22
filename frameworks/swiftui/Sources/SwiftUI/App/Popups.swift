@@ -121,6 +121,10 @@ extension AppHost {
         var measureMain: WindowHost = owner
         while measureMain.isPopup, let o = measureMain.popupOwner { measureMain = o }
         env._popupOwnerServices = measureMain.services
+        // A menu or popover that opens hides the main window's tooltip, also
+        // when no press or key opened it (Ycode's design,
+        // `specs/ui/control-states.md` §8.2).
+        measureMain.services.tooltips.dismiss()
         // The content's ideal size.
         let symbols = owner.graph.layout?.symbols ?? StubSymbolProvider()
         let began = DispatchTime.now().uptimeNanoseconds
