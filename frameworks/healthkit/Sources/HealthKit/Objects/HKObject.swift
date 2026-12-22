@@ -49,6 +49,7 @@ public class HKObject: NSObject, NSSecureCoding, @unchecked Sendable {
         case .category: return HKCategorySample(record: r)
         case .correlation: return HKCorrelation(record: r)
         case .workout: return HKWorkout(record: r)
+        case .series: return r.type == HKWorkoutRouteTypeIdentifier ? HKWorkoutRoute(record: r) : HKHeartbeatSeriesSample(record: r)
         }
     }
 }
@@ -117,13 +118,23 @@ public final class HKCumulativeQuantitySample: HKQuantitySample, @unchecked Send
     public var sumQuantity: HKQuantity { quantity }
 }
 
+/// A discrete sample; one of a quantity series (count > 1) carries the series' extremes
+/// and most recent value, and its `quantity` is the series average.
 public final class HKDiscreteQuantitySample: HKQuantitySample, @unchecked Sendable {
     public override class var supportsSecureCoding: Bool { true }
-    public var minimumQuantity: HKQuantity { quantity }
+    private func inUnit(_ ref: Double?) -> HKQuantity {
+        guard let ref else { return quantity }
+        let u = HKUnit(from: record.unit)
+        return HKQuantity(unit: u, doubleValue: u.fromReference(ref))
+    }
+    public var minimumQuantity: HKQuantity { inUnit(record.series?.minimum) }
     public var averageQuantity: HKQuantity { quantity }
-    public var maximumQuantity: HKQuantity { quantity }
-    public var mostRecentQuantity: HKQuantity { quantity }
-    public var mostRecentQuantityDateInterval: DateInterval { DateInterval(start: startDate, end: endDate) }
+    public var maximumQuantity: HKQuantity { inUnit(record.series?.maximum) }
+    public var mostRecentQuantity: HKQuantity { inUnit(record.series?.mostRecent) }
+    public var mostRecentQuantityDateInterval: DateInterval {
+        guard let s = record.series else { return DateInterval(start: startDate, end: endDate) }
+        return DateInterval(start: Date(t: s.mostRecentStart), end: Date(t: s.mostRecentEnd))
+    }
 }
 
 public protocol _HKQuantitySampleFactory {}

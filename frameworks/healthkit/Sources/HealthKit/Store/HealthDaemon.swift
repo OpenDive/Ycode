@@ -86,6 +86,8 @@ public final class YcodeHealthDaemon: @unchecked Sendable {
     private var responder: YcodeConsentResponder = { .allowAll($0) }
     private var live: [UUID: LiveRegistration] = [:]
     var clock: @Sendable () -> Date = { Date() }
+    /// Each app's active workout session, by bundle identifier (`interface.md` §5.4).
+    let workoutSessions = Locked<[String: HKWorkoutSession]>([:])
 
     struct LiveRegistration {
         let client: String
@@ -330,10 +332,12 @@ public final class YcodeHealthDaemon: @unchecked Sendable {
         SELECT o.anchor, o.uuid, o.kind, o.type, o.start, o."end", s.bundle_id, s.name, r.version, r.product_type,
                r.os_major, r.os_minor, r.os_patch, d.record, q.value, q.unit, q.ref, q.count, c.value, w.record,
                (SELECT p.uuid FROM associations a JOIN objects p ON p.anchor = a.parent WHERE a.child = o.anchor AND a.kind = 1 LIMIT 1),
-               (SELECT p.uuid FROM associations a JOIN objects p ON p.anchor = a.parent WHERE a.child = o.anchor AND a.kind = 2 LIMIT 1)
+               (SELECT p.uuid FROM associations a JOIN objects p ON p.anchor = a.parent WHERE a.child = o.anchor AND a.kind IN (2, 3) LIMIT 1),
+               qs.summary, (SELECT COUNT(*) FROM series_points sp WHERE sp.anchor = o.anchor)
         FROM objects o JOIN sources s ON s.id = o.source_id JOIN source_revisions r ON r.id = o.revision_id
         LEFT JOIN devices d ON d.id = o.device_id LEFT JOIN quantity q ON q.anchor = o.anchor
         LEFT JOIN category c ON c.anchor = o.anchor LEFT JOIN workouts w ON w.anchor = o.anchor
+        LEFT JOIN quantity_series qs ON qs.anchor = o.anchor
         """
 
     private func load(where clause: String, _ args: [SQLiteDatabase.Value]) throws -> [ObjectRecord] {
@@ -357,6 +361,8 @@ public final class YcodeHealthDaemon: @unchecked Sendable {
             if let w = row.text(19) { r.workout = try? dec.decode(WorkoutRecord.self, from: Data(w.utf8)) }
             r.correlationParent = row.text(20).flatMap(UUID.init(uuidString:))
             r.workoutParent = row.text(21).flatMap(UUID.init(uuidString:))
+            if let sm = row.text(22) { r.series = try? dec.decode(QuantitySeriesSummary.self, from: Data(sm.utf8)) }
+            if r.kind == .series { r.count = Int(row.int(23)) }
             out.append(r)
         }
         guard !out.isEmpty else { return out }
@@ -403,27 +409,89 @@ public final class YcodeHealthDaemon: @unchecked Sendable {
 
     // MARK: saving
 
-    func save(_ objects: [ObjectRecord], client: YcodeHealthClient) -> HKError? {
+    /// An association to make while saving: `child` (saved now or earlier) belongs to `workout`.
+    struct WorkoutLink: Sendable {
+        var child: UUID
+        var workout: UUID
+        var kind: Int64 = Schema.workoutSample
+    }
+
+    /// Save objects in one transaction (one change set).
+    /// - Parameters:
+    ///   - points: the points of series samples, by object UUID.
+    ///   - links: workout associations; a missing workout fails the whole save with code 3,
+    ///     a missing child is skipped (it may have been deleted since).
+    ///   - checkShare: false for data the system writes (the live workout data source).
+    func save(_ objects: [ObjectRecord], client: YcodeHealthClient, points: [UUID: [SeriesPoint]] = [:],
+              links: [WorkoutLink] = [], checkShare: Bool = true) -> HKError? {
         // authorization: every concrete type written (correlation members instead of the correlation)
         var types = Set<String>()
         for o in objects {
             if o.kind == .correlation { for m in o.members ?? [] { types.insert(m.type) } } else { types.insert(o.type) }
         }
-        for t in types.sorted() { if let e = shareGate(client.bundleIdentifier, t) { return e } }
+        if checkShare {
+            for t in types.sorted() { if let e = shareGate(client.bundleIdentifier, t) { return e } }
+        }
         var change = ChangeSet()
         do {
             try db.transaction {
                 let sid = try sourceID(client.sourceRecord)
                 let rid = try revisionID(client.revisionRecord, sourceID: sid)
                 for o in objects {
-                    try insert(o, sourceID: sid, revisionID: rid, client: client, change: &change)
+                    let before = change.added.count
+                    let anchor = try insert(o, sourceID: sid, revisionID: rid, client: client, change: &change)
+                    // points only with a new object (a resave is a no-op)
+                    if let anchor, change.added.count > before, let pts = points[o.uuid] {
+                        try insertPoints(pts, anchor: anchor)
+                    }
+                }
+                for l in links {
+                    guard let w = try db.scalar("SELECT anchor FROM objects WHERE uuid = ? AND kind = ?",
+                                                [.text(l.workout.uuidString), .int(Int64(RecordKind.workout.rawValue))]) else {
+                        throw HKError(.errorInvalidArgument, message: "The workout has not been saved")
+                    }
+                    if let c = try db.scalar("SELECT anchor FROM objects WHERE uuid = ?", [.text(l.child.uuidString)]) {
+                        try db.run("INSERT OR IGNORE INTO associations(parent, child, kind) VALUES (?, ?, ?)",
+                                   [.int(w), .int(c), .int(l.kind)])
+                    }
                 }
             }
+        } catch let e as HKError {
+            return e
         } catch {
             return HKError(.errorDatabaseInaccessible, message: "\(error)")
         }
+        for l in links {
+            for i in change.added.indices where change.added[i].uuid == l.child { change.added[i].workoutParent = l.workout }
+        }
         publish(change)
         return nil
+    }
+
+    private func insertPoints(_ points: [SeriesPoint], anchor: Int64) throws {
+        let enc = JSONEncoder()
+        for (i, p) in points.enumerated() {
+            try db.run("INSERT INTO series_points(anchor, seq, time, payload) VALUES (?, ?, ?, ?)",
+                       [.int(anchor), .int(Int64(i)), .double(p.time), .text(String(decoding: try enc.encode(p), as: UTF8.self))])
+        }
+    }
+
+    /// Number of stored series points (diagnostics and tests).
+    func pointCount() throws -> Int { Int(try db.scalar("SELECT COUNT(*) FROM series_points") ?? 0) }
+
+    /// The points of series samples, by anchor, in insertion order.
+    private func points(anchors: [Int64]) throws -> [Int64: [SeriesPoint]] {
+        var out: [Int64: [SeriesPoint]] = [:]
+        let dec = JSONDecoder()
+        for chunk in stride(from: 0, to: anchors.count, by: 500) {
+            let list = anchors[chunk..<min(chunk + 500, anchors.count)].map(String.init).joined(separator: ",")
+            try db.query("SELECT anchor, payload FROM series_points WHERE anchor IN (\(list)) ORDER BY anchor, seq") { row in
+                if let p = try? dec.decode(SeriesPoint.self, from: Data((row.text(1) ?? "").utf8)) {
+                    out[row.int(0), default: []].append(p)
+                }
+            }
+        }
+        return out
     }
 
     private func exists(_ uuid: UUID) throws -> Int64? {
@@ -478,6 +546,12 @@ public final class YcodeHealthDaemon: @unchecked Sendable {
         case .quantity:
             try db.run("INSERT INTO quantity(anchor, value, unit, ref, count) VALUES (?, ?, ?, ?, ?)",
                        [.int(anchor), .double(o.value), .text(o.unit), .double(o.ref), .int(Int64(o.count))])
+            if let summary = o.series {
+                try db.run("INSERT INTO quantity_series(anchor, summary) VALUES (?, ?)",
+                           [.int(anchor), .text(String(decoding: try JSONEncoder().encode(summary), as: UTF8.self))])
+            }
+        case .series:
+            break   // the points follow (`insertPoints`)
         case .category:
             try db.run("INSERT INTO category(anchor, value) VALUES (?, ?)", [.int(anchor), .int(Int64(o.categoryValue))])
         case .workout:
@@ -524,24 +598,7 @@ public final class YcodeHealthDaemon: @unchecked Sendable {
 
     /// Associate saved samples with a workout (`addSamples(_:to:)`).
     func associate(_ samples: [ObjectRecord], workout: UUID, client: YcodeHealthClient) -> HKError? {
-        if let e = save(samples, client: client) { return e }
-        do {
-            try db.transaction {
-                guard let w = try db.scalar("SELECT anchor FROM objects WHERE uuid = ?", [.text(workout.uuidString)]) else {
-                    throw HKError(.errorInvalidArgument, message: "Workout not found")
-                }
-                for s in samples {
-                    if let a = try db.scalar("SELECT anchor FROM objects WHERE uuid = ?", [.text(s.uuid.uuidString)]) {
-                        try db.run("INSERT OR IGNORE INTO associations(parent, child, kind) VALUES (?, ?, 2)", [.int(w), .int(a)])
-                    }
-                }
-            }
-        } catch let e as HKError {
-            return e
-        } catch {
-            return HKError(.errorDatabaseInaccessible, message: "\(error)")
-        }
-        return nil
+        save(samples, client: client, links: samples.map { WorkoutLink(child: $0.uuid, workout: workout) })
     }
 
     // MARK: deleting (`queries.md` §8)
@@ -693,6 +750,34 @@ public final class YcodeHealthDaemon: @unchecked Sendable {
             return .success(out)
         } catch {
             return .failure(HKError(.errorDatabaseInaccessible, message: "\(error)"))
+        }
+    }
+
+    /// One series sample and its points (route and heartbeat queries). A sample that is
+    /// gone or not readable answers code 11, like an empty store (`queries.md` §1).
+    func series(_ uuid: UUID, client: String) -> Result<(ObjectRecord, [SeriesPoint]), HKError> {
+        do {
+            guard let r = try load(where: "o.uuid = ?", [.text(uuid.uuidString)]).first else { return .failure(.noData) }
+            if let e = readGate(client, [r.type]) { return .failure(e) }
+            guard readable((r.type, r.sourceBundle, r.start), client: client, rows: authRows(client), forStatistics: false)
+            else { return .failure(.noData) }
+            return .success((r, try points(anchors: [r.anchor])[r.anchor] ?? []))
+        } catch {
+            return .failure(HKError(.errorDatabaseInaccessible, message: "\(error)"))
+        }
+    }
+
+    /// Matching quantity samples of a type with their series points (quantity series queries).
+    func quantitySeries(type: String, node: PredicateNode?, client: String) -> Result<[(ObjectRecord, [SeriesPoint])], HKError> {
+        switch samples(types: [type], node: node, limit: 0, sort: [], client: client) {
+        case .failure(let e): return .failure(e)
+        case .success(let recs):
+            do {
+                let pts = try points(anchors: recs.filter { $0.count > 1 }.map(\.anchor))
+                return .success(recs.map { ($0, pts[$0.anchor] ?? []) })
+            } catch {
+                return .failure(HKError(.errorDatabaseInaccessible, message: "\(error)"))
+            }
         }
     }
 

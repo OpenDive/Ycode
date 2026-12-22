@@ -6,6 +6,12 @@ Notable changes to Ycode are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- **Open HealthKit, workouts (R7):** the `HealthKit` package builds workouts with `HKWorkoutBuilder` (events,
+  activities, statistics prorated to active time), saves and reads workout routes, heartbeat series and quantity series,
+  and runs live `HKWorkoutSession`s with `HKLiveWorkoutBuilder` and a synthetic data source, on macOS and Linux.
+
 ### Fixed
 
 - Removing a remote works with git older than 2.38, such as Ubuntu 22.04's 2.34, which refused it.
